@@ -1,0 +1,22 @@
+# NX302J linux-lts-e5 6.18.54 SELinux mechanism-only overlay.
+#
+# This enables the kernel LSM so a later, separately reviewed rootfs/policy
+# project can mount selinuxfs and load a policy. It does not install userspace
+# tools, mount selinuxfs, load a policy, or switch the kernel to enforcing.
+#
+# SECURITY_SELINUX_DEVELOP=y is deliberate: on 6.18 it initializes
+# selinux_enforcing_boot to 0, so SELinux starts permissive unless an explicit
+# enforcing=1 reaches the kernel.
+CONFIG_AUDIT=y
+CONFIG_AUDITSYSCALL=y
+CONFIG_SECURITY=y
+CONFIG_SECURITYFS=y
+CONFIG_SECURITY_NETWORK=y
+CONFIG_NETWORK_SECMARK=y
+CONFIG_SECURITY_SELINUX=y
+CONFIG_SECURITY_SELINUX_BOOTPARAM=y
+CONFIG_SECURITY_SELINUX_DEVELOP=y
+CONFIG_SECURITY_SELINUX_AVC_STATS=y
+CONFIG_DEFAULT_SECURITY_SELINUX=y
+# CONFIG_DEFAULT_SECURITY_DAC is not set
+CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,selinux,ipe,bpf"

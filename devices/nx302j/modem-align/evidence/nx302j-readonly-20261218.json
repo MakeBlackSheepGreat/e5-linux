@@ -1,0 +1,239 @@
+{
+  "schema": "nx302j-modem-align-snapshot/v1",
+  "captured_utc": "2026-12-18T12:25:31Z",
+  "rechecked_utc": "2026-12-18T12:46:37Z",
+  "collection": {
+    "transport": "tools/nx302j-ssh.ps1",
+    "mode": "read-only",
+    "hardware_verified": false,
+    "forbidden_actions_used": []
+  },
+  "device": {
+    "profile": "nx302j",
+    "kernel_release": "6.18.54-nx302j-lts3",
+    "openwrt_release": "25.12.5",
+    "openwrt_revision": "r33051-f5dae5ece4",
+    "target": "armsr/armv8"
+  },
+  "owners": {
+    "mu300_atd_pid": 1594,
+    "mu300_modemd_pid": 1595,
+    "mu300_atd_cmdline": "/opt/mu300/bin/mu300-atd-io -s /run/mu300-modem/io.sock",
+    "mu300_modemd_cmdline_summary": "/usr/bin/ucode /opt/mu300/bin/mu300-modemd -s /run/mu300-modem/io.sock name=atd,dev=/dev/stty_nr1,... name=atd7,dev=/dev/stty_nr7,...",
+    "at_channels": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "sipc_wwan_loaded": false,
+    "sipc_wwan_module_file_present": true,
+    "spipe_loaded": true,
+    "sipc_core_loaded": true,
+    "sipa_eth_loaded": true,
+    "wwan_class_entries": [],
+    "stty_devices_present": 32,
+    "legacy_wan_proto": "mu300cell",
+    "legacy_dial_processes": [
+      "mu300cell-v6.sh",
+      "mobile-data watch"
+    ]
+  },
+  "network": {
+    "interface": "wan",
+    "proto": "mu300cell",
+    "up": true,
+    "pending": false,
+    "available": true,
+    "autostart": true,
+    "device": "sipa_eth0",
+    "ipv4": [
+      "10.201.33.91/8"
+    ],
+    "ipv4_addresses": [
+      {
+        "address": "10.201.33.91",
+        "mask": 8
+      }
+    ],
+    "ipv6_addresses": [],
+    "routes": [
+      "default dev sipa_eth0 scope link",
+      "10.0.0.0/8 dev sipa_eth0 scope link src 10.201.33.91"
+    ],
+    "default_route_device": "sipa_eth0",
+    "dns_servers": [
+      "223.87.253.100",
+      "223.87.253.253"
+    ],
+    "lan_interface": "br-lan",
+    "lan_ipv4": "192.168.77.1/24"
+  },
+  "modules": {
+    "release": "6.18.54-nx302j-lts3",
+    "files": {
+      "sipc-core.ko": "21e05696dff57b8563384e847f723cdd3527179170a7acd28b34eae5311917c4",
+      "sipc_wwan.ko": "f91665e81227d3e398f02ad11e8e8b78bd0fcc12fd8f8fcf7b534f44fa874a44",
+      "spipe.ko": "100d327e9edfe622062d2a491192abfede118348fcfdf39bb1642a175757e90c",
+      "sipa-core.ko": "a169f6472d89554af303774881bd8274da2b231c95fe3826f5cc15241d45c1d4",
+      "sipa_eth.ko": "b57fe1952e7a82f5223ead9f8a66776a0d35a25e3a3fd83ce69a3e052f71164c",
+      "sprd_power_manager.ko": "e9867a30a330891f654ca03af396436d504d820333489aa03155bcca45fee588",
+      "unisoc-mailbox.ko": "7bc063d85d1e63e0cd158800cbabcce1fe062fbbed50252885ed18ddf526d9d5"
+    },
+    "kernel_config": {
+      "CONFIG_WWAN": "y",
+      "CONFIG_UNISOC_SIPC": "m",
+      "CONFIG_UNISOC_SIPC_SPIPE": "m",
+      "CONFIG_UNISOC_SIPC_WWAN": "m",
+      "CONFIG_UNISOC_SIPA_V3": "m",
+      "CONFIG_UNISOC_SIPA_ETH": "m"
+    }
+  },
+  "packages": {
+    "installed_total": 245,
+    "installed": {
+      "busybox": "1.37.0-r6",
+      "dbus": "1.16.2-r4",
+      "glib2": "2.82.0-r1",
+      "ip-full": "6.18.0-r2",
+      "jsonfilter": "2026.03.16~b9034210-r1",
+      "kmod-ppp": "6.12.94-r1",
+      "libblkid1": "2.41.5-r1",
+      "libc": "1.2.5-r5",
+      "libffi": "3.4.7-r1",
+      "libjson-c5": "0.18-r1",
+      "libpcre2": "10.47-r1",
+      "libubox20260213": "2026.06.19~7dd12784-r1",
+      "libubus20251202": "2026.06.28~24864e78-r2",
+      "libuci20250120": "2025.12.02~66127cd7-r1",
+      "netifd": "2026.02.26~cbb83a18-r1",
+      "ppp": "2.5.2-r3",
+      "python3": "3.13.18-r1",
+      "rpcd": "2026.06.04~28faf640-r1",
+      "ubus": "2026.06.28~24864e78-r2",
+      "ubusd": "2026.06.28~24864e78-r2",
+      "uci": "2025.12.02~66127cd7-r1",
+      "ucode": "2026.01.16~85922056-r1",
+      "zlib": "1.3.1-r1"
+    },
+    "missing": [
+      "dbus-utils",
+      "lua-cjson",
+      "modemmanager",
+      "modemmanager-rpcd"
+    ]
+  },
+  "shared_libraries": {
+    "ld_musl_aarch64": true,
+    "libc_so": true,
+    "libdbus_1_so_3": true,
+    "libglib_2_0_so_0": true,
+    "libgmodule_2_0_so_0": true,
+    "libgobject_2_0_so_0": true,
+    "libgio_2_0_so_0": true,
+    "libpcre2_8_so_0": true,
+    "libffi_so_8": true,
+    "libblkid_so_1": true,
+    "libz_so_1": true,
+    "libexpat_so_1": true,
+    "libjson_c_so_5": true,
+    "libgcc_s_so_1": true,
+    "libmm_glib_so_0": false
+  },
+  "runtime_paths": {
+    "dbus_socket": true,
+    "dbus_daemon": true,
+    "dbus_monitor": false,
+    "modemmanager": false,
+    "mmcli": false,
+    "e5_modemd": false,
+    "netifd_modemmanager_proto": false,
+    "mm_udev_rule": false,
+    "e5_sipc_wwan_init": false,
+    "e5_modemd_init": false,
+    "e5_mm_state_init": false,
+    "e5_network_recovery_init": false,
+    "e5_background": false,
+    "dbus_next_wheel": false,
+    "e5_at": false,
+    "t551m_at": false,
+    "mu300_at": true,
+    "boot_replay": true,
+    "replay_marker_present": true,
+    "lock_state_files": [
+      "lte",
+      "nr"
+    ],
+    "at_backend": "auto",
+    "at_command": null,
+    "data_interface": "wan",
+    "data_interface_v6": "wan6",
+    "data_sim": "0",
+    "observed_at_brokers": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "helpers": {
+    "nx": {
+      "apn": {
+        "type": "ucode",
+        "sha256": "5f7d7c3619b7ce6bc0f973c30ceed4d61f34f07d5b031f705dbe4ee2c1fe8d96"
+      },
+      "apn.uc": {
+        "type": "ucode",
+        "sha256": "7ef29f665aee2efea5afb40b653788853239e5aa17b0141f784e389ce3cb1f90"
+      },
+      "roaming": {
+        "type": "ucode",
+        "sha256": "5b4009ca92ac0209c0cdb4cbd59bf467a07a6d8799c3e0e15fb393347ccfb107"
+      },
+      "at": {
+        "type": "shell",
+        "sha256": "7ba9617b331542c6c1c22fe9e41452b302ac254e34e7adb919e63a6f2a902916"
+      },
+      "boot-replay": {
+        "type": "shell",
+        "sha256": "c99853a0933af78bd263cf827d92c75226e31c94340584cc8ee996ce2a245ea5"
+      }
+    },
+    "observed_commands": {
+      "apn_status": {
+        "ok": 1,
+        "apn": "",
+        "source": "network",
+        "data_sim": 0
+      },
+      "roaming_policy": {
+        "ok": 0,
+        "error": "roaming_invalid"
+      },
+      "roaming_get": {
+        "ok": 0,
+        "error": "roaming_invalid"
+      }
+    }
+  },
+  "platform_topology": {
+    "stty_nr_platform_device": "/sys/devices/platform/sipc-virt/sipc-virt:core@5/sipc-virt:core@5:channel@6",
+    "stty_nr_dt_node": "/sipc-virt/core@5/channel@6",
+    "stty_nr_dt_label": "stty_nr"
+  },
+  "safety": {
+    "at_commands_sent": false,
+    "device_files_written": false,
+    "device_services_changed": false,
+    "device_rebooted": false,
+    "sms_accessed": false,
+    "pin_accessed": false
+  }
+}

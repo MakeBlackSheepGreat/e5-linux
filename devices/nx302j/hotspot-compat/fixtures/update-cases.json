@@ -1,0 +1,72 @@
+[
+	{
+		"name": "ssid-only",
+		"changes": {
+			"ssid": "NX302J-Fixture-Renamed"
+		},
+		"responses": [
+			{"ok": true}
+		],
+		"expected": {
+			"ok": true,
+			"applied": ["ssid"]
+		}
+	},
+	{
+		"name": "password-only",
+		"changes": {
+			"password": "FixtureOnly-New7Qz!"
+		},
+		"responses": [
+			{"ok": true}
+		],
+		"expected": {
+			"ok": true,
+			"applied": ["key"]
+		}
+	},
+	{
+		"name": "combined",
+		"changes": {
+			"ssid": "NX302J-Fixture-Renamed",
+			"password": "FixtureOnly-New7Qz!"
+		},
+		"responses": [
+			{"ok": true},
+			{"ok": true}
+		],
+		"expected": {
+			"ok": true,
+			"applied": ["ssid", "key"]
+		}
+	},
+	{
+		"name": "password-failure-rolls-back-ssid",
+		"changes": {
+			"ssid": "NX302J-Fixture-Renamed",
+			"password": "FixtureOnly-New7Qz!"
+		},
+		"responses": [
+			{"ok": true},
+			{"ok": false},
+			{"ok": true}
+		],
+		"expected": {
+			"ok": false,
+			"error": "热点密码更新失败"
+		}
+	},
+	{
+		"name": "unchanged",
+		"changes": {
+			"ssid": "NX302J-Fixture",
+			"password": "FixtureOnly-9xA!"
+		},
+		"responses": [],
+		"expected": {
+			"ok": true,
+			"applied": [],
+			"unchanged": true
+		}
+	}
+]

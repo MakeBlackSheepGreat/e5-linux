@@ -1,0 +1,16 @@
+{
+	"snapshot": {
+		"known": true,
+		"wifi": {
+			"ssid": "NX302J-Fixture-Open",
+			"secured": false,
+			"hidden": false,
+			"up": true,
+			"channel": "6",
+			"band": "2G",
+			"freq": 2437,
+			"qr_revision": "fixture-open-2g",
+			"error": null
+		}
+	}
+}

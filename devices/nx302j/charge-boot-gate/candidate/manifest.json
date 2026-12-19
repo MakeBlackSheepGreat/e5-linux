@@ -1,0 +1,65 @@
+{
+  "files": [
+    {
+      "mode": "0755",
+      "path": "etc/init.d/nx-charge-mode",
+      "sha256": "361dbe9017623d3d9d51d4dcefded7d197bdf8b2fdbb5a56fc0251f9820f2a56",
+      "size": 492,
+      "type": "file"
+    },
+    {
+      "path": "etc/rc.d/S08nx-charge-mode",
+      "target": "../init.d/nx-charge-mode",
+      "type": "symlink"
+    },
+    {
+      "mode": "0755",
+      "path": "opt/nx-e5/nx-charge-mode.py",
+      "sha256": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
+      "size": 6388,
+      "type": "file"
+    },
+    {
+      "mode": "0644",
+      "path": "opt/nx-e5/nx-charge.uc",
+      "sha256": "27a3827cc9716fdec886e180454d3f654e28b8fb1ec44971ad4456341e4ccf3a",
+      "size": 11293,
+      "type": "file"
+    }
+  ],
+  "inputs": {
+    "gate_composed_from": [
+      "tools/nx-display/nx-charge-mode.py",
+      "e5-linux/devices/t551m/charge-mode.py"
+    ],
+    "policy_patched_from": [
+      "tools/nx-display/build_native_ui.py:charge_policy",
+      "e5-linux/devices/nx302j/charge-rpc/stage.py:render_policy"
+    ],
+    "sha256": {
+      "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
+      "init": "361dbe9017623d3d9d51d4dcefded7d197bdf8b2fdbb5a56fc0251f9820f2a56",
+      "patched_policy": "27a3827cc9716fdec886e180454d3f654e28b8fb1ec44971ad4456341e4ccf3a",
+      "raw_policy": "e80c14c129e3914cb28401e9076e1ca1f9920f8f4c6fd7c54b15bf4622189860",
+      "uci_baseline": "50f99c68cc8ffa8e0606e3ef75e0217c2b104b37c02b6b75beeac71e125f7921"
+    }
+  },
+  "profile": "nx302j",
+  "schema": "nx302j-charge-boot-gate-candidate-v1",
+  "uci": {
+    "activation_preview": "uci/mu300-charge.activation",
+    "observed_baseline": "uci/mu300-charge.baseline",
+    "option": "nx_gate",
+    "package": "mu300-charge",
+    "preserve": [
+      "enabled",
+      "start",
+      "stop",
+      "paused",
+      "full_once",
+      "power_on"
+    ],
+    "section": "main",
+    "value": "1"
+  }
+}

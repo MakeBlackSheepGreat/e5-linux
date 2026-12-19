@@ -1,0 +1,42 @@
+{
+  "repository": "https://github.com/eamonxg/luci-theme-aurora",
+  "release_tag": "v1.4.0",
+  "release_url": "https://github.com/eamonxg/luci-theme-aurora/releases/tag/v1.4.0",
+  "source_commit": "84c27b66952e6fc4be60128067a6b88bfd34afb5",
+  "extraction_source": {
+    "name": "luci-theme-aurora_1.4.0-r20260920_all.ipk",
+    "sha256": "5b3f2d669ef82e575498d1b99c4b9b498088540eeff7db989f214b63d3ef8a8e"
+  },
+  "matching_release_apk": {
+    "name": "luci-theme-aurora-1.4.0-r20260920.apk",
+    "sha256": "05f9015e0a4e2859f6a153f69e472f2984481490d4ce6db19b8a41bba7264f1e"
+  },
+  "luci_resource_base": "/luci-static/resources",
+  "files": {
+    "header.ut": {
+      "package_path": "usr/share/ucode/luci/template/themes/aurora/header.ut",
+      "bytes": 24378,
+      "sha256": "05546e10118b6a0d99c2ee0fe307dc4df19b98b00a005644f98772c9ff98e863"
+    },
+    "footer.ut": {
+      "package_path": "usr/share/ucode/luci/template/themes/aurora/footer.ut",
+      "bytes": 3779,
+      "sha256": "05f4a1be8f5ac7ff6bfb63c353116c6296228bfc4bcfc47895c88e154250e6a4"
+    },
+    "main.css": {
+      "package_path": "www/luci-static/aurora/main.css",
+      "bytes": 185262,
+      "sha256": "e05e9834fd1c61e4760b02340c14555cb111a08b577722ffb3a6034cdeca6850"
+    },
+    "menu-aurora.js": {
+      "package_path": "www/luci-static/resources/menu-aurora.js",
+      "bytes": 22665,
+      "sha256": "dfaea56baf3161a801d640c44e38e3f250ab5c6b3f37c2f077cbb6249f54b1f4"
+    },
+    "router-aurora.js": {
+      "package_path": "www/luci-static/resources/router-aurora.js",
+      "bytes": 15771,
+      "sha256": "d4500d31a150ea5a7eff9dd9e5a62262942a5debf4b82fbf62ff83ce4d0dd964"
+    }
+  }
+}

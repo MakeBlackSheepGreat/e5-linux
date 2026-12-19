@@ -1,0 +1,6 @@
+set unisoc_modem.main.at_backend='custom'
+set unisoc_modem.main.at_command='/usr/libexec/unisoc-modem/nx-mm-at'
+set unisoc_modem.main.replay_timeout='0'
+set unisoc_modem.main.allow_roaming0='0'
+set unisoc_modem.main.allow_roaming1='0'
+commit unisoc_modem

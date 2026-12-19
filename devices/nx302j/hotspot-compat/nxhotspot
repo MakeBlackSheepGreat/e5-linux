@@ -1,0 +1,3 @@
+#!/bin/sh
+# NX302J_HOTSPOT_RPC_V1 rpcd entry shim.
+exec ucode /usr/libexec/unisoc-modem/hotspot-rpc.uc "$@"

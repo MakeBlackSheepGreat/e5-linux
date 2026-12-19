@@ -1,0 +1,13 @@
+{
+	"admin/network/nx-hotspot": {
+		"title": "热点管理",
+		"order": 16,
+		"action": {
+			"type": "view",
+			"path": "network/nx-hotspot"
+		},
+		"depends": {
+			"acl": [ "luci-mod-network-config" ]
+		}
+	}
+}

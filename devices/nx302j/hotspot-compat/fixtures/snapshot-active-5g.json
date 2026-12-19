@@ -1,0 +1,26 @@
+{
+	"snapshot": {
+		"known": true,
+		"wifi": {
+			"ssid": "NX302J-Fixture",
+			"secured": true,
+			"hidden": false,
+			"up": true,
+			"channel": "36",
+			"band": "5G",
+			"freq": 5180,
+			"qr_revision": "fixture-active-5g",
+			"error": null
+		},
+		"clients": [
+			{
+				"via": "wifi",
+				"mac": "02:00:00:00:00:01"
+			}
+		]
+	},
+	"key": {
+		"available": true,
+		"key": "FixtureOnly-9xA!"
+	}
+}

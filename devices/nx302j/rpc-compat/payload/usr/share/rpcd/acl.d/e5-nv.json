@@ -1,0 +1,13 @@
+{
+  "e5-nv": {
+    "description": "NX302J read-only NV status; write and sensitive operations disabled",
+    "read": {
+      "ubus": {
+        "e5-nv": [
+          "status"
+        ]
+      }
+    },
+    "write": {}
+  }
+}

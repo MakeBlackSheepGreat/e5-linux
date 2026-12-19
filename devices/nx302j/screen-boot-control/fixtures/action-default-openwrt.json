@@ -1,0 +1,16 @@
+{
+  "ok": 1,
+  "helper_schema": "nx302j-boot-helper-v1",
+  "op": "default_openwrt",
+  "upstream_operation": "linux",
+  "persistent_default": "openwrt",
+  "next_boot": "openwrt",
+  "linux_slot": "a",
+  "android_slot": "b",
+  "linux_successful": false,
+  "android_b_preserved": true,
+  "bounded_trial_required": true,
+  "automatic_return": false,
+  "reboot_required": false,
+  "reboot_scheduled": false
+}

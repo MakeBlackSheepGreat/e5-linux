@@ -1,0 +1,49 @@
+# 努比亚小牛 NX302J · P720S15
+
+2026-12-17 与畅行 60 共用 linux-lts-e5 6.18.54 基线。candidate10 已启动，candidate11 已完成离线构建。两个候选 release 相同，按 profile.json 的 trial.boot_head48_sha256 区分。全新安装、整机升级和卸载尚未验证。完整清单见主项目 docs/30-hardware/NX302J-6.18-candidate10实机与后续适配-20261217.md。
+
+## 设备验证范围
+
+- 原厂 MyOS13.0.21_NX302J_UNI，UMS9620，UFS 4096。Android 保留 B 槽。candidate10 从 sda77 的 /.nx302j-lts3/root 运行，/openwrt 保留旧根。Android 控制块已回读，180 秒自动重启未证实。
+- 6.18 已实测 NCM、Panfrost 离屏 GLES、Cage 和 WebKit 的 GPU 工作量及蓝牙扫描。TD4160 运行时替换触摸模块后应用固件为 2100091131，合成滑动已解锁，实体触点和冷启动待验。手动加载 WLAN 后 5 GHz 热点完成 WPA2 和 DHCP。音频仅 Loopback，蜂窝出口未通，电源类为空。
+- 7.2.8 的 kbase、VirGL、nx-wlr、显示、触摸、单卡联网、热点及限充记录单独保留。当前版本不可沿用旧验收结果。
+- bq256xx 和 sc27xx-fgu 对应 5000 mAh 电池。严禁照搬其他机型充电参数和功放路由。
+- **禁止在线卸载 sprd_wlan_combo 或 wcn_bsp**。补丁依据、计数器测试和旧版诊断见[历史记录](history/20261122.md)，其中旧进度已失效。
+
+## 默认内核 6.18.54 离线构建
+
+在 Linux 上使用单独的干净 linux-lts-e5 检出，提交为 `020b970e351eee3887e6caaf2d653926e7086e44`。需要 AArch64 GCC、binutils、主机 C 编译器和内核构建依赖。candidate11 的输入为 candidate10 的完整 6.18 配置。每次准备均从干净树开始。
+
+```sh
+git clone --filter=blob:none --no-checkout https://github.com/dikeckaan/zte-ums9620-kernel-5.4.254.git /work/vendor54
+python3 devices/nx302j/build-kernel.py --vendor-kernel /work/vendor54 --kernel /work/linux618 --build /work/out618 --base-config /work/candidate10/config --out /work/candidate11 --jobs 14
+```
+
+入口复用 41S 构建器、M8 公共平台、UFS、显示、电池和容器校验。使用 `prepare-lts.py` 和 `module-order-lts.txt`。独立准备入口 `prepare-kernel.py` 也使用相同的 LTS 准备器，勿与完整构建重复运行。历史 UFS 流程移至 `prepare-legacy-ufs.py`。两套模块不得混用。
+
+触摸源码取自 b50db5b6224c11db42a246e8fcdaad1e1d59f478 的 touchscreen_v2 和 rose 配置。nx302j_ovt.ko 排在 spi-sprd.ko 之后。输出仅供离线检查，仍缺整机启动包与已验证的回退链路。显示时钟保留 3/3，不能据此确认 TD4160 时序。AW87XXX 和 FSA4480 仅用于满足上游声音模块的链接依赖，不代表本机识别了这两种硬件。禁止将模块热换到 7.2.8。
+
+## 可选的离线板级配置
+
+在 Linux 下对离线根目录运行 `stage.py --root ROOT`。以下两项默认关闭，输入缺失时不要发布相应镜像。
+
+- `--with-audio` 从该根的 lib/firmware 读取本机 nx302j-audio_route.xml、nx302j-audio_pga.xml、nx302j-audio_config.xml、codec.xml，生成语音路由、媒体音量与 UCM。驱动和实机声学验证仍需单独完成。
+- `--with-bluetooth PSKEY_INI RF_INI BTMAC_TXT` 接受同一台 NX302J 的 bt_configure_pskey.ini、bt_configure_rf.ini 或成对的 _aa 变体以及本机地址文件。调用上游打包器生成 176 和 252 字节的 Marlin3Lite 固件。仅在确认板型、变体和地址来源后使用。格式检查无法确认物料来源。不要分发带本机地址的产物。
+
+## 离线回归
+
+在 e5-linux 根目录运行以下命令。
+
+    python -B -X utf8 -m unittest discover -s devices/nx302j -p 'test_*.py'
+
+profile.json 的 verified 只表示单项证据。编译、部署、整机启动、用户体验及发布验收各自独立。
+
+## SELinux 能力对齐
+
+2026-12-18 审计确认：`candidate13` 与 `candidate14` 的完整配置相同，均未编译 SELinux、AUDIT、SECURITYFS 或 SECURITY_NETWORK，`CONFIG_LSM` 也不含 `selinux`。USB NCM SSH 只读复核时设备正在运行 NX302J Linux c13，`boot_id=a809bbfa-1843-4c2f-b964-a0dc7219577d`，运行配置与 candidate13/14 相同；`/sys/fs/selinux`、SELinux 用户态和策略均不存在。
+
+独立离线补丁、发行基准审计与只读探针位于 `devices/nx302j/selinux-compat/`。畅行 60 发行源码和 OpenWrt 25.12.5 基础 rootfs 没有完整 SELinux 实现，因此结论是“无上游基准”。补丁保留 `SECURITY_SELINUX_DEVELOP=y` 与现有 `CONFIG_CMDLINE_FORCE=y`，拒绝注入 `enforcing=1`，不安装用户空间、不挂载 `selinuxfs`、不加载策略。使用说明与板级依赖见该目录 `README.md`。
+
+在工作区根目录运行补丁测试：
+
+    python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/selinux-compat -p 'test_*.py'

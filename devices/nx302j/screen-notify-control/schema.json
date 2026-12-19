@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nx302j.invalid/screen-notify-control.schema.json",
+  "title": "NX302J notification screen backend",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/view"
+    },
+    {
+      "$ref": "#/$defs/capabilities"
+    },
+    {
+      "$ref": "#/$defs/success"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ],
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "toggle",
+            "info",
+            "action"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "boolean"
+          ]
+        },
+        "note": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "diagnostics": {
+      "type": "object",
+      "required": [
+        "hci0",
+        "vibrator",
+        "buzzer",
+        "sms_notify_service",
+        "notification_sound_service",
+        "volume_service"
+      ],
+      "properties": {
+        "hci0": {
+          "type": "object"
+        },
+        "vibrator": {
+          "type": "object"
+        },
+        "buzzer": {
+          "type": "object"
+        },
+        "sms_notify_service": {
+          "type": "boolean"
+        },
+        "notification_sound_service": {
+          "type": "boolean"
+        },
+        "volume_service": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "view": {
+      "type": "object",
+      "required": [
+        "id",
+        "items",
+        "diagnostics",
+        "schema_version"
+      ],
+      "properties": {
+        "id": {
+          "const": "notify"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/diagnostics"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "additionalProperties": true
+    },
+    "channel": {
+      "type": "object",
+      "required": [
+        "available",
+        "hardware_available",
+        "physical_verified",
+        "reason"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "hardware_available": {
+          "type": "boolean"
+        },
+        "physical_verified": {
+          "const": false
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "test_status": {
+      "type": "object",
+      "required": [
+        "available",
+        "can_test",
+        "error",
+        "reason",
+        "channels",
+        "blocked",
+        "service_available"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "can_test": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "sound",
+              "vibrate"
+            ]
+          }
+        },
+        "blocked": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "sound",
+              "vibrate"
+            ]
+          }
+        },
+        "service_available": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "sound",
+        "vibrate",
+        "test",
+        "preferences",
+        "diagnostics",
+        "schema_version"
+      ],
+      "properties": {
+        "sound": {
+          "$ref": "#/$defs/channel"
+        },
+        "vibrate": {
+          "$ref": "#/$defs/channel"
+        },
+        "test": {
+          "$ref": "#/$defs/test_status"
+        },
+        "preferences": {
+          "type": "object",
+          "required": [
+            "sound",
+            "vibrate"
+          ],
+          "properties": {
+            "sound": {
+              "type": "boolean"
+            },
+            "vibrate": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/diagnostics"
+        },
+        "schema_version": {
+          "const": 1
+        }
+      },
+      "additionalProperties": true
+    },
+    "success": {
+      "type": "object",
+      "required": [
+        "ok",
+        "accepted",
+        "status",
+        "timed_out",
+        "returncode",
+        "requested_channels",
+        "unavailable_channels",
+        "physical_verified",
+        "verified",
+        "sound_available",
+        "vibrate_available",
+        "hardware_unavailable_channels",
+        "channel_errors",
+        "diagnostics"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "accepted": {
+          "const": true
+        },
+        "status": {
+          "const": "executed"
+        },
+        "timed_out": {
+          "const": false
+        },
+        "returncode": {
+          "const": 0
+        },
+        "requested_channels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "sound",
+              "vibrate"
+            ]
+          }
+        },
+        "unavailable_channels": {
+          "const": []
+        },
+        "physical_verified": {
+          "const": false
+        },
+        "verified": {
+          "const": false
+        },
+        "sound_available": {
+          "type": "boolean"
+        },
+        "vibrate_available": {
+          "type": "boolean"
+        },
+        "hardware_unavailable_channels": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "sound",
+              "vibrate"
+            ]
+          }
+        },
+        "channel_errors": {
+          "type": "object"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/diagnostics"
+        }
+      },
+      "additionalProperties": true
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "ok",
+        "error",
+        "detail",
+        "requested_channels",
+        "unavailable_channels",
+        "physical_verified",
+        "verified",
+        "sound_available",
+        "vibrate_available",
+        "hardware_unavailable_channels",
+        "channel_errors",
+        "diagnostics"
+      ],
+      "properties": {
+        "ok": {
+          "const": false
+        },
+        "error": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "requested_channels": {
+          "const": []
+        },
+        "unavailable_channels": {
+          "type": "array"
+        },
+        "physical_verified": {
+          "const": false
+        },
+        "verified": {
+          "const": false
+        },
+        "sound_available": {
+          "type": "boolean"
+        },
+        "vibrate_available": {
+          "type": "boolean"
+        },
+        "hardware_unavailable_channels": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "sound",
+              "vibrate"
+            ]
+          }
+        },
+        "channel_errors": {
+          "type": "object"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/diagnostics"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}
+

@@ -1,0 +1,23 @@
+{
+  "schema": "nx302j-wireless-uci-align-manifest/v1",
+  "source_report_schema": "nx302j-wireless-uci-align-report/v1",
+  "hardware_verified": true,
+  "status": "ready_for_projection",
+  "real_uci_installation_allowed": false,
+  "files": [
+    {
+      "path": "wireless.compat.uci",
+      "role": "non-live-uci-compatibility-projection",
+      "sha256": "266e1d1b77897650882e4dcec09c1e7a2b7c108f89ce05876c545396c66f89b5",
+      "size": 1445,
+      "mode": "0644"
+    },
+    {
+      "path": "network-wireless.compat.json",
+      "role": "synthetic-network-wireless-status",
+      "sha256": "b9c34330608535000eac8095b754e69c20a4a414e0456f4a8b64c237af771ef4",
+      "size": 2271,
+      "mode": "0644"
+    }
+  ]
+}

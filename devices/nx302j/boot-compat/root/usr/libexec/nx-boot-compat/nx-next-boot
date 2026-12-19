@@ -1,0 +1,1008 @@
+#!/bin/sh
+# NX302J boot-control compatibility helper.
+#
+# Fixed physical roles:
+#   Android B: boot_b, Android fallback template 1e/9f, suffix _b
+#   OpenWrt A: boot_a, bounded trial template  2f/1e, suffix _a
+#
+# Only the first 4096-byte misc page is read or written. All access to the
+# misc target uses dd bs=4096. The bootloader_control record remains at
+# 0x800..0x81f; every other byte of that page is preserved.
+set -eu
+
+HELPER_NAME=nx-next-boot
+CONF=${NX_BOOT_CONF:-/etc/e5linux/default-boot}
+RUNTIME_DIR=${NX_BOOT_RUNTIME_DIR:-/run/e5linux}
+LOCK=${NX_BOOT_LOCK:-/run/openwrt-default-boot.lock}
+MANUAL=${NX_BOOT_MANUAL:-/run/openwrt-boot-manual}
+MISC_FILE=${NX_BOOT_MISC_FILE:-/run/e5linux/misc-dev}
+MISC_FALLBACK_FILE=${NX_BOOT_MISC_FALLBACK_FILE:-/run/mu300/misc-dev}
+MISC=${NX_BOOT_MISC:-}
+CMDLINE=${NX_BOOT_CMDLINE:-/proc/cmdline}
+FAILSAFE=${NX_BOOT_FAILSAFE:-/tmp/.failsafe}
+CHARGING=${NX_BOOT_CHARGING:-/run/mu300/charging-boot.json}
+ONCE_MARKER=${NX_BOOT_ONCE_MARKER:-$RUNTIME_DIR/android-once}
+WORK=
+INTENT_CANDIDATE=
+INTENT_BACKUP=
+ONCE_CANDIDATE=
+INTENT_REPLACED=false
+INTENT_INSTALLING=false
+INTENT_KEEP_BACKUP=false
+HAD_CONF=false
+MANUAL_CREATED=false
+TX_COMMITTED=false
+PAGE_ROLLBACK_NEEDED=false
+ONCE_ROLLBACK_NEEDED=false
+
+LINUX_HEX=5f61000042434142010200002f001e000000000000000000000000001c4994eb
+LINUX_CONSUMED_HEX=5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a
+ANDROID_HEX=5f62000042434142010200001e009f0000000000000000000000000039be0c19
+ANDROID_CONSUMED_HEX=5f62000042434142010200001e008f000000000000000000000000005582be7f
+ANDROID_LEGACY_HEX=5f62000042434142010200009e009f00000000000000000000000000cd53f145
+
+say_err() {
+    printf '%s\n' "$*" >&2
+}
+
+die_usage() {
+    say_err "usage: $HELPER_NAME default-openwrt|android-once|android-switch|--rearm|--auto-default|status [--json]|next"
+    exit 2
+}
+
+resolve_misc() {
+    if [ -z "$MISC" ]; then
+        for source in "$MISC_FILE" "$MISC_FALLBACK_FILE"; do
+            [ -r "$source" ] || continue
+            candidate=$(tr -d '\r\n' < "$source" 2>/dev/null || true)
+            [ -n "$candidate" ] || continue
+            MISC=$candidate
+            break
+        done
+    fi
+    if [ -z "$MISC" ] || [ ! -r "$MISC" ] ||
+        { [ ! -f "$MISC" ] && [ ! -b "$MISC" ]; }; then
+        say_err "misc target unavailable; boot control unchanged"
+        exit 1
+    fi
+}
+
+mkdir_parent() {
+    parent=${1%/*}
+    [ "$parent" != "$1" ] || return 0
+    mkdir -p "$parent" 2>/dev/null || true
+}
+
+target_parent() {
+    _nx_parent=${1%/*}
+    if [ "$_nx_parent" = "$1" ]; then
+        _nx_parent=.
+    elif [ -z "$_nx_parent" ]; then
+        _nx_parent=/
+    fi
+    printf '%s\n' "$_nx_parent"
+}
+
+sync_path() {
+    target=$1
+    if command -v fsync >/dev/null 2>&1; then
+        fsync "$target"
+        return
+    fi
+    if command -v sync >/dev/null 2>&1; then
+        if sync -f "$target" 2>/dev/null; then
+            return 0
+        fi
+        sync
+        return
+    fi
+    return 1
+}
+
+path_exists() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+intent_read() {
+    value=
+    if path_exists "$CONF"; then
+        if [ ! -f "$CONF" ] || [ ! -r "$CONF" ]; then
+            printf 'unknown\n'
+            return 0
+        fi
+        if ! value=$(tr -d '\r' < "$CONF" 2>/dev/null); then
+            printf 'unknown\n'
+            return 0
+        fi
+    fi
+    case "$value" in
+        ''|android) printf 'android\n' ;;
+        linux|openwrt) printf 'linux\n' ;;
+        *) printf 'unknown\n' ;;
+    esac
+}
+
+emit_template() {
+    case "$1" in
+        linux)
+            printf '%b' '\137\141\000\000\102\103\101\102\001\002\000\000\057\000\036\000\000\000\000\000\000\000\000\000\000\000\000\000\034\111\224\353'
+            ;;
+        android)
+            printf '%b' '\137\142\000\000\102\103\101\102\001\002\000\000\036\000\237\000\000\000\000\000\000\000\000\000\000\000\000\000\071\276\014\031'
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+file_hex() {
+    od -An -tx1 -v "$1" 2>/dev/null | tr -d ' \n\r'
+}
+
+validate_template() {
+    file=$1
+    kind=$2
+    [ "$(wc -c < "$file" 2>/dev/null)" = 32 ] || {
+        say_err "invalid boot control block size"
+        return 1
+    }
+    got=$(file_hex "$file")
+    case "$kind" in
+        linux) want=$LINUX_HEX ;;
+        android) want=$ANDROID_HEX ;;
+        *) return 1 ;;
+    esac
+    [ "$got" = "$want" ] || {
+        say_err "invalid fixed NX302J boot control template"
+        return 1
+    }
+}
+
+read_page() {
+    out=$1
+    rm -f "$out"
+    dd if="$MISC" of="$out" bs=4096 count=1 2>/dev/null || return 1
+    [ "$(wc -c < "$out" 2>/dev/null)" = 4096 ] || return 1
+}
+
+page_control_hex() {
+    dd if="$1" of="$2" bs=1 skip=2048 count=32 conv=notrunc 2>/dev/null || return 1
+    file_hex "$2"
+}
+
+validate_current_page() {
+    page=$1
+    block=$2
+    raw=$(page_control_hex "$page" "$block") || {
+        say_err "misc control read failed"
+        return 1
+    }
+    case "$raw" in
+        "$LINUX_HEX"|"$LINUX_CONSUMED_HEX"|"$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX")
+            return 0
+            ;;
+        *)
+            say_err "unexpected NX302J boot control; boot control unchanged"
+            return 1
+            ;;
+    esac
+}
+
+page_with_template() {
+    old_page=$1
+    template=$2
+    new_page=$3
+    cp "$old_page" "$new_page" || return 1
+    dd if="$template" of="$new_page" bs=1 seek=2048 count=32 conv=notrunc 2>/dev/null || return 1
+    [ "$(wc -c < "$new_page" 2>/dev/null)" = 4096 ] || return 1
+    [ "$(page_control_hex "$new_page" "$work/final-block")" = "$(file_hex "$template")" ] || return 1
+}
+
+write_page_and_verify() {
+    page=$1
+    dd if="$page" of="$MISC" bs=4096 count=1 conv=notrunc 2>/dev/null || {
+        say_err "misc write failed"
+        return 1
+    }
+    sync || {
+        say_err "misc sync failed"
+        return 1
+    }
+    rm -f "$work/readback.bin"
+    dd if="$MISC" of="$work/readback.bin" bs=4096 count=1 2>/dev/null || {
+        say_err "misc verify failed"
+        return 1
+    }
+    [ "$(wc -c < "$work/readback.bin" 2>/dev/null)" = 4096 ] &&
+        cmp -s "$work/readback.bin" "$page" || {
+        say_err "misc verify failed"
+        return 1
+    }
+}
+
+restore_page() {
+    old_page=$1
+    if ! write_page_and_verify "$old_page"; then
+        say_err "boot control rollback failed"
+        return 1
+    fi
+    PAGE_ROLLBACK_NEEDED=false
+}
+
+acquire_lock() {
+    mkdir_parent "$LOCK"
+    [ -d "$RUNTIME_DIR" ] || mkdir -p "$RUNTIME_DIR" || {
+        say_err "runtime directory unavailable; boot control unchanged"
+        exit 1
+    }
+    exec 9>>"$LOCK" || {
+        say_err "boot control lock unavailable; boot control unchanged"
+        exit 1
+    }
+    flock -n 9 || {
+        say_err "boot control busy"
+        exit 1
+    }
+}
+
+setup_work() {
+    WORK=$(mktemp -d "${TMPDIR:-/run}/nx-boot-compat.XXXXXX") || return 1
+    work=$WORK
+    TX_COMMITTED=false
+    INTENT_INSTALLING=false
+    INTENT_REPLACED=false
+    PAGE_ROLLBACK_NEEDED=false
+    ONCE_ROLLBACK_NEEDED=false
+    emit_template linux > "$work/linux.template"
+    emit_template android > "$work/android.template"
+    printf 'destination=android\npersistent_default=linux\nautomatic_return=false\n' \
+        > "$work/android-once.expected" || return 1
+    validate_template "$work/linux.template" linux || return 1
+    validate_template "$work/android.template" android || return 1
+}
+
+ensure_intent_parent() {
+    mkdir_parent "$CONF"
+    conf_parent=$(target_parent "$CONF")
+    [ -d "$conf_parent" ] || mkdir -p "$conf_parent"
+}
+
+cleanup_intent_temps() {
+    [ -z "${INTENT_CANDIDATE:-}" ] || rm -f "$INTENT_CANDIDATE" 2>/dev/null || true
+    INTENT_CANDIDATE=
+    if [ "${INTENT_KEEP_BACKUP:-false}" != true ]; then
+        [ -z "${INTENT_BACKUP:-}" ] || rm -f "$INTENT_BACKUP" 2>/dev/null || true
+        INTENT_BACKUP=
+    fi
+}
+
+cleanup_work() {
+    cleanup_intent_temps
+    [ -z "${ONCE_CANDIDATE:-}" ] || rm -f "$ONCE_CANDIDATE" 2>/dev/null || true
+    ONCE_CANDIDATE=
+    [ -z "${WORK:-}" ] || rm -rf "$WORK"
+    WORK=
+}
+
+cleanup_final() {
+    status=$?
+    trap '' HUP INT TERM
+    if [ "${TX_COMMITTED:-false}" != true ]; then
+        if [ "${INTENT_REPLACED:-false}" = true ] ||
+            [ "${INTENT_INSTALLING:-false}" = true ]; then
+            restore_intent || true
+        fi
+        if [ "${PAGE_ROLLBACK_NEEDED:-false}" = true ] &&
+            [ -n "${WORK:-}" ] && [ -f "$WORK/original-page.bin" ]; then
+            restore_page "$WORK/original-page.bin" || true
+        fi
+        if [ "${ONCE_ROLLBACK_NEEDED:-false}" = true ] &&
+            [ "${PAGE_ROLLBACK_NEEDED:-false}" != true ]; then
+            remove_once_marker || say_err "android once recovery cleanup failed"
+        fi
+    fi
+    cleanup_work
+    if [ "${TX_COMMITTED:-false}" = true ]; then
+        MANUAL_CREATED=false
+    else
+        restore_manual_if_created
+    fi
+    return "$status"
+}
+
+intent_file_matches() {
+    file=$1
+    expected=$2
+    [ -f "$file" ] || return 1
+    [ -n "${work:-}" ] && [ -d "$work" ] || return 1
+    printf '%s\n' "$expected" > "$work/intent.expected" || return 1
+    cmp -s "$file" "$work/intent.expected"
+}
+
+save_intent_candidate() {
+    value=$1
+    [ -z "${INTENT_CANDIDATE:-}" ] || rm -f "$INTENT_CANDIDATE" 2>/dev/null || true
+    INTENT_CANDIDATE=$(mktemp "${CONF}.tmp.XXXXXX") || {
+        INTENT_CANDIDATE=
+        return 1
+    }
+    printf '%s\n' "$value" > "$INTENT_CANDIDATE" || return 1
+    intent_file_matches "$INTENT_CANDIDATE" "$value" || return 1
+    sync_path "$INTENT_CANDIDATE" || return 1
+}
+
+install_intent_and_verify() {
+    expected=$1
+    [ -n "${INTENT_CANDIDATE:-}" ] || return 1
+    intent_file_matches "$INTENT_CANDIDATE" "$expected" || return 1
+    INTENT_INSTALLING=true
+    if ! mv -f "$INTENT_CANDIDATE" "$CONF"; then
+        INTENT_INSTALLING=false
+        return 1
+    fi
+    INTENT_CANDIDATE=
+    INTENT_REPLACED=true
+    INTENT_INSTALLING=false
+    sync_path "$(target_parent "$CONF")" || return 1
+    [ "$(intent_read)" = "$expected" ] || return 1
+}
+
+backup_intent() {
+    HAD_CONF=false
+    INTENT_REPLACED=false
+    INTENT_INSTALLING=false
+    INTENT_KEEP_BACKUP=false
+    [ -z "${INTENT_BACKUP:-}" ] || rm -f "$INTENT_BACKUP" 2>/dev/null || true
+    INTENT_BACKUP=
+    if path_exists "$CONF"; then
+        [ -f "$CONF" ] || return 1
+        INTENT_BACKUP=$(mktemp "${CONF}.backup.XXXXXX") || {
+            INTENT_BACKUP=
+            return 1
+        }
+        cp -p "$CONF" "$INTENT_BACKUP" || return 1
+        cmp -s "$CONF" "$INTENT_BACKUP" || return 1
+        sync_path "$INTENT_BACKUP" || return 1
+        HAD_CONF=true
+    fi
+}
+
+restore_intent() {
+    result=0
+    restored=false
+    if [ "${INTENT_REPLACED:-false}" != true ] &&
+        [ "${INTENT_INSTALLING:-false}" = true ] &&
+        [ -n "${INTENT_CANDIDATE:-}" ] &&
+        ! path_exists "$INTENT_CANDIDATE"; then
+        # The rename may have completed just before a signal arrived.
+        INTENT_REPLACED=true
+    fi
+    if [ "${INTENT_REPLACED:-false}" = true ]; then
+        if [ "$HAD_CONF" = true ] && [ -n "${INTENT_BACKUP:-}" ] && [ -f "$INTENT_BACKUP" ]; then
+            if mv -f "$INTENT_BACKUP" "$CONF" 2>/dev/null; then
+                INTENT_BACKUP=
+                restored=true
+            else
+                INTENT_KEEP_BACKUP=true
+                say_err "boot intent rollback failed"
+                result=1
+            fi
+        elif [ "$HAD_CONF" = false ]; then
+            if ! rm -f "$CONF" 2>/dev/null; then
+                say_err "boot intent rollback failed"
+                result=1
+            else
+                restored=true
+            fi
+        else
+            INTENT_KEEP_BACKUP=true
+            say_err "boot intent rollback failed"
+            result=1
+        fi
+        INTENT_REPLACED=false
+        INTENT_INSTALLING=false
+        if [ "$restored" = true ] &&
+            ! sync_path "$(target_parent "$CONF")"; then
+            say_err "boot intent rollback failed"
+            result=1
+        fi
+    else
+        INTENT_INSTALLING=false
+    fi
+    if [ -n "${INTENT_CANDIDATE:-}" ]; then
+        rm -f "$INTENT_CANDIDATE" 2>/dev/null || true
+        INTENT_CANDIDATE=
+    fi
+    if [ "$result" -eq 0 ] && [ -n "${INTENT_BACKUP:-}" ]; then
+        rm -f "$INTENT_BACKUP" 2>/dev/null || true
+        INTENT_BACKUP=
+    fi
+    return "$result"
+}
+
+once_marker_state() {
+    if ! path_exists "$ONCE_MARKER"; then
+        printf 'missing\n'
+        return 0
+    fi
+    if [ -L "$ONCE_MARKER" ] || [ ! -f "$ONCE_MARKER" ] ||
+        [ ! -r "$ONCE_MARKER" ] || [ -z "${work:-}" ] ||
+        [ ! -d "$work" ] || [ ! -f "$work/android-once.expected" ]; then
+        printf 'invalid\n'
+        return 0
+    fi
+    if cmp -s "$ONCE_MARKER" "$work/android-once.expected"; then
+        printf 'valid\n'
+    else
+        printf 'invalid\n'
+    fi
+}
+
+mark_manual() {
+    MANUAL_CREATED=false
+    if path_exists "$MANUAL"; then
+        return 0
+    fi
+    manual_parent=$(target_parent "$MANUAL")
+    [ -d "$manual_parent" ] || mkdir -p "$manual_parent" 2>/dev/null || {
+        say_err "manual selection marker unavailable; boot control unchanged"
+        return 1
+    }
+    (umask 077; : > "$MANUAL") 2>/dev/null || {
+        say_err "manual selection marker unavailable; boot control unchanged"
+        return 1
+    }
+    path_exists "$MANUAL" || {
+        say_err "manual selection marker unavailable; boot control unchanged"
+        return 1
+    }
+    MANUAL_CREATED=true
+    return 0
+}
+
+restore_manual_if_created() {
+    if [ "${MANUAL_CREATED:-false}" = true ]; then
+        if [ "${INTENT_REPLACED:-false}" = true ] ||
+            [ "${INTENT_INSTALLING:-false}" = true ] ||
+            [ "${PAGE_ROLLBACK_NEEDED:-false}" = true ]; then
+            return 0
+        fi
+        rm -f "$MANUAL" 2>/dev/null || true
+        sync_path "$(target_parent "$MANUAL")" 2>/dev/null || sync 2>/dev/null || true
+        MANUAL_CREATED=false
+    fi
+}
+
+write_once_marker() {
+    if path_exists "$ONCE_MARKER"; then
+        return 1
+    fi
+    [ -n "${work:-}" ] && [ -d "$work" ] || return 1
+    marker_parent=$(target_parent "$ONCE_MARKER")
+    [ -d "$marker_parent" ] || mkdir -p "$marker_parent" 2>/dev/null || return 1
+    ONCE_CANDIDATE=$(mktemp "${ONCE_MARKER}.tmp.XXXXXX") || {
+        ONCE_CANDIDATE=
+        return 1
+    }
+    printf 'destination=android\npersistent_default=linux\nautomatic_return=false\n' \
+        > "$ONCE_CANDIDATE" || return 1
+    cmp -s "$ONCE_CANDIDATE" "$work/android-once.expected" || return 1
+    sync_path "$ONCE_CANDIDATE" || return 1
+    mv -f "$ONCE_CANDIDATE" "$ONCE_MARKER" || return 1
+    ONCE_CANDIDATE=
+    sync_path "$marker_parent" || return 1
+    [ -f "$ONCE_MARKER" ] &&
+        cmp -s "$ONCE_MARKER" "$work/android-once.expected" || return 1
+}
+
+remove_once_marker() {
+    if ! path_exists "$ONCE_MARKER"; then
+        ONCE_ROLLBACK_NEEDED=false
+        return 0
+    fi
+    rm -f "$ONCE_MARKER" 2>/dev/null || return 1
+    if path_exists "$ONCE_MARKER"; then
+        return 1
+    fi
+    sync_path "$(target_parent "$ONCE_MARKER")" || return 1
+    ONCE_ROLLBACK_NEEDED=false
+}
+
+is_trial_image() {
+    line=$(cat "$CMDLINE" 2>/dev/null || true)
+    case " $line " in
+        *" e5.openwrt="*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+transaction_default_and_page() {
+    intent=$1
+    template_kind=$2
+
+    setup_work || { say_err "transaction setup failed"; return 1; }
+    resolve_misc
+    read_page "$work/original-page.bin" || {
+        say_err "misc read failed"
+        cleanup_work
+        return 1
+    }
+    validate_current_page "$work/original-page.bin" "$work/original-block.bin" || {
+        cleanup_work
+        return 1
+    }
+    ensure_intent_parent || {
+        say_err "transaction setup failed"
+        cleanup_work
+        return 1
+    }
+    backup_intent || {
+        say_err "boot intent backup failed"
+        cleanup_work
+        return 1
+    }
+    save_intent_candidate "$intent" || {
+        say_err "boot intent preparation failed"
+        restore_intent
+        cleanup_work
+        return 1
+    }
+    page_with_template "$work/original-page.bin" "$work/$template_kind.template" "$work/new-page.bin" || {
+        say_err "boot control preparation failed"
+        restore_intent
+        cleanup_work
+        return 1
+    }
+
+    PAGE_ROLLBACK_NEEDED=true
+    if ! write_page_and_verify "$work/new-page.bin"; then
+        restore_intent
+        restore_page "$work/original-page.bin"
+        PAGE_ROLLBACK_NEEDED=false
+        INTENT_INSTALLING=false
+        cleanup_work
+        return 1
+    fi
+    if ! install_intent_and_verify "$intent"; then
+        say_err "boot intent persistence failed"
+        restore_intent
+        restore_page "$work/original-page.bin"
+        PAGE_ROLLBACK_NEEDED=false
+        INTENT_INSTALLING=false
+        cleanup_work
+        return 1
+    fi
+    TX_COMMITTED=true
+    PAGE_ROLLBACK_NEEDED=false
+    cleanup_work
+    return 0
+}
+
+transaction_page_only() {
+    template_kind=$1
+
+    setup_work || { say_err "transaction setup failed"; return 1; }
+    resolve_misc
+    read_page "$work/original-page.bin" || {
+        say_err "misc read failed"
+        cleanup_work
+        return 1
+    }
+    validate_current_page "$work/original-page.bin" "$work/original-block.bin" || {
+        cleanup_work
+        return 1
+    }
+    page_with_template "$work/original-page.bin" "$work/$template_kind.template" "$work/new-page.bin" || {
+        say_err "boot control preparation failed"
+        cleanup_work
+        return 1
+    }
+    PAGE_ROLLBACK_NEEDED=true
+    if ! write_page_and_verify "$work/new-page.bin"; then
+        restore_page "$work/original-page.bin"
+        PAGE_ROLLBACK_NEEDED=false
+        cleanup_work
+        return 1
+    fi
+    TX_COMMITTED=true
+    PAGE_ROLLBACK_NEEDED=false
+    cleanup_work
+    return 0
+}
+
+cmd_default_openwrt() {
+    if is_trial_image; then
+        say_err "a trial image (e5.openwrt=) is never the default boot"
+        return 1
+    fi
+    mark_manual || return 1
+    if ! transaction_default_and_page linux linux; then
+        restore_manual_if_created
+        return 1
+    fi
+    MANUAL_CREATED=false
+    # An explicit OpenWrt choice supersedes one-shot Android. Remove the
+    # marker only after the bounded Linux page is durable, so a failed
+    # transaction cannot silently cancel a pending Android request.
+    if path_exists "$ONCE_MARKER"; then
+        remove_once_marker || {
+            say_err "android once cleanup failed; persistent default is OpenWrt"
+            return 1
+        }
+    fi
+    printf '{"ok":1,"helper_schema":"nx302j-boot-helper-v1","op":"default_openwrt","upstream_operation":"linux","persistent_default":"openwrt","next_boot":"openwrt","linux_slot":"a","android_slot":"b","linux_successful":false,"android_b_preserved":true,"bounded_trial_required":true,"automatic_return":false,"reboot_required":false,"reboot_scheduled":false}\n'
+}
+
+cmd_android_switch() {
+    mark_manual || return 1
+    if ! transaction_default_and_page android android; then
+        restore_manual_if_created
+        return 1
+    fi
+    MANUAL_CREATED=false
+    # The persistent Android choice makes an earlier one-shot marker obsolete.
+    # Report cleanup failure after the commit so a stale marker is not
+    # silently presented as an active one-shot request.
+    if path_exists "$ONCE_MARKER"; then
+        remove_once_marker || {
+            say_err "android once cleanup failed; persistent default is Android"
+            return 1
+        }
+    fi
+    printf '{"ok":1,"helper_schema":"nx302j-boot-helper-v1","op":"android_switch","upstream_operation":"android","persistent_default":"android","next_boot":"android","linux_slot":"a","android_slot":"b","linux_successful":false,"android_b_preserved":true,"bounded_trial_required":true,"automatic_return":false,"reboot_required":true,"reboot_scheduled":false}\n'
+}
+
+cmd_android_once() {
+    [ "$(intent_read)" = linux ] || {
+        say_err "persistent default is not OpenWrt; boot control unchanged"
+        return 1
+    }
+    setup_work || { say_err "transaction setup failed"; return 1; }
+    resolve_misc
+    read_page "$work/original-page.bin" || {
+        say_err "misc read failed"
+        cleanup_work
+        return 1
+    }
+    validate_current_page "$work/original-page.bin" "$work/original-block.bin" || {
+        cleanup_work
+        return 1
+    }
+    marker_state=$(once_marker_state)
+    if [ "$marker_state" = invalid ]; then
+        if ! remove_once_marker; then
+            say_err "android once cleanup failed; invalid marker; boot control unchanged"
+            cleanup_work
+            return 1
+        fi
+    fi
+    original_raw=$(file_hex "$work/original-block.bin")
+    if path_exists "$ONCE_MARKER"; then
+        case "$original_raw" in
+            "$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX")
+                say_err "android once is already pending; boot control unchanged"
+                cleanup_work
+                return 1
+                ;;
+            "$LINUX_HEX"|"$LINUX_CONSUMED_HEX")
+                # A marker paired with a Linux control page is stale from an
+                # interrupted rollback or an earlier handoff. Clear it before
+                # starting a fresh one-shot request.
+                remove_once_marker || {
+                    say_err "android once cleanup failed; boot control unchanged"
+                    cleanup_work
+                    return 1
+                }
+                ;;
+        esac
+    fi
+    page_with_template "$work/original-page.bin" "$work/android.template" "$work/new-page.bin" || {
+        say_err "boot control preparation failed"
+        cleanup_work
+        return 1
+    }
+    if ! mark_manual; then
+        cleanup_work
+        return 1
+    fi
+    ONCE_ROLLBACK_NEEDED=true
+    if ! write_once_marker; then
+        say_err "android once persistence failed"
+        if path_exists "$ONCE_MARKER"; then
+            remove_once_marker || say_err "android once recovery cleanup failed"
+        fi
+        ONCE_ROLLBACK_NEEDED=false
+        restore_manual_if_created
+        cleanup_work
+        return 1
+    fi
+    PAGE_ROLLBACK_NEEDED=true
+    if ! write_page_and_verify "$work/new-page.bin"; then
+        if restore_page "$work/original-page.bin"; then
+            PAGE_ROLLBACK_NEEDED=false
+            if ! remove_once_marker; then
+                say_err "android once recovery cleanup failed"
+            fi
+            ONCE_ROLLBACK_NEEDED=false
+            restore_manual_if_created
+        else
+            # If rollback cannot be verified, keep the marker and manual
+            # selection so a possibly Android-armed page remains observable.
+            MANUAL_CREATED=false
+            PAGE_ROLLBACK_NEEDED=false
+            ONCE_ROLLBACK_NEEDED=false
+        fi
+        cleanup_work
+        return 1
+    fi
+    TX_COMMITTED=true
+    PAGE_ROLLBACK_NEEDED=false
+    ONCE_ROLLBACK_NEEDED=false
+    MANUAL_CREATED=false
+    cleanup_work
+    printf '{"ok":1,"helper_schema":"nx302j-boot-helper-v1","op":"android_once","upstream_operation":"android","upstream_equivalent":"android_switch","persistent_default":"openwrt","next_boot":"android","one_shot":true,"automatic_return":false,"return_contract":"android_handoff_required","linux_slot":"a","android_slot":"b","linux_successful":false,"android_b_preserved":true,"bounded_trial_required":true,"reboot_required":true,"reboot_scheduled":false}\n'
+}
+
+cmd_rearm() {
+    [ "$(intent_read)" = linux ] || {
+        printf '{"ok":1,"op":"rearm","changed":false,"reason":"default_is_not_openwrt","next_boot":"unchanged"}\n'
+        return 0
+    }
+    # An e5.openwrt= trial boot owns its own 180-second guard. Re-arming A
+    # before that guard reaches a healthy verdict would replenish tries and
+    # turn a timeout reboot into another Linux boot instead of Android B.
+    if is_trial_image; then
+        printf '{"ok":1,"op":"rearm","changed":false,"reason":"trial_image","next_boot":"unchanged","linux_successful":false}\n'
+        return 0
+    fi
+    if path_exists "$ONCE_MARKER"; then
+        setup_work || return 1
+        resolve_misc
+        read_page "$work/original-page.bin" || {
+            say_err "misc read failed"
+            cleanup_work
+            return 1
+        }
+        raw=$(page_control_hex "$work/original-page.bin" "$work/original-block.bin") || {
+            say_err "misc control read failed"
+            cleanup_work
+            return 1
+        }
+        marker_state=$(once_marker_state)
+        cleanup_work
+        case "$raw" in
+            "$LINUX_HEX"|"$LINUX_CONSUMED_HEX")
+                if [ "$marker_state" = invalid ]; then
+                    remove_once_marker || {
+                        say_err "android once cleanup failed; invalid marker; boot control unchanged"
+                        return 1
+                    }
+                fi
+                transaction_page_only linux || return 1
+                remove_once_marker || {
+                    say_err "android once recovery cleanup failed"
+                    return 1
+                }
+                ;;
+            "$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX")
+                if [ "$marker_state" = valid ]; then
+                    printf '{"ok":1,"op":"rearm","changed":false,"reason":"android_once_pending","next_boot":"android"}\n'
+                    return 0
+                fi
+                remove_once_marker || {
+                    say_err "android once cleanup failed; invalid marker; boot control unchanged"
+                    return 1
+                }
+                transaction_page_only linux || return 1
+                printf '{"ok":1,"op":"rearm","changed":true,"reason":"invalid_android_once_marker_recovered","next_boot":"openwrt","linux_slot":"a","android_slot":"b","linux_successful":false}\n'
+                return 0
+                ;;
+            *)
+                say_err "unexpected NX302J boot control; boot control unchanged"
+                return 1
+                ;;
+        esac
+        printf '{"ok":1,"op":"rearm","changed":true,"reason":"android_once_handoff_observed","next_boot":"openwrt","linux_slot":"a","android_slot":"b","linux_successful":false}\n'
+        return 0
+    fi
+    transaction_page_only linux || return 1
+    printf '{"ok":1,"op":"rearm","changed":true,"reason":"default_is_openwrt","next_boot":"openwrt","linux_slot":"a","android_slot":"b","linux_successful":false}\n'
+}
+
+cmd_auto_default() {
+    if path_exists "$MANUAL"; then
+        printf '{"ok":1,"op":"auto_default","changed":false,"reason":"manual_selection"}\n'
+        return 0
+    fi
+    if path_exists "$FAILSAFE"; then
+        printf '{"ok":1,"op":"auto_default","changed":false,"reason":"failsafe"}\n'
+        return 0
+    fi
+    if path_exists "$CHARGING"; then
+        printf '{"ok":1,"op":"auto_default","changed":false,"reason":"charging_boot"}\n'
+        return 0
+    fi
+    if is_trial_image; then
+        printf '{"ok":1,"op":"auto_default","changed":false,"reason":"trial_image"}\n'
+        return 0
+    fi
+    current=$(intent_read)
+    case "$current" in
+        linux)
+            printf '{"ok":1,"op":"auto_default","changed":false,"reason":"already_openwrt"}\n'
+            return 0
+            ;;
+        android) ;;
+        *)
+            printf '{"ok":1,"op":"auto_default","changed":false,"reason":"unknown_intent"}\n'
+            return 0
+            ;;
+    esac
+    if path_exists "$ONCE_MARKER"; then
+        # android_once only exists while Linux is the persistent default, so
+        # any marker seen under Android is stale cleanup left by a committed
+        # Android switch or interrupted recovery.
+        remove_once_marker || {
+            say_err "android once cleanup failed; boot control unchanged"
+            return 1
+        }
+    fi
+    transaction_default_and_page linux linux || return 1
+    printf '{"ok":1,"op":"auto_default","changed":true,"reason":"promoted_after_normal_boot","persistent_default":"openwrt","next_boot":"openwrt","linux_slot":"a","android_slot":"b","linux_successful":false,"reboot_required":false,"reboot_scheduled":false}\n'
+}
+
+json_bool() {
+    [ "$1" = true ] && printf 'true' || printf 'false'
+}
+
+cmd_status() {
+    json=0
+    [ "${1:-}" = "--json" ] && json=1
+    setup_work >/dev/null 2>&1 || { say_err "status setup failed"; return 1; }
+    resolve_misc
+    read_page "$work/status-page.bin" || {
+        cleanup_work
+        say_err "misc read failed"
+        return 1
+    }
+    raw=$(page_control_hex "$work/status-page.bin" "$work/status-block.bin") || {
+        cleanup_work
+        say_err "misc control read failed"
+        return 1
+    }
+    marker_state=$(once_marker_state)
+    cleanup_work
+    default=$(intent_read)
+    default_label=$default
+    [ "$default_label" = linux ] && default_label=openwrt
+    next=unknown
+    warning=none
+    case "$raw" in
+        "$LINUX_HEX")
+            next=openwrt
+            ;;
+        "$LINUX_CONSUMED_HEX")
+            next=android
+            warning=linux_trial_consumed
+            ;;
+        "$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX")
+            next=android
+            ;;
+        "$ANDROID_LEGACY_HEX")
+            next=android
+            warning=legacy_android_a_success_bit
+            ;;
+        *)
+            warning=unexpected_control
+            ;;
+    esac
+    pending=false
+    if [ "$default" = linux ] && [ "$marker_state" = valid ]; then
+        case "$raw" in
+            "$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX")
+                pending=true
+                ;;
+        esac
+    fi
+    return_contract=not_applicable
+    [ "$pending" = false ] || return_contract=android_handoff_required
+    reboot_required=false
+    if [ "$pending" = true ]; then
+        reboot_required=true
+    elif [ "$next" = openwrt ] && [ "$default_label" = android ]; then
+        reboot_required=true
+    elif [ "$next" = android ] && [ "$default_label" = openwrt ]; then
+        reboot_required=true
+    fi
+    if [ "$warning" = unexpected_control ]; then
+        if [ "$json" -eq 1 ]; then
+            printf '{"ok":0,"helper_schema":"nx302j-boot-helper-v1","profile":"nx302j","error":"unexpected_control","detail":"unexpected NX302J boot control; boot control unchanged","capabilities":{"default_openwrt":false,"android_switch":false,"android_once_handoff":false,"android_once_automatic_return":false,"rearm":false,"auto_default":false,"reboot_scheduling":false,"linux_success_marking":false},"default":"%s","default_intent":"%s","next_boot":"unknown","control_hex":"%s","warning":"unexpected_control","linux_slot":"a","android_slot":"b","linux_successful":false,"android_b_preserved":false,"bounded_trial_required":true,"pending_android_once":false,"automatic_return":false,"return_contract":"not_applicable","android_once_upstream_equivalent":"android_switch","reboot_required":false,"reboot_scheduled":false}\n' \
+                "$default_label" "$default" "$raw"
+        else
+            printf 'default boot: %s\n' "$default_label"
+            printf 'next boot: unknown\n'
+            printf 'misc bootloader_control: %s\n' "$raw"
+            printf 'warning: unexpected_control\n'
+            printf 'android once pending: false\n'
+        fi
+        return 1
+    fi
+    if [ "$json" -eq 1 ]; then
+        printf '{"ok":1,"helper_schema":"nx302j-boot-helper-v1","profile":"nx302j","capabilities":{"default_openwrt":true,"android_switch":true,"android_once_handoff":true,"android_once_automatic_return":false,"rearm":true,"auto_default":true,"reboot_scheduling":false,"linux_success_marking":false},"default":"%s","default_intent":"%s","next_boot":"%s","control_hex":"%s","warning":"%s","linux_slot":"a","android_slot":"b","linux_successful":false,"android_b_preserved":true,"bounded_trial_required":true,"pending_android_once":%s,"automatic_return":false,"return_contract":"%s","android_once_upstream_equivalent":"android_switch","reboot_required":%s,"reboot_scheduled":false}\n' \
+            "$default_label" "$default" "$next" "$raw" "$warning" "$(json_bool "$pending")" "$return_contract" "$(json_bool "$reboot_required")"
+    else
+        printf 'default boot: %s\n' "$default_label"
+        printf 'next boot: %s\n' "$next"
+        printf 'misc bootloader_control: %s\n' "$raw"
+        printf 'warning: %s\n' "$warning"
+        printf 'android once pending: %s\n' "$pending"
+    fi
+    return 0
+}
+
+cmd_next() {
+    resolve_misc
+    setup_work >/dev/null 2>&1 || return 1
+    read_page "$work/next-page.bin" || {
+        say_err "misc read failed"
+        cleanup_work
+        return 1
+    }
+    raw=$(page_control_hex "$work/next-page.bin" "$work/next-block.bin") || {
+        say_err "misc control read failed"
+        cleanup_work
+        return 1
+    }
+    cleanup_work
+    case "$raw" in
+        "$LINUX_HEX") printf 'openwrt\n' ;;
+        "$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX") printf 'android\n' ;;
+        "$LINUX_CONSUMED_HEX") printf 'android\n' ;;
+        *) printf 'unknown\n'; return 1 ;;
+    esac
+}
+
+action=${1:-status}
+
+trap 'cleanup_final' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+case "$action" in
+    status)
+        if [ "$#" -le 1 ]; then
+            cmd_status
+        elif [ "$#" -eq 2 ] && [ "$2" = "--json" ]; then
+            cmd_status --json
+        else
+            die_usage
+        fi
+        ;;
+    next) [ "$#" -eq 1 ] || die_usage; cmd_next ;;
+    default-openwrt|linux)
+        [ "$#" -eq 1 ] || die_usage
+        acquire_lock
+        cmd_default_openwrt
+        ;;
+    android-once)
+        [ "$#" -eq 1 ] || die_usage
+        acquire_lock
+        cmd_android_once
+        ;;
+    android-switch)
+        [ "$#" -eq 1 ] || die_usage
+        acquire_lock
+        cmd_android_switch
+        ;;
+    --rearm)
+        [ "$#" -eq 1 ] || die_usage
+        acquire_lock
+        cmd_rearm
+        ;;
+    --auto-default)
+        [ "$#" -eq 1 ] || die_usage
+        acquire_lock
+        cmd_auto_default
+        ;;
+    *) die_usage ;;
+esac

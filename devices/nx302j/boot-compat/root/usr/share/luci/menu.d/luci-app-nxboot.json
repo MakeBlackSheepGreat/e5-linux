@@ -1,0 +1,13 @@
+{
+	"admin/system/nxboot": {
+		"title": "启动切换",
+		"order": 86,
+		"action": {
+			"type": "view",
+			"path": "nxboot/switch"
+		},
+		"depends": {
+			"acl": [ "luci-app-nxboot" ]
+		}
+	}
+}

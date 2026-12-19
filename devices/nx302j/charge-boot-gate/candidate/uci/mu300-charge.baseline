@@ -1,0 +1,9 @@
+
+config charge 'main'
+	option enabled '1'
+	option start '70'
+	option stop '80'
+	option paused '0'
+	option full_once '0'
+	option power_on '0'
+

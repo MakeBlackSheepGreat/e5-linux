@@ -1,0 +1,692 @@
+#!/usr/bin/python3
+"""NX302J screen USB role backend with persistent-host and rollback contracts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+from typing import Callable
+
+try:
+    import fcntl
+except ImportError:  # Windows offline tests use a process-local no-op lock.
+    fcntl = None
+
+
+MARKER = 'NX302J_SCREEN_USB_ROLE_V1'
+ROLE_POLICIES = ('auto', 'device', 'host')
+ATTACH_ROLES = ('host', 'device', 'none')
+CFG = 'unisoc_modem.usb'
+
+
+class ContractError(RuntimeError):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+
+
+def _flag(value: object) -> int:
+    return 1 if value in (1, True, '1') else 0
+
+
+class Uci:
+    def __init__(self, executable: str | None = None) -> None:
+        self.executable = executable or 'uci'
+
+    @property
+    def available(self) -> bool:
+        if os.path.isabs(self.executable):
+            return os.access(self.executable, os.X_OK)
+        return any(
+            os.access(os.path.join(folder, self.executable), os.X_OK)
+            for folder in os.environ.get('PATH', '').split(os.pathsep)
+            if folder
+        )
+
+    def run(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [self.executable, '-q', *args],
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=8,
+            check=False,
+        )
+
+    def get(self, key: str) -> str:
+        result = self.run(['get', CFG + '.' + key])
+        if result.returncode:
+            raise ContractError('persistent_state_unavailable')
+        return result.stdout.strip()
+
+    def changes(self) -> list[str]:
+        result = self.run(['changes', 'unisoc_modem'])
+        if result.returncode:
+            raise ContractError('persistent_state_unavailable')
+        return [line for line in result.stdout.splitlines() if line.strip()]
+
+    def set_commit(self, key: str, value: str) -> None:
+        result = self.run(['set', f'{CFG}.{key}={value}'])
+        if result.returncode:
+            raise ContractError('persistent_state_write_failed')
+        result = self.run(['commit', 'unisoc_modem'])
+        if result.returncode:
+            raise ContractError('persistent_state_commit_failed')
+
+
+class Backend:
+    def __init__(
+        self,
+        *,
+        control: Path | None = None,
+        status: Path | None = None,
+        control_real: str = '',
+        status_real: str = '',
+        policy: str = '',
+        role: str = '',
+        supported: tuple[str, ...] = (),
+        host_sink: int = 0,
+        error: str = '',
+    ) -> None:
+        self.control = control
+        self.status = status
+        self.control_real = control_real
+        self.status_real = status_real
+        self.policy = policy
+        self.role = role
+        self.supported = supported
+        self.host_sink = host_sink
+        self.error = error
+
+    @property
+    def usable(self) -> bool:
+        return bool(self.control and self.status and not self.error)
+
+
+class Controller:
+    def __init__(
+        self,
+        *,
+        sys_root: Path = Path('/sys'),
+        config_root: Path = Path('/sys/kernel/config/usb_gadget'),
+        proc_config: Path = Path('/proc/config.gz'),
+        lock_path: Path = Path('/run/unisoc-usb/screen-usb-role.lock'),
+        uci: Uci | None = None,
+        realpaths: dict[str, str] | None = None,
+        modes: dict[str, int] | None = None,
+        access: dict[str, bool] | None = None,
+        policy_writer: Callable[[Path, str], bool] | None = None,
+    ) -> None:
+        self.sys_root = Path(sys_root)
+        self.config_root = Path(config_root)
+        self.proc_config = Path(proc_config)
+        self.lock_path = Path(lock_path)
+        self.uci = uci or Uci()
+        self.realpaths = realpaths or {}
+        self.modes = modes or {}
+        self.access = access or {}
+        self.policy_writer = policy_writer or self._write_policy
+
+    def _resolved(self, path: Path) -> Path | None:
+        mapped = self.realpaths.get(str(path))
+        if mapped:
+            return Path(mapped)
+        try:
+            return path.resolve(strict=False)
+        except OSError:
+            return None
+
+    def _mode(self, path: Path) -> int | None:
+        if str(path) in self.modes:
+            return self.modes[str(path)]
+        try:
+            return stat.S_IMODE(path.stat().st_mode)
+        except OSError:
+            return None
+
+    def _access(self, path: Path) -> bool:
+        if str(path) in self.access:
+            return self.access[str(path)]
+        try:
+            return os.access(path, os.W_OK)
+        except OSError:
+            return False
+
+    def _write_policy(self, path: Path, value: str) -> bool:
+        try:
+            path.write_text(value + '\n', encoding='utf-8')
+            return True
+        except OSError:
+            return False
+
+    def _unavailable(self, error: str) -> Backend:
+        return Backend(error=error)
+
+    def _probe_policy(self, path: Path) -> Backend:
+        parent = path.parent
+        status = parent / 'usb_role'
+        if 'typec' not in parent.name:
+            return self._unavailable('usb_role_policy_not_typec')
+        control_real = self._resolved(path)
+        status_real = self._resolved(status)
+        devices_root = self._resolved(self.sys_root / 'devices')
+        if (
+            control_real is None
+            or status_real is None
+            or devices_root is None
+            or devices_root not in control_real.parents
+            or devices_root not in status_real.parents
+            or control_real.parent != status_real.parent
+            or control_real.name != 'usb_role_policy'
+            or status_real.name != 'usb_role'
+        ):
+            return self._unavailable('usb_role_policy_pair_invalid')
+        policy = _read(path)
+        role = _read(status)
+        if policy not in ROLE_POLICIES and policy != 'host-sink':
+            return self._unavailable('usb_role_policy_value_unsafe')
+        if role not in ATTACH_ROLES:
+            return self._unavailable('usb_role_value_unsafe')
+        mode = self._mode(path)
+        if mode is None or not (mode & 0o222) or not self._access(path):
+            return self._unavailable('usb_role_policy_not_writable')
+
+        sink_node = parent / 'usb_host_sink_supported'
+        sink = 1 if _read(sink_node) == '1' else 0
+        if policy == 'host-sink' and not sink:
+            return self._unavailable('host_sink_without_capability')
+        supported = ROLE_POLICIES + (('host-sink',) if sink else ())
+        return Backend(
+            control=path,
+            status=status,
+            control_real=str(control_real),
+            status_real=str(status_real),
+            policy=policy,
+            role=role,
+            supported=supported,
+            host_sink=sink,
+        )
+
+    def probe(self) -> Backend:
+        nodes = sorted((self.sys_root / 'bus/platform/devices').glob('*/usb_role_policy'))
+        if len(nodes) != 1:
+            return self._unavailable(
+                'usb_role_policy_ambiguous' if nodes else 'usb_role_policy_missing'
+            )
+        return self._probe_policy(nodes[0])
+
+    def _intent(self) -> int:
+        value = self.uci.get('role_auto')
+        if value == '':
+            return 0
+        if value not in ('0', '1'):
+            raise ContractError('persistent_host_intent_invalid')
+        return int(value)
+
+    def _check_persistent_prereqs(self) -> None:
+        if not self.uci.available:
+            raise ContractError('persistent_state_unavailable')
+        if self.uci.changes():
+            raise ContractError('persistent_state_has_unsaved_changes')
+        self._intent()
+
+    def _ncm_fingerprint(self) -> str:
+        digest = hashlib.sha256()
+        for gadget in sorted(self.config_root.glob('*')) if self.config_root.exists() else []:
+            digest.update(('gadget:' + gadget.name + '\0').encode('utf-8'))
+            digest.update(_read(gadget / 'UDC').encode('utf-8') + b'\0')
+            for link in sorted((gadget / 'configs').glob('*/*')):
+                if not link.is_symlink():
+                    continue
+                try:
+                    target = os.readlink(link)
+                except OSError:
+                    target = '<unreadable>'
+                digest.update(
+                    ('link:' + link.relative_to(gadget).as_posix() + '=' + target + '\0').encode(
+                        'utf-8'
+                    )
+                )
+            for function in sorted((gadget / 'functions').glob('*')):
+                digest.update(('function:' + function.name + '\0').encode('utf-8'))
+                for name in ('ifname', 'dev_addr', 'host_addr'):
+                    value = _read(function / name)
+                    digest.update((name + '=' + value + '\0').encode('utf-8'))
+        return digest.hexdigest()
+
+    def _lock(self):
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        stream = self.lock_path.open('a+')
+        if fcntl is not None:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        return stream
+
+    def _rollback_policy(self, backend: Backend, previous: str) -> tuple[int, int, str]:
+        if _read(backend.control) == previous:
+            return 1, 0, ''
+        wrote = self.policy_writer(backend.control, previous)
+        readback = _read(backend.control)
+        if wrote and readback == previous:
+            return 1, 1, ''
+        return 0, 0, 'policy_rollback_failed'
+
+    def _rollback_intent(self, previous: int) -> tuple[int, int, str]:
+        try:
+            current = self._intent()
+            if current == previous:
+                return 1, 0, ''
+            self.uci.set_commit('role_auto', str(previous))
+            if self._intent() == previous:
+                return 1, 1, ''
+            return 0, 0, 'intent_rollback_readback_failed'
+        except (ContractError, OSError, subprocess.SubprocessError):
+            return 0, 0, 'intent_rollback_failed'
+
+    def _result(
+        self,
+        *,
+        ok: int,
+        requested: str,
+        intent: int | None,
+        backend: Backend,
+        previous_policy: str = '',
+        previous_intent: int | None = None,
+        write_attempted: int = 0,
+        changed: int = 0,
+        restored: int = 1,
+        rolled_back: int = 0,
+        rollback_failed: int = 0,
+        readback: str = '',
+        readback_intent: int | None = None,
+        error: str = '',
+        ncm_before: str = '',
+        ncm_after: str = '',
+    ) -> dict:
+        return {
+            'ok': ok,
+            'action': 'role',
+            'requested_role': requested,
+            'requested_boot_host': intent,
+            'role_backend': 'pmic-usb-role-policy' if backend.usable else 'unavailable',
+            'role_control': str(backend.control or ''),
+            'role_probe_error': backend.error,
+            'previous_value': previous_policy,
+            'previous_boot_host': previous_intent,
+            'write_attempted': write_attempted,
+            'changed': changed,
+            'restored': restored,
+            'rolled_back': rolled_back,
+            'rollback_failed': rollback_failed,
+            'readback': readback,
+            'readback_boot_host': readback_intent,
+            'role_auto': readback_intent if readback_intent is not None else previous_intent,
+            'host_sink_supported': backend.host_sink,
+            'ncm_preserved': int(bool(ncm_before) and ncm_before == ncm_after),
+            'ncm_before': ncm_before,
+            'ncm_after': ncm_after,
+            'error': error,
+        }
+
+    def set_role(self, role: str, boot_host: str) -> dict:
+        backend = self.probe()
+        if role not in (*ROLE_POLICIES, 'host-sink'):
+            return self._result(ok=0, requested=role, intent=None, backend=backend,
+                                error='invalid_usb_role')
+        if boot_host not in ('0', '1'):
+            return self._result(ok=0, requested=role, intent=None, backend=backend,
+                                error='invalid_boot_host_value')
+        requested_intent = int(boot_host)
+        if role == 'host-sink' and requested_intent:
+            return self._result(ok=0, requested=role, intent=requested_intent,
+                                backend=backend,
+                                error='host_sink_cannot_be_persistent')
+        if requested_intent and role != 'host':
+            return self._result(ok=0, requested=role, intent=requested_intent,
+                                backend=backend,
+                                error='persistent_host_requires_host_role')
+        if not backend.usable:
+            return self._result(ok=0, requested=role, intent=requested_intent,
+                                backend=backend, error='usb_role_control_unavailable')
+        if role not in backend.supported:
+            return self._result(ok=0, requested=role, intent=requested_intent,
+                                backend=backend, error='usb_role_unsupported')
+
+        lock = self._lock()
+        try:
+            backend = self.probe()
+            if not backend.usable or role not in backend.supported:
+                return self._result(ok=0, requested=role, intent=requested_intent,
+                                    backend=backend,
+                                    error='usb_role_control_unavailable')
+            try:
+                self._check_persistent_prereqs()
+                previous_intent = self._intent()
+            except ContractError as error:
+                return self._result(ok=0, requested=role, intent=requested_intent,
+                                    backend=backend, error=error.code)
+
+            previous_policy = backend.policy
+            ncm_before = self._ncm_fingerprint()
+            if previous_policy == role and previous_intent == requested_intent:
+                return self._result(ok=1, requested=role, intent=requested_intent,
+                                    backend=backend, previous_policy=previous_policy,
+                                    previous_intent=previous_intent,
+                                    readback=previous_policy,
+                                    readback_intent=previous_intent,
+                                    ncm_before=ncm_before, ncm_after=ncm_before)
+
+            wrote = False
+            if previous_policy != role:
+                wrote = self.policy_writer(backend.control, role)
+                readback = _read(backend.control)
+                if not wrote or readback != role:
+                    restored, rolled_back, rollback_error = self._rollback_policy(
+                        backend, previous_policy
+                    )
+                    after = _read(backend.control)
+                    return self._result(
+                        ok=0,
+                        requested=role,
+                        intent=requested_intent,
+                        backend=backend,
+                        previous_policy=previous_policy,
+                        previous_intent=previous_intent,
+                        write_attempted=1,
+                        restored=restored,
+                        rolled_back=rolled_back,
+                        rollback_failed=int(rollback_error != ''),
+                        readback=after,
+                        readback_intent=previous_intent,
+                        error=('usb_role_readback_mismatch' if wrote
+                               else 'usb_role_write_failed')
+                              + (('; ' + rollback_error) if rollback_error else ''),
+                        ncm_before=ncm_before,
+                        ncm_after=self._ncm_fingerprint(),
+                    )
+
+            intent_write = previous_intent != requested_intent
+            if intent_write:
+                try:
+                    self.uci.set_commit('role_auto', str(requested_intent))
+                    if self._intent() != requested_intent:
+                        raise ContractError('persistent_state_readback_mismatch')
+                except (ContractError, OSError, subprocess.SubprocessError) as error:
+                    policy_restored, policy_rolled, policy_error = self._rollback_policy(
+                        backend, previous_policy
+                    )
+                    intent_restored, intent_rolled, intent_error = self._rollback_intent(
+                        previous_intent
+                    )
+                    errors = [
+                        getattr(error, 'code', 'persistent_state_write_failed'),
+                        policy_error,
+                        intent_error,
+                    ]
+                    return self._result(
+                        ok=0,
+                        requested=role,
+                        intent=requested_intent,
+                        backend=backend,
+                        previous_policy=previous_policy,
+                        previous_intent=previous_intent,
+                        write_attempted=1,
+                        restored=int(policy_restored and intent_restored),
+                        rolled_back=int(policy_rolled or intent_rolled),
+                        rollback_failed=int(bool(policy_error or intent_error)),
+                        readback=_read(backend.control),
+                        readback_intent=previous_intent,
+                        error='; '.join(value for value in errors if value),
+                        ncm_before=ncm_before,
+                        ncm_after=self._ncm_fingerprint(),
+                    )
+
+            ncm_after = self._ncm_fingerprint()
+            if ncm_before != ncm_after:
+                policy_restored, policy_rolled, policy_error = self._rollback_policy(
+                    backend, previous_policy
+                )
+                intent_restored, intent_rolled, intent_error = self._rollback_intent(
+                    previous_intent
+                )
+                return self._result(
+                    ok=0,
+                    requested=role,
+                    intent=requested_intent,
+                    backend=backend,
+                    previous_policy=previous_policy,
+                    previous_intent=previous_intent,
+                    write_attempted=1,
+                    restored=int(policy_restored and intent_restored),
+                    rolled_back=int(policy_rolled or intent_rolled),
+                    rollback_failed=int(bool(policy_error or intent_error)),
+                    readback=_read(backend.control),
+                    readback_intent=previous_intent,
+                    error='ncm_configuration_changed',
+                    ncm_before=ncm_before,
+                    ncm_after=ncm_after,
+                )
+
+            return self._result(
+                ok=1,
+                requested=role,
+                intent=requested_intent,
+                backend=backend,
+                previous_policy=previous_policy,
+                previous_intent=previous_intent,
+                write_attempted=int(previous_policy != role or intent_write),
+                changed=int(previous_policy != role or intent_write),
+                readback=role,
+                readback_intent=requested_intent,
+                ncm_before=ncm_before,
+                ncm_after=ncm_after,
+            )
+        finally:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            finally:
+                lock.close()
+
+    def boot(self) -> dict:
+        backend = self.probe()
+        if not backend.usable or 'host' not in backend.supported:
+            return self._result(ok=0, requested='boot', intent=None, backend=backend,
+                                error='usb_role_control_unavailable')
+        try:
+            intended = self._intent()
+        except ContractError as error:
+            return self._result(ok=0, requested='boot', intent=None, backend=backend,
+                                error=error.code)
+        target = 'host' if intended else 'auto'
+        lock = self._lock()
+        try:
+            backend = self.probe()
+            if not backend.usable or target not in backend.supported:
+                return self._result(ok=0, requested='boot', intent=intended,
+                                    backend=backend,
+                                    error='usb_role_control_unavailable')
+            previous = backend.policy
+            ncm_before = self._ncm_fingerprint()
+            if previous == target:
+                return self._result(ok=1, requested='boot', intent=intended,
+                                    backend=backend, previous_policy=previous,
+                                    previous_intent=intended, readback=target,
+                                    readback_intent=intended,
+                                    ncm_before=ncm_before, ncm_after=ncm_before)
+            wrote = self.policy_writer(backend.control, target)
+            readback = _read(backend.control)
+            ncm_after = self._ncm_fingerprint()
+            if not wrote or readback != target:
+                restored, rolled, rollback_error = self._rollback_policy(backend, previous)
+                return self._result(
+                    ok=0,
+                    requested='boot',
+                    intent=intended,
+                    backend=backend,
+                    previous_policy=previous,
+                    previous_intent=intended,
+                    write_attempted=1,
+                    restored=restored,
+                    rolled_back=rolled,
+                    rollback_failed=int(bool(rollback_error)),
+                    readback=_read(backend.control),
+                    readback_intent=intended,
+                    error=('usb_role_readback_mismatch' if wrote
+                           else 'usb_role_write_failed')
+                          + (('; ' + rollback_error) if rollback_error else ''),
+                    ncm_before=ncm_before,
+                    ncm_after=self._ncm_fingerprint(),
+                )
+            if ncm_before != ncm_after:
+                restored, rolled, rollback_error = self._rollback_policy(backend, previous)
+                return self._result(
+                    ok=0,
+                    requested='boot',
+                    intent=intended,
+                    backend=backend,
+                    previous_policy=previous,
+                    previous_intent=intended,
+                    write_attempted=1,
+                    restored=restored,
+                    rolled_back=rolled,
+                    rollback_failed=int(bool(rollback_error)),
+                    readback=_read(backend.control),
+                    readback_intent=intended,
+                    error='ncm_configuration_changed'
+                          + (('; ' + rollback_error) if rollback_error else ''),
+                    ncm_before=ncm_before,
+                    ncm_after=ncm_after,
+                )
+            return self._result(
+                ok=1,
+                requested='boot',
+                intent=intended,
+                backend=backend,
+                previous_policy=previous,
+                previous_intent=intended,
+                write_attempted=1,
+                changed=1,
+                readback=target,
+                readback_intent=intended,
+                ncm_before=ncm_before,
+                ncm_after=ncm_after,
+            )
+        finally:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            finally:
+                lock.close()
+
+    def state(self, baseline: dict | None = None) -> dict:
+        baseline = baseline if isinstance(baseline, dict) else {}
+        backend = self.probe()
+        try:
+            intent = self._intent()
+            intent_error = ''
+        except ContractError as error:
+            intent = 0
+            intent_error = error.code
+        supported = list(backend.supported)
+        host_supported = int(backend.usable and 'host' in supported)
+        boot_supported = int(
+            host_supported
+            and self.uci.available
+            and not intent_error
+        )
+        ncm_hash = self._ncm_fingerprint()
+        result = dict(baseline)
+        result.update(
+            {
+                'ok': 1,
+                'role': backend.role or str(baseline.get('role') or 'none'),
+                'policy': backend.policy or str(baseline.get('policy') or 'auto'),
+                'role_auto': intent,
+                'host_supported': host_supported,
+                'host_sink_supported': backend.host_sink,
+                'usb_host_boot_supported': boot_supported,
+                'role_supported': supported,
+                'role_backend': 'pmic-usb-role-policy' if backend.usable else 'unavailable',
+                'role_control': str(backend.control or ''),
+                'role_probe_error': backend.error or intent_error,
+                'role_pending': 0,
+                'role_error': int(bool(backend.error or intent_error)),
+                'pending': 0,
+                'requested_role': '',
+                'last_error': backend.error or intent_error,
+                'ncm_fingerprint': ncm_hash,
+                'role_contract': {
+                    'version': 2,
+                    'backend': 'pmic-usb-role-policy' if backend.usable else 'unavailable',
+                    'control': str(backend.control or ''),
+                    'control_real': backend.control_real,
+                    'status': str(backend.status or ''),
+                    'status_real': backend.status_real,
+                    'supported': supported,
+                    'roles': {
+                        name: int(name in supported)
+                        for name in ('auto', 'device', 'host', 'host-sink')
+                    },
+                    'host_sink': backend.host_sink,
+                    'boot_host': boot_supported,
+                    'persistent_intent': 'unisoc_modem.usb.role_auto',
+                    'readback': 1,
+                    'rollback': 1,
+                    'ncm_priority': 1,
+                    'ncm_unchanged': 1,
+                    'error': backend.error or intent_error,
+                },
+            }
+        )
+        return result
+
+
+def _json(value: dict) -> None:
+    print(json.dumps(value, ensure_ascii=False, separators=(',', ':')))
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    controller = Controller()
+    try:
+        if args == ['get']:
+            raw = sys.stdin.read().strip()
+            try:
+                baseline = json.loads(raw) if raw else {}
+            except (TypeError, ValueError):
+                baseline = {}
+            _json(controller.state(baseline))
+            return 0
+        if args == ['intent']:
+            print(controller._intent())
+            return 0
+        if len(args) == 3 and args[0] == 'set-role':
+            result = controller.set_role(args[1], args[2])
+        elif args == ['boot']:
+            result = controller.boot()
+        else:
+            _json({'ok': 0, 'error': 'invalid_request'})
+            return 2
+        _json(result)
+        return 0 if result.get('ok') else 1
+    except (ContractError, OSError, subprocess.SubprocessError) as error:
+        _json({'ok': 0, 'error': getattr(error, 'code', 'usb_role_contract_failed')})
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

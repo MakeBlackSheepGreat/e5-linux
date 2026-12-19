@@ -1,0 +1,14 @@
+/*
+ * NX302J E5 compatibility patch for LuCI Aurora 1.4.0.
+ *
+ * E5 injects .mud-toasts after the Aurora stylesheets with top: 14px.
+ * On narrow viewports a long toast or SMS notification covers the
+ * top-left #navigation-toggle hit area. Keep feedback visible below
+ * Aurora's 3.5rem header, with a 1rem gap.
+ *
+ * "body" raises specificity above mu300/common.js's late-injected
+ * ".mud-toasts" rule without using !important.
+ */
+body .mud-toasts {
+  top: calc(3.5rem + 1rem);
+}

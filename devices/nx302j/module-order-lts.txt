@@ -1,0 +1,8 @@
+sprd_vpu_pw_domain.ko
+unisoc-iommu.ko
+sprd-drm.ko
+spi-sprd.ko
+nx302j_ovt.ko
+gpu-sched.ko
+drm_shmem_helper.ko
+panfrost.ko

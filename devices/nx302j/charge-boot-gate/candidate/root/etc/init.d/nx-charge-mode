@@ -1,0 +1,13 @@
+#!/bin/sh /etc/rc.common
+START=08
+# Before vendor startup. Never re-enter during service restart.
+boot() {
+    [ "$(cat /run/mu300/device 2>/dev/null)" = nx302j ] || return 0
+    [ ! -e /tmp/.failsafe ] || return 0
+    [ "$(uci -q get mu300-charge.main.nx_gate)" = 1 ] || return 0
+    [ "$(uci -q get mu300-charge.main.power_on)" = 0 ] || return 0
+    /usr/bin/python3 /opt/nx-e5/nx-charge-mode.py || logger -t nx-charge-mode 'continuing normal startup'
+    return 0
+}
+start() { return 0; }
+

@@ -1,0 +1,3 @@
+#!/bin/sh
+# rpcd entry shim. Keep all state and writes in nx-next-boot.
+exec ucode /usr/libexec/nx-boot-compat/nxboot.uc "$@"

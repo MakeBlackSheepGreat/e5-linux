@@ -1,0 +1,124 @@
+{
+  "collected_at_utc": "2026-12-18T12:30:43Z",
+  "method": {
+    "channel": "tools/nx302j-ssh.ps1 over USB NCM",
+    "mode": "read-only",
+    "writes_or_service_changes": false
+  },
+  "identity": {
+    "boot_id": "26b05348-7e51-49d7-9f9a-f196e75a1a30",
+    "kernel": "6.18.54-nx302j-lts3",
+    "os": "OpenWrt 25.12.5",
+    "device_marker": "nx302j",
+    "device_profile": "nx302j"
+  },
+  "boot": {
+    "androidboot_mode": "normal",
+    "sprdboot_mode": null,
+    "androidboot_slot_suffix": "_a",
+    "androidboot_force_normal_boot": "1",
+    "charger_boot_observed": false
+  },
+  "paths": {
+    "/etc/rc.d/S08nx-charge-mode": {
+      "present": false
+    },
+    "/etc/init.d/nx-charge-mode": {
+      "present": true,
+      "sha256": "361dbe9017623d3d9d51d4dcefded7d197bdf8b2fdbb5a56fc0251f9820f2a56"
+    },
+    "/opt/nx-e5/nx-charge-mode.py": {
+      "present": true,
+      "sha256": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0"
+    },
+    "/opt/nx-e5/nx-charge.uc": {
+      "present": true,
+      "sha256": "e80c14c129e3914cb28401e9076e1ca1f9920f8f4c6fd7c54b15bf4622189860"
+    },
+    "/usr/libexec/rpcd/e5-charge": {
+      "present": true,
+      "sha256": "9d7e3f57af15ccc639d122580444fa24f775a52f968d7d9b7ae31178f87b952f"
+    },
+    "/usr/libexec/rpcd/mu300-charge": {
+      "present": true,
+      "sha256": "605c2ae05f888553747939e085d71dacc3eb9d64e0ab59e77a2f8d35ba38365b"
+    },
+    "/etc/config/mu300-charge": {
+      "present": true,
+      "sha256": "50f99c68cc8ffa8e0606e3ef75e0217c2b104b37c02b6b75beeac71e125f7921"
+    }
+  },
+  "uci": {
+    "package": "mu300-charge",
+    "section": "main",
+    "options": {
+      "enabled": "1",
+      "start": "70",
+      "stop": "80",
+      "paused": "0",
+      "full_once": "0",
+      "power_on": "0"
+    },
+    "nx_gate": null
+  },
+  "power_supply": {
+    "bq256xx-charger": {
+      "type": "USB",
+      "online": "1",
+      "driver": "bq256xx-charger"
+    },
+    "sc27xx-fgu": {
+      "type": "Battery",
+      "capacity": "92",
+      "status": "Not charging",
+      "driver": "sc27xx-fgu"
+    }
+  },
+  "input": {
+    "event0": {
+      "name": "gpio-keys",
+      "key_bitmap": "1c000000000000 0",
+      "has_key_power_116_linux_bitmap": true
+    },
+    "event2": {
+      "name": "omnivision_tcm_touch",
+      "key_bitmap": "420 0 0 8000 0 0"
+    }
+  },
+  "rpc": {
+    "mu300-charge": {
+      "ok": true,
+      "supported": true,
+      "available": true,
+      "enabled": true,
+      "start": 70,
+      "stop": 80,
+      "power_on": false,
+      "nx_gate": false,
+      "stopped": true,
+      "reason": "limit"
+    },
+    "e5-charge": {
+      "ok": true,
+      "supported": true,
+      "available": true,
+      "enabled": true,
+      "start": 70,
+      "stop": 80,
+      "power_on": false,
+      "nx_gate": false,
+      "stopped": true,
+      "reason": "limit"
+    },
+    "screen_settings_charge_get": {
+      "top_level_error": "screen_power_boot_gate_missing",
+      "power_on_available": false,
+      "power_on_readonly": true,
+      "power_on_error": "screen_power_boot_gate_missing"
+    }
+  },
+  "conclusion": {
+    "charge_power_on_writable_now": false,
+    "reason": "The executable /etc/rc.d/S08nx-charge-mode link is absent and the deployed policy is the raw hash e80c14c1..., which rejects a changed configure.power_on."
+  }
+}

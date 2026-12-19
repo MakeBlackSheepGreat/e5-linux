@@ -1,0 +1,15 @@
+{
+	"luci-app-nxboot": {
+		"description": "NX302J 启动切换状态读取与受确认保护的启动目标操作",
+		"read": {
+			"ubus": {
+				"nxboot": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"nxboot": [ "act" ]
+			}
+		}
+	}
+}

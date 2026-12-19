@@ -1,0 +1,1056 @@
+#!/usr/bin/env python3
+"""Offline NX302J OpenWrt identity staging checks; no device access."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import stat
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+TOP = HERE.parents[1]
+STAGE_PATH = HERE / 'stage.py'
+AURORA_STAGE = HERE / 'luci-aurora' / 'stage.py'
+AURORA_FIXTURES = HERE / 'luci-aurora' / 'tests/fixtures/aurora-v1.4.0'
+UFI_PACKAGE = TOP / 'rootfs/overlay/usr/lib/ufi-tools/ufitools'
+UFI_CONFIG = TOP / 'rootfs/overlay/var/lib/ufi-tools/config.json'
+UFI_BRIDGE = Path('usr/libexec/nx302j/ufi-hotspot.uc')
+UFI_ADAPTER = Path('usr/lib/ufi-tools/ufitools/api/nx_ufi.py')
+UFI_UI_COMPAT = Path('usr/lib/ufi-tools/ufitools/api/ui_compat.py')
+UFI_DEVICE_FILES = (
+    Path('usr/libexec/nx302j/ufi-device.uc'),
+    Path('usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py'),
+    Path('usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py'),
+)
+HOTSPOT = Path('usr/libexec/unisoc-modem/hotspot.uc')
+AURORA_BASELINE = (
+    ('main.css', 'www/luci-static/aurora/main.css'),
+    ('header.ut', 'usr/share/ucode/luci/template/themes/aurora/header.ut'),
+    ('footer.ut', 'usr/share/ucode/luci/template/themes/aurora/footer.ut'),
+)
+BOOT_COMPAT_ROOT = HERE / 'boot-compat' / 'root'
+BOOT_COMPAT_UI_FILES = {
+    'usr/share/luci/menu.d/luci-app-nxboot.json': 0o644,
+    'usr/share/rpcd/acl.d/luci-app-nxboot.json': 0o644,
+    'www/luci-static/resources/view/nxboot/switch.js': 0o644,
+}
+
+
+def load_stage():
+    return runpy.run_path(str(STAGE_PATH))
+
+
+def put(root, name, data):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+        path.write_bytes(data.encode('utf-8'))
+    else:
+        path.write_bytes(data)
+    return path
+
+
+def snapshot(root):
+    state = {}
+    for path in sorted(root.rglob('*')):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            state[relative] = ('link', os.readlink(path))
+        elif path.is_file():
+            state[relative] = ('file', path.read_bytes(), path.stat().st_mtime_ns)
+    return state
+
+
+def content_snapshot(root):
+    state = {}
+    for path in sorted(root.rglob('*')):
+        relative = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            state[relative] = ('link', os.readlink(path))
+        elif path.is_file():
+            state[relative] = ('file', path.read_bytes())
+    return state
+
+
+def board_fixture(model='U30-Air'):
+    return {
+        'model': {'id': 'sprd,ums9620', 'name': model},
+        'network': {'lan': {'device': 'eth0', 'protocol': 'static'}},
+        'wlan': {'phy0': {'path': 'platform/soc/soc:ap-ahb/20000000.wlan'}},
+        'radio0': {'band': '2g', 'channel': 6},
+        'custom': {'note': 'keep user data'},
+    }
+
+
+def put_aurora_baseline(root):
+    for fixture, relative in AURORA_BASELINE:
+        put(root, relative, (AURORA_FIXTURES / fixture).read_bytes())
+
+
+def put_ufi_tools(root, *, enabled=True, token=None, weak=False):
+    shutil.copytree(
+        UFI_PACKAGE,
+        root / 'usr/lib/ufi-tools/ufitools',
+        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'),
+    )
+    config = json.loads(UFI_CONFIG.read_text(encoding='utf-8'))
+    config['login_token_enabled'] = enabled
+    config['kano_weak_token'] = weak
+    if token is not None:
+        config['login_token'] = token
+    put(root, 'var/lib/ufi-tools/config.json', json.dumps(config, indent=2) + '\n')
+    return config
+
+
+def strong_ufi_token():
+    return hashlib.sha256(b'FixtureOnly-UfiToken9x!').hexdigest()
+
+
+def prepare_full_stage_root(root, *, aurora=True):
+    put(root, 'etc/e5/device-profile', 'nx302j\n')
+    put(root, 'etc/board.json', json.dumps(board_fixture()))
+    put(root, 'etc/config/system',
+        "config system\n\toption hostname 'U30-Air'\n")
+    put(root, 'etc/hostname', 'U30-Air\n')
+    put(
+        root,
+        'usr/libexec/e5-infoscreen/session',
+        (HERE.parent / 'common/infoscreen/base/session').read_text(encoding='utf-8'),
+    )
+    put(root, 'usr/share/e5-infoscreen/www/index.html', b'existing ui\n')
+    put(
+        root,
+        'etc/config/e5-infoscreen',
+        b"config infoscreen 'main'\n\toption ui_theme 'dark'\n",
+    )
+    upstream_root = TOP / 'openwrt/luci-app-t551m/root'
+    for relative, source_root in (
+        ('usr/share/rpcd/ucode/e5status.uc', upstream_root),
+        ('usr/share/rpcd/acl.d/luci-app-mu300.json', upstream_root),
+        ('usr/libexec/rpcd/e5-nv', upstream_root),
+        ('usr/share/rpcd/acl.d/e5-nv.json', upstream_root),
+        ('usr/share/rpcd/ucode/e5-sms.uc', TOP / 'openwrt/overlay'),
+        (
+            'usr/share/rpcd/acl.d/luci-app-e5-sms.json',
+            TOP / 'openwrt/overlay',
+        ),
+    ):
+        put(root, relative, (source_root / relative).read_bytes())
+    put(root, 'etc/init.d/t551m-at', b'fixture AT owner init\n')
+    put(root, 'opt/e5/t551m-atd', b'fixture AT owner daemon\n')
+    if aurora:
+        put_aurora_baseline(root)
+
+
+class Identity(unittest.TestCase):
+    def test_wrong_or_missing_profile_is_rejected_before_writes(self):
+        stage = load_stage()['stage_identity']
+        for profile in ('changxing60', None):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if profile is not None:
+                    put(root, 'etc/e5/device-profile', profile + '\n')
+                put(root, 'etc/board.json', json.dumps(board_fixture()))
+                put(root, 'etc/config/system',
+                    "config system\n\toption hostname 'U30-Air'\n")
+                before = snapshot(root)
+                with self.assertRaisesRegex(ValueError, 'profile'):
+                    stage(root)
+                self.assertEqual(snapshot(root), before)
+
+    def test_legacy_u30air_identity_is_migrated_and_user_data_kept(self):
+        stage = load_stage()['stage_identity']
+        for legacy in ('OpenWrt', 'U30-Air', 'U30 Air', 'u30air', 'mu300', 'M300', 'nx302j'):
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                put(root, 'etc/e5/device-profile', 'nx302j\n')
+                put(root, 'etc/board.json', json.dumps(board_fixture()))
+                config = (
+                    '# keep this comment\n'
+                    'config system\n'
+                    "\toption hostname '" + legacy + "' # factory default\n"
+                    "\toption timezone 'CST-8'\n"
+                    '\toption custom_flag \'keep\'\n'
+                    '\n'
+                    "config custom 'keep'\n"
+                    "\toption hostname 'not-the-system-section'\n"
+                )
+                put(root, 'etc/config/system', config)
+                put(root, 'etc/hostname', legacy + '\n')
+                put(root, 'tmp/sysinfo/model', 'U30-Air\n')
+
+                stage(root)
+
+                self.assertEqual(
+                    (root / 'etc/e5/device-model').read_bytes(),
+                    '努比亚小牛 NX302J\n'.encode('utf-8'))
+                self.assertEqual(
+                    (root / 'etc/e5/device-hostname').read_bytes(), b'Xiaoniu\n')
+                board = json.loads((root / 'etc/board.json').read_text(encoding='utf-8'))
+                expected = board_fixture(model='努比亚小牛 NX302J')
+                self.assertEqual(board, expected)
+                self.assertEqual(
+                    json.loads((root / 'etc/board.json').read_text(encoding='utf-8'))
+                    ['model']['id'], 'sprd,ums9620')
+                text = (root / 'etc/config/system').read_text(encoding='utf-8')
+                self.assertIn("# keep this comment\n", text)
+                self.assertIn("\toption hostname 'Xiaoniu' # factory default\n", text)
+                self.assertIn("\toption custom_flag 'keep'\n", text)
+                self.assertIn("\toption hostname 'not-the-system-section'\n", text)
+                self.assertNotIn(legacy, text)
+                self.assertEqual((root / 'etc/hostname').read_bytes(), b'Xiaoniu\n')
+                self.assertEqual(
+                    (root / 'tmp/sysinfo/model').read_bytes(),
+                    '努比亚小牛 NX302J\n'.encode('utf-8'))
+
+                for target, source in (
+                    ('etc/init.d/e5-board-identity',
+                     'openwrt/overlay/etc/init.d/e5-board-identity'),
+                    ('etc/uci-defaults/97-e5-hostname',
+                     'openwrt/overlay/etc/uci-defaults/97-e5-hostname'),
+                ):
+                    target_path = root / target
+                    self.assertEqual(
+                        target_path.read_bytes(),
+                        (TOP / source).read_bytes().replace(b'\r\n', b'\n'))
+                    if os.name != 'nt':
+                        self.assertEqual(
+                            stat.S_IMODE(target_path.stat().st_mode), 0o755)
+                link = root / 'etc/rc.d/S11e5-board-identity'
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(os.readlink(link), '../init.d/e5-board-identity')
+
+    def test_custom_hostname_and_board_fields_are_preserved(self):
+        stage = load_stage()['stage_identity']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            put(root, 'etc/board.json', json.dumps(board_fixture()))
+            config = (
+                'config system\n'
+                "\toption hostname 'My-NX302J-Lab'\n"
+                "\toption note 'personal setting'\n"
+            )
+            put(root, 'etc/config/system', config)
+            put(root, 'etc/hostname', 'My-NX302J-Lab\n')
+
+            stage(root)
+            stage(root)
+
+            self.assertEqual((root / 'etc/config/system').read_text(
+                encoding='utf-8'), config)
+            self.assertEqual(
+                (root / 'etc/hostname').read_text(encoding='utf-8'),
+                'My-NX302J-Lab\n')
+            board = json.loads((root / 'etc/board.json').read_text(encoding='utf-8'))
+            expected = board_fixture(model='努比亚小牛 NX302J')
+            self.assertEqual(board, expected)
+            self.assertEqual(board['custom']['note'], 'keep user data')
+            self.assertEqual(board['wlan'], expected['wlan'])
+            self.assertEqual(board['radio0'], expected['radio0'])
+
+    def test_repeat_staging_is_idempotent(self):
+        stage = load_stage()['stage_identity']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            put(root, 'etc/board.json', json.dumps(board_fixture()))
+            put(root, 'etc/config/system',
+                "config system\n\toption hostname 'OpenWrt'\n")
+            put(root, 'etc/hostname', 'U30-Air\n')
+            put(root, 'tmp/sysinfo/model', 'U30-Air\n')
+
+            stage(root)
+            first = snapshot(root)
+            stage(root)
+            self.assertEqual(snapshot(root), first)
+            self.assertNotIn(
+                'U30-Air',
+                (root / 'etc/board.json').read_text(encoding='utf-8'))
+            self.assertNotIn(
+                'U30-Air',
+                (root / 'etc/config/system').read_text(encoding='utf-8'))
+
+    def test_missing_optional_files_do_not_break_identity(self):
+        stage = load_stage()['stage_identity']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+
+            stage(root)
+            stage(root)
+
+            self.assertEqual(
+                (root / 'etc/e5/device-model').read_text(encoding='utf-8'),
+                '努比亚小牛 NX302J\n')
+            self.assertEqual(
+                (root / 'etc/e5/device-hostname').read_text(encoding='utf-8'),
+                'Xiaoniu\n')
+            self.assertTrue((root / 'etc/init.d/e5-board-identity').is_file())
+            self.assertTrue((root / 'etc/uci-defaults/97-e5-hostname').is_file())
+            self.assertEqual(
+                os.readlink(root / 'etc/rc.d/S11e5-board-identity'),
+                '../init.d/e5-board-identity')
+            self.assertFalse((root / 'etc/board.json').exists())
+            self.assertFalse((root / 'etc/config/system').exists())
+            self.assertFalse((root / 'etc/hostname').exists())
+
+    def test_invalid_board_json_fails_before_any_write(self):
+        stage = load_stage()['stage_identity']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            put(root, 'etc/board.json', '{not valid json')
+            put(root, 'etc/config/system',
+                "config system\n\toption hostname 'OpenWrt'\n")
+            before = snapshot(root)
+            with self.assertRaisesRegex(ValueError, 'board.json'):
+                stage(root)
+            self.assertEqual(snapshot(root), before)
+
+    def test_full_stage_calls_identity_after_shared_base(self):
+        real_run_path = runpy.run_path
+        loaded = []
+        luci_screen = real_run_path(str(HERE / 'luci-screen.py'))
+        screen_controls = real_run_path(
+            str(HERE / 'screen-controls' / 'generate.py'))
+        with tempfile.TemporaryDirectory() as screen_tmp:
+            expected_screen = luci_screen['stage_empty'](
+                Path(screen_tmp) / 'stage')
+            screen_controls['stage'](Path(screen_tmp) / 'stage')
+            expected_screen[screen_controls['FORM_PATH']] = (
+                Path(screen_tmp) / 'stage' / screen_controls['FORM_PATH']
+            ).read_bytes()
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            loaded.append(path)
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_full_stage_root(root)
+            session = 'usr/libexec/e5-infoscreen/session'
+            rc_dir = root / 'etc/rc.d'
+            rc_dir.mkdir(parents=True, exist_ok=True)
+            os.symlink('../init.d/nx-e5', rc_dir / 'S99nx-e5')
+            os.symlink(
+                '../init.d/nx-e5',
+                rc_dir / '.hold-ncm-S99nx-e5',
+            )
+            unknown_rc = put(root, 'etc/rc.d/S77local-screen', b'keep\n')
+            with patch('runpy.run_path', side_effect=fake_run_path):
+                module = real_run_path(str(STAGE_PATH))
+                report = module['stage'](root)
+
+            self.assertEqual((root / session).read_text().count('--scale=2.0'), 1)
+
+            self.assertEqual(
+                (root / 'etc/e5/device-hostname').read_text(encoding='utf-8'),
+                'Xiaoniu\n')
+            board = json.loads((root / 'etc/board.json').read_text(encoding='utf-8'))
+            self.assertEqual(board['model']['name'], '努比亚小牛 NX302J')
+            self.assertIn(
+                "option hostname 'Xiaoniu'",
+                (root / 'etc/config/system').read_text(encoding='utf-8'))
+            self.assertEqual((root / 'etc/hostname').read_text(encoding='utf-8'),
+                             'Xiaoniu\n')
+            self.assertTrue((root / 'etc/rc.d/S11e5-board-identity').is_symlink())
+            self.assertEqual(report['profile'], 'nx302j')
+            self.assertEqual(report['root'], str(root.resolve()))
+            self.assertEqual(report['aurora']['root'], str(root.resolve()))
+            self.assertTrue(report['aurora']['changed'])
+            self.assertEqual(report['panel_status']['status'], 'integrated')
+            self.assertEqual(
+                report['panel_status']['methods'],
+                ('status', 'cells', 'rates', 'sysinfo', 'sms_head'),
+            )
+            self.assertEqual(
+                report['panel_status']['changed'],
+                ('usr/share/rpcd/ucode/e5status.uc',),
+            )
+            self.assertEqual(report['boot_compat']['status'], 'integrated')
+            self.assertTrue(report['boot_compat']['enabled'])
+            self.assertEqual(
+                report['boot_compat']['service_mode'],
+                'auto_default_and_rearm')
+            self.assertEqual(
+                report['usb_compat'],
+                {
+                    'status': 'integrated',
+                    'changed': (
+                        'usr/libexec/rpcd/mu300dash',
+                        'usr/libexec/unisoc-modem/usb-compat.uc',
+                    ),
+                },
+            )
+            self.assertTrue(
+                (root / 'usr/libexec/nx-boot-compat/nx-next-boot').is_file())
+            self.assertTrue((root / 'usr/libexec/rpcd/nxboot').is_file())
+            for relative, mode in BOOT_COMPAT_UI_FILES.items():
+                target = root / relative
+                self.assertTrue(target.is_file(), relative)
+                self.assertEqual(
+                    target.read_bytes(),
+                    (BOOT_COMPAT_ROOT / relative).read_bytes().replace(
+                        b'\r\n', b'\n'),
+                )
+                self.assertEqual(
+                    module['BOOT_COMPAT_FILES'][relative][1], mode)
+                if os.name != 'nt':
+                    self.assertEqual(
+                        stat.S_IMODE(target.stat().st_mode), mode, relative)
+            self.assertTrue(
+                set(BOOT_COMPAT_UI_FILES).issubset(
+                    report['boot_compat']['changed']))
+            self.assertEqual(
+                report['luci_screen']['files'],
+                tuple(luci_screen['MANAGED_FILES']),
+            )
+            self.assertEqual(
+                set(report['luci_screen']['changed']),
+                set(luci_screen['MANAGED_FILES']),
+            )
+            for relative, data in expected_screen.items():
+                self.assertEqual((root / relative).read_bytes(), data, relative)
+            recovery_link = root / 'etc/rc.d/S99nx-screen-recovery'
+            self.assertTrue(recovery_link.is_symlink())
+            self.assertEqual(
+                Path(os.readlink(recovery_link)).as_posix(),
+                '../init.d/nx-screen-recovery',
+            )
+            self.assertTrue(
+                (root / 'usr/libexec/nx302j/screen-recovery').is_file())
+            self.assertTrue((root / 'etc/init.d/nx-screen-recovery').is_file())
+            self.assertFalse(os.path.lexists(rc_dir / 'S99nx-e5'))
+            self.assertEqual(
+                Path(os.readlink(rc_dir / '.hold-ncm-S99nx-e5')).as_posix(),
+                '../init.d/nx-e5',
+            )
+            self.assertEqual(unknown_rc.read_bytes(), b'keep\n')
+            self.assertEqual(
+                report['screen_recovery']['autostart'],
+                'etc/rc.d/S99nx-screen-recovery',
+            )
+            self.assertEqual(
+                report['screen_recovery']['removed_legacy'],
+                ('etc/rc.d/S99nx-e5',),
+            )
+            self.assertIn(
+                'etc/rc.d/S99nx-e5',
+                report['screen_recovery']['changed'],
+            )
+            graphics_autostarts = sorted(
+                path.name
+                for path in rc_dir.iterdir()
+                if path.name.startswith('S')
+                and path.name.endswith(
+                    ('nx-e5', 'e5-infoscreen', 'nx-session', 'nx-display',
+                     'nx-screen-recovery')
+                )
+            )
+            self.assertEqual(
+                graphics_autostarts,
+                ['S99nx-screen-recovery'],
+            )
+            self.assertTrue((root / 'etc/init.d/nx-boot-default').is_file())
+            boot_link = root / 'etc/rc.d/S99nx-boot-default'
+            self.assertTrue(boot_link.is_symlink())
+            self.assertEqual(
+                Path(os.readlink(boot_link)).as_posix(),
+                '../init.d/nx-boot-default',
+            )
+            self.assertIn(AURORA_STAGE.resolve(), loaded)
+            self.assertIn(
+                (HERE / 'panel-status/generate.py').resolve(), loaded)
+
+    def test_screen_recovery_cleans_exact_legacy_link_and_preserves_unknown(self):
+        module = load_stage()
+        stage_recovery = module['stage_screen_recovery']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            rc_dir = root / 'etc/rc.d'
+            rc_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                os.symlink('../init.d/nx-e5', rc_dir / 'S99nx-e5')
+                os.symlink('../init.d/nx-e5', rc_dir / 'K09nx-e5')
+                os.symlink(
+                    '../init.d/nx-e5',
+                    rc_dir / '.hold-ncm-S99nx-e5',
+                )
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest('symlinks unavailable: ' + str(exc))
+            unknown = put(root, 'etc/rc.d/S77local-screen', b'keep\n')
+
+            first = stage_recovery(root)
+            self.assertEqual(
+                first['autostart'],
+                'etc/rc.d/S99nx-screen-recovery',
+            )
+            self.assertEqual(
+                first['removed_legacy'],
+                ('etc/rc.d/S99nx-e5',),
+            )
+            self.assertEqual(
+                set(first['changed']),
+                {
+                    'etc/rc.d/S99nx-e5',
+                    'etc/rc.d/S99nx-screen-recovery',
+                    'etc/init.d/nx-screen-recovery',
+                    'usr/libexec/nx302j/screen-recovery',
+                },
+            )
+            self.assertFalse(os.path.lexists(rc_dir / 'S99nx-e5'))
+            self.assertEqual(
+                Path(os.readlink(rc_dir / 'K09nx-e5')).as_posix(),
+                '../init.d/nx-e5',
+            )
+            self.assertEqual(
+                Path(os.readlink(rc_dir / '.hold-ncm-S99nx-e5')).as_posix(),
+                '../init.d/nx-e5',
+            )
+            self.assertEqual(unknown.read_bytes(), b'keep\n')
+            recovery = rc_dir / 'S99nx-screen-recovery'
+            self.assertEqual(
+                Path(os.readlink(recovery)).as_posix(),
+                '../init.d/nx-screen-recovery',
+            )
+
+            state = content_snapshot(root)
+            second = stage_recovery(root)
+            self.assertEqual(second['changed'], ())
+            self.assertEqual(second['removed_legacy'], ())
+            self.assertEqual(content_snapshot(root), state)
+
+    def test_screen_recovery_rejects_wrong_or_occupied_legacy_link(self):
+        module = load_stage()
+        stage_recovery = module['stage_screen_recovery']
+        for case in ('wrong-target', 'regular-file', 'directory'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                put(root, 'etc/e5/device-profile', 'nx302j\n')
+                rc_dir = root / 'etc/rc.d'
+                rc_dir.mkdir(parents=True, exist_ok=True)
+                sentinel = put(root, 'etc/rc.d/S77local-screen', b'keep\n')
+                legacy = rc_dir / 'S99nx-e5'
+                try:
+                    if case == 'wrong-target':
+                        os.symlink('../init.d/other', legacy)
+                    elif case == 'regular-file':
+                        legacy.write_bytes(b'unknown\n')
+                    else:
+                        legacy.mkdir()
+                except (OSError, NotImplementedError) as exc:
+                    self.skipTest('symlinks unavailable: ' + str(exc))
+                before = content_snapshot(root)
+
+                with self.assertRaisesRegex(
+                    ValueError,
+                    '[Ll]egacy graphics autostart',
+                ):
+                    stage_recovery(root)
+
+                self.assertEqual(content_snapshot(root), before)
+                self.assertEqual(sentinel.read_bytes(), b'keep\n')
+                if case == 'wrong-target':
+                    self.assertEqual(
+                        Path(os.readlink(legacy)).as_posix(),
+                        '../init.d/other',
+                    )
+                elif case == 'regular-file':
+                    self.assertEqual(legacy.read_bytes(), b'unknown\n')
+                else:
+                    self.assertTrue(legacy.is_dir())
+                self.assertFalse(
+                    (root / 'usr/libexec/nx302j/screen-recovery').exists())
+                self.assertFalse(
+                    os.path.lexists(rc_dir / 'S99nx-screen-recovery'))
+
+    def test_screen_recovery_unknown_competing_link_is_preserved_on_failure(self):
+        module = load_stage()
+        stage_recovery = module['stage_screen_recovery']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            rc_dir = root / 'etc/rc.d'
+            rc_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                os.symlink('../init.d/nx-e5', rc_dir / 'S99nx-e5')
+                os.symlink(
+                    '../init.d/e5-infoscreen',
+                    rc_dir / 'S50e5-infoscreen',
+                )
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest('symlinks unavailable: ' + str(exc))
+            before = content_snapshot(root)
+
+            with self.assertRaisesRegex(
+                ValueError,
+                'conflicting graphics autostart link',
+            ):
+                stage_recovery(root)
+
+            self.assertEqual(content_snapshot(root), before)
+            self.assertEqual(
+                Path(os.readlink(rc_dir / 'S99nx-e5')).as_posix(),
+                '../init.d/nx-e5',
+            )
+            self.assertEqual(
+                Path(os.readlink(rc_dir / 'S50e5-infoscreen')).as_posix(),
+                '../init.d/e5-infoscreen',
+            )
+
+    def test_boot_compat_staging_is_idempotent(self):
+        module = load_stage()
+        stage_boot_compat = module['stage_boot_compat']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+
+            first = stage_boot_compat(root)
+            first_state = snapshot(root)
+            for relative, (_, mode) in module['BOOT_COMPAT_FILES'].items():
+                target = root / relative
+                self.assertEqual(
+                    target.read_bytes(),
+                    (BOOT_COMPAT_ROOT / relative).read_bytes().replace(
+                        b'\r\n', b'\n'),
+                    relative,
+                )
+                if os.name != 'nt':
+                    self.assertEqual(
+                        stat.S_IMODE(target.stat().st_mode), mode, relative)
+            self.assertTrue(
+                set(BOOT_COMPAT_UI_FILES).issubset(first['changed']))
+            self.assertEqual(
+                set(first['changed']),
+                set(module['BOOT_COMPAT_FILES']) | {
+                    'etc/init.d/nx-boot-default',
+                    'etc/rc.d/S99nx-boot-default',
+                },
+            )
+
+            second = stage_boot_compat(root)
+            self.assertEqual(second['changed'], [])
+            self.assertEqual(snapshot(root), first_state)
+
+    def test_boot_compat_bad_source_fails_without_partial_writes(self):
+        module = load_stage()
+        stage_boot_compat = module['stage_boot_compat']
+        for damage, expected in (
+            ('missing', 'Missing NX302J boot compatibility source'),
+            ('directory', 'Missing NX302J boot compatibility source'),
+            ('hash', 'NX302J boot compatibility source hash mismatch'),
+        ):
+            with (
+                self.subTest(damage=damage),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                tmp_path = Path(tmp)
+                root = tmp_path / 'root'
+                root.mkdir()
+                put(root, 'etc/e5/device-profile', 'nx302j\n')
+                put(
+                    root,
+                    'usr/libexec/nx-boot-compat/nx-next-boot',
+                    b'preserve-existing-target\n',
+                )
+                source_root = tmp_path / 'source'
+                shutil.copytree(module['BOOT_COMPAT_ROOT'], source_root)
+                damaged = source_root / (
+                    'www/luci-static/resources/view/nxboot/switch.js')
+                if damage == 'missing':
+                    damaged.unlink()
+                elif damage == 'directory':
+                    damaged.unlink()
+                    damaged.mkdir()
+                else:
+                    damaged.write_bytes(damaged.read_bytes() + b'\n')
+                before = snapshot(root)
+                with patch.dict(
+                    stage_boot_compat.__globals__,
+                    {'BOOT_COMPAT_ROOT': source_root},
+                ):
+                    with self.assertRaisesRegex(ValueError, expected):
+                        stage_boot_compat(root)
+                self.assertEqual(snapshot(root), before)
+
+    def test_boot_compat_symlink_source_fails_without_partial_writes(self):
+        module = load_stage()
+        stage_boot_compat = module['stage_boot_compat']
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = tmp_path / 'root'
+            root.mkdir()
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            source_root = tmp_path / 'source'
+            shutil.copytree(module['BOOT_COMPAT_ROOT'], source_root)
+            relative = 'www/luci-static/resources/view/nxboot/switch.js'
+            damaged = source_root / relative
+            outside = tmp_path / 'outside-switch.js'
+            damaged.rename(outside)
+            try:
+                os.symlink(outside, damaged)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest('symlinks unavailable: ' + str(exc))
+            before = snapshot(root)
+            with patch.dict(
+                stage_boot_compat.__globals__,
+                {'BOOT_COMPAT_ROOT': source_root},
+            ):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    'Missing NX302J boot compatibility source',
+                ):
+                    stage_boot_compat(root)
+            self.assertEqual(snapshot(root), before)
+
+    def test_full_stage_aurora_overlay_is_idempotent_and_reports_candidate(self):
+        real_run_path = runpy.run_path
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        luci_aurora = real_run_path(str(AURORA_STAGE))
+        expected_root = None
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            expected_root = str(root.resolve())
+            prepare_full_stage_root(root)
+            with patch('runpy.run_path', side_effect=fake_run_path):
+                module = real_run_path(str(STAGE_PATH))
+                first = module['stage'](root)
+                first_state = content_snapshot(root)
+                second = module['stage'](root)
+                second_state = content_snapshot(root)
+
+            for relative, (payload, mode) in luci_aurora['files']().items():
+                target = root / relative
+                self.assertEqual(target.read_bytes(), payload, relative)
+                if os.name != 'nt':
+                    self.assertEqual(stat.S_IMODE(target.stat().st_mode), mode, relative)
+            self.assertEqual(first_state, second_state)
+
+        self.assertEqual(first['root'], expected_root)
+        self.assertEqual(first['aurora']['root'], expected_root)
+        self.assertTrue(first['aurora']['changed'])
+        self.assertEqual(
+            first['aurora']['missing_overlay_supplied'],
+            [
+                'www/luci-static/resources/menu-aurora.js',
+                'www/luci-static/resources/router-aurora.js',
+            ],
+        )
+        self.assertEqual(
+            set(first['aurora']['validated']),
+            {
+                'www/luci-static/aurora/main.css',
+                'usr/share/ucode/luci/template/themes/aurora/header.ut',
+                'usr/share/ucode/luci/template/themes/aurora/footer.ut',
+            },
+        )
+        self.assertEqual(set(first['aurora']['targets']), set(luci_aurora['OVERLAY_FILES']))
+        self.assertTrue(all(
+            item['changed'] for item in first['aurora']['targets'].values()
+        ))
+
+        self.assertEqual(second['root'], expected_root)
+        self.assertFalse(second['aurora']['changed'])
+        self.assertEqual(second['aurora']['missing_overlay_supplied'], [])
+        self.assertTrue(all(
+            not item['changed'] for item in second['aurora']['targets'].values()
+        ))
+
+    def test_full_stage_rejects_wrong_or_missing_aurora_baseline(self):
+        real_run_path = runpy.run_path
+        luci_aurora = real_run_path(str(AURORA_STAGE))
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        for damage, expected in (
+            ('wrong-hash', 'Aurora baseline mismatch'),
+            ('missing-input', 'Missing Aurora input'),
+        ):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                prepare_full_stage_root(root)
+                header = root / AURORA_BASELINE[1][1]
+                if damage == 'wrong-hash':
+                    header.write_bytes(header.read_bytes() + b'\n')
+                    header_state = header.read_bytes()
+                else:
+                    header.unlink()
+                    header_state = None
+
+                with patch('runpy.run_path', side_effect=fake_run_path):
+                    module = real_run_path(str(STAGE_PATH))
+                    with self.assertRaisesRegex(ValueError, expected):
+                        module['stage'](root)
+
+                if header_state is None:
+                    self.assertFalse(header.exists())
+                else:
+                    self.assertEqual(header.read_bytes(), header_state)
+                for target in luci_aurora['OVERLAY_FILES']:
+                    self.assertFalse((root / target).exists(), target)
+
+    def test_non_nx302j_profiles_do_not_call_stage_dependencies(self):
+        module = load_stage()
+        for profile in ('changxing60', 'm8', 'e5', 'unknown'):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                put(root, 'etc/e5/device-profile', profile + '\n')
+                before = content_snapshot(root)
+                with patch('runpy.run_path') as loader:
+                    with self.assertRaisesRegex(ValueError, 'Expected nx302j profile'):
+                        module['stage'](root, profile=profile)
+                loader.assert_not_called()
+                self.assertEqual(content_snapshot(root), before)
+
+    def test_full_stage_integrates_ufi_overlay_once_when_package_exists(self):
+        real_run_path = runpy.run_path
+        loaded = []
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            loaded.append(path)
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_full_stage_root(root)
+            config = put_ufi_tools(root, token=strong_ufi_token())
+            config_before = (root / 'var/lib/ufi-tools/config.json').read_bytes()
+            with patch('runpy.run_path', side_effect=fake_run_path):
+                module = real_run_path(str(STAGE_PATH))
+                report = module['stage'](root)
+
+            ufi_stage = (HERE / 'hotspot-compat/stage_ufi.py').resolve()
+            hotspot_stage = (HERE / 'hotspot-compat/stage.py').resolve()
+            self.assertEqual(loaded.count(ufi_stage), 1)
+            self.assertEqual(loaded.count(hotspot_stage), 1)
+            self.assertEqual(report['ufi_overlay']['status'], 'integrated')
+            self.assertEqual(
+                set(report['ufi_overlay']['changed']),
+                {
+                    UFI_BRIDGE.as_posix(),
+                    UFI_ADAPTER.as_posix(),
+                    UFI_UI_COMPAT.as_posix(),
+                    *(path.as_posix() for path in UFI_DEVICE_FILES),
+                },
+            )
+            self.assertTrue((root / UFI_BRIDGE).is_file())
+            self.assertTrue((root / UFI_ADAPTER).is_file())
+            self.assertTrue((root / UFI_UI_COMPAT).is_file())
+            for relative in UFI_DEVICE_FILES:
+                self.assertTrue((root / relative).is_file(), relative)
+            self.assertEqual(
+                (root / 'var/lib/ufi-tools/config.json').read_bytes(), config_before)
+            self.assertEqual(config['login_token_enabled'], True)
+
+    def test_full_stage_without_ufi_installs_hotspot_runtime_compat_only(self):
+        real_run_path = runpy.run_path
+        loaded = []
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            loaded.append(path)
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_full_stage_root(root)
+            with patch('runpy.run_path', side_effect=fake_run_path):
+                module = real_run_path(str(STAGE_PATH))
+                report = module['stage'](root)
+
+            self.assertEqual(report['ufi_overlay']['status'], 'hotspot_only')
+            self.assertEqual(
+                report['ufi_overlay']['reason'], 'UFI-TOOLS package not present')
+            self.assertNotIn(
+                (HERE / 'hotspot-compat/stage_ufi.py').resolve(), loaded)
+            self.assertEqual(report['ufi_overlay']['hotspot']['files'],
+                             ('usr/libexec/unisoc-modem/hotspot.uc',))
+            self.assertEqual(
+                report['ufi_overlay']['hotspot']['changed'],
+                ('usr/libexec/unisoc-modem/hotspot.uc',),
+            )
+            self.assertEqual(
+                report['ufi_overlay']['transaction_changed'],
+                ('usr/libexec/unisoc-modem/hotspot.uc',),
+            )
+            self.assertTrue((root / HOTSPOT).is_file())
+            self.assertFalse((root / UFI_BRIDGE).exists())
+            self.assertFalse((root / UFI_ADAPTER).exists())
+
+    def test_ufi_package_detection_rejects_empty_directory_and_dangling_link(self):
+        module = load_stage()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root / 'usr/lib/ufi-tools/ufitools'
+            package.mkdir(parents=True)
+            self.assertFalse(module['_ufi_tools_present'](root))
+
+            package.rmdir()
+            if not hasattr(os, 'symlink'):
+                self.skipTest('symlinks unavailable')
+            try:
+                os.symlink(root / 'missing-ufi-package', package,
+                           target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest('symlinks unavailable: ' + str(exc))
+            self.assertFalse(module['_ufi_tools_present'](root))
+
+    def test_full_stage_rejects_noncompliant_ufi_auth_before_overlay(self):
+        real_run_path = runpy.run_path
+        cases = (
+            ('disabled', dict(enabled=False, token=strong_ufi_token()), 'must be true'),
+            (
+                'weak',
+                dict(
+                    enabled=True,
+                    token=(
+                        '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6'
+                        'f2ab448a918'
+                    ),
+                ),
+                'weak login_token',
+            ),
+        )
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        for label, options, expected in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                prepare_full_stage_root(root)
+                put_ufi_tools(root, **options)
+                config_before = (root / 'var/lib/ufi-tools/config.json').read_bytes()
+                with patch('runpy.run_path', side_effect=fake_run_path):
+                    module = real_run_path(str(STAGE_PATH))
+                    with self.assertRaisesRegex(ValueError, expected):
+                        module['stage'](root)
+
+                self.assertFalse((root / UFI_BRIDGE).exists())
+                self.assertFalse((root / UFI_ADAPTER).exists())
+                self.assertEqual(
+                    (root / 'var/lib/ufi-tools/config.json').read_bytes(),
+                    config_before,
+                )
+
+    def test_full_stage_rejects_unknown_ufi_auth_baseline_without_partial_overlay(self):
+        real_run_path = runpy.run_path
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_full_stage_root(root)
+            put_ufi_tools(root, token=strong_ufi_token())
+            auth = root / 'usr/lib/ufi-tools/ufitools/auth.py'
+            auth.write_bytes(auth.read_bytes() + b'\n# modified baseline\n')
+            ui_compat = root / 'usr/lib/ufi-tools/ufitools/api/ui_compat.py'
+            ui_compat_before = ui_compat.read_bytes()
+            with patch('runpy.run_path', side_effect=fake_run_path):
+                module = real_run_path(str(STAGE_PATH))
+                with self.assertRaisesRegex(ValueError, 'unknown .*auth.py source sha256'):
+                    module['stage'](root)
+
+            self.assertFalse((root / UFI_BRIDGE).exists())
+            self.assertFalse((root / UFI_ADAPTER).exists())
+            self.assertFalse((root / HOTSPOT).exists())
+            self.assertEqual(ui_compat.read_bytes(), ui_compat_before)
+
+    def test_changxing60_stage_keeps_its_own_outputs_without_nx_aurora_overlay(self):
+        real_run_path = runpy.run_path
+        changxing = real_run_path(str(HERE.parent / 'changxing60/stage.py'))
+        loaded = []
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            loaded.append(path)
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'changxing60\n')
+            (root / 'etc/init.d').mkdir(parents=True, exist_ok=True)
+            (root / 'etc/rc.d').mkdir(parents=True, exist_ok=True)
+            put(
+                root,
+                'usr/libexec/e5-infoscreen/session',
+                (HERE.parent / 'common/infoscreen/base/session').read_text(encoding='utf-8'),
+            )
+            put_ufi_tools(root, token=strong_ufi_token())
+            sentinel = put(
+                root,
+                'www/luci-static/aurora/patches/admin.css',
+                b'keep-changxing60-output\n',
+            )
+            with patch('runpy.run_path', side_effect=fake_run_path):
+                changxing['stage'](root)
+
+            self.assertNotIn(AURORA_STAGE.resolve(), loaded)
+            self.assertNotIn(
+                (HERE / 'hotspot-compat/stage_ufi.py').resolve(), loaded)
+            self.assertEqual(sentinel.read_bytes(), b'keep-changxing60-output\n')
+            self.assertFalse(
+                (root / 'www/luci-static/resources/menu-aurora.js').exists()
+            )
+            self.assertFalse(
+                (root / 'www/luci-static/resources/router-aurora.js').exists()
+            )
+            self.assertFalse((root / UFI_BRIDGE).exists())
+            self.assertFalse((root / UFI_ADAPTER).exists())
+            self.assertEqual(
+                (root / 'etc/modules.d/42-changxing60-touch').read_text(),
+                'spi-sprd\naxs15205\n',
+            )
+
+
+if __name__ == '__main__':
+    unittest.main()

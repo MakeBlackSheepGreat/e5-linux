@@ -1,0 +1,1076 @@
+--- a/lcd_state_notify.c
++++ b/lcd_state_notify.c
+@@ -13,53 +13,45 @@
+ {
+ 	return blocking_notifier_chain_register(&lcd_notifier_list, nb);
+ }
+-EXPORT_SYMBOL(lcd_notifier_register_client);
++/* NX302J port: EXPORT_SYMBOL removed -- this module is self-contained and
++ * every caller of these six symbols is inside it (ztp_core.c).  Keeping
++ * exports made a later build collide with a module stuck in "Unloading",
++ * which still owned the names: dmesg "exports duplicate symbol
++ * lcd_notifier_call_chain (owned by omnivision_tcm)", insmod rc=255. */
++/* EXPORT_SYMBOL(lcd_notifier_register_client); -- see the note above */
+ 
+ int lcd_notifier_unregister_client(struct notifier_block *nb)
+ {
+ 	return blocking_notifier_chain_unregister(&lcd_notifier_list, nb);
+ }
+-EXPORT_SYMBOL(lcd_notifier_unregister_client);
++/* EXPORT_SYMBOL(lcd_notifier_unregister_client); -- see the note above */
+ 
+ 
+ int lcd_notifier_call_chain(unsigned long val)
+ {
+ 	return blocking_notifier_call_chain(&lcd_notifier_list, val, NULL);
+ }
+-EXPORT_SYMBOL(lcd_notifier_call_chain);
++/* EXPORT_SYMBOL(lcd_notifier_call_chain); -- see the note above */
+ 
+ /* ####################################################*/
+ int tpd_notifier_register_client(struct notifier_block *nb)
+ {
+ 	return blocking_notifier_chain_register(&tpd_notifier_list, nb);
+ }
+-EXPORT_SYMBOL(tpd_notifier_register_client);
++/* EXPORT_SYMBOL(tpd_notifier_register_client); -- see the note above */
+ 
+ int tpd_notifier_unregister_client(struct notifier_block *nb)
+ {
+ 	return blocking_notifier_chain_unregister(&tpd_notifier_list, nb);
+ }
+-EXPORT_SYMBOL(tpd_notifier_unregister_client);
++/* EXPORT_SYMBOL(tpd_notifier_unregister_client); -- see the note above */
+ 
+ int tpd_notifier_call_chain(unsigned long val)
+ {
+ 	return blocking_notifier_call_chain(&tpd_notifier_list, val, NULL);
+ }
+-EXPORT_SYMBOL_GPL(tpd_notifier_call_chain);
++/* EXPORT_SYMBOL(tpd_notifier_call_chain); -- see the note above */
+ 
+-int __init lcd_state_notify_init(void)
+-{
+-	pr_notice("%s into\n", __func__);
+-	return 0;
+-}
+-
+-static void __exit lcd_state_notify_exit(void)
+-{
+-	pr_notice("%s into\n", __func__);
+-}
+-
+-module_init(lcd_state_notify_init);
+-module_exit(lcd_state_notify_exit);
+ 
+ MODULE_AUTHOR("zte");
+ MODULE_LICENSE("GPL");
+--- a/omnivision_common_interface.c
++++ b/omnivision_common_interface.c
+@@ -7,6 +7,10 @@
+ ************************************************************************/
+ 
+ #include "omnivision_common_interface.h"
++/* NX302J port: the file calls vmalloc()/vfree() but never included the
++ * header that declares them; on 7.2.8 that made both implicit (int), so the
++ * vmalloc() result could not be assigned to a const u8 *. */
++#include <linux/vmalloc.h>
+ 
+ char ovt_tcm_vendor_name[MAX_NAME_LEN_50] = { 0 };
+ char ovt_tcm_firmware_name[MAX_NAME_LEN_50] = { 0 };
+--- a/omnivision_tcm_core.c
++++ b/omnivision_tcm_core.c
+@@ -120,7 +120,12 @@
+ 
+ ovt_tcm_set_func_en(face_detect, DC_ENABLE_FACE)
+ 
+-EXPORT_SYMBOL(ovt_tcm_set_func_face_detect_en_state);
++/* NX302J port: EXPORT_SYMBOL removed -- self-contained module.  Every caller
++ * is inside this module and the 7.2.8 tree references none of these names,
++ * while a module stuck in "Unloading" still owns the exports and refuses
++ * any later load: dmesg "exports duplicate symbol ovt_tcm_add_module
++ * (owned by omnivision_tcm)", insmod rc=255. */
++/* EXPORT_SYMBOL(ovt_tcm_set_func_face_detect_en_state); -- see the NX302J note */
+ 
+ #define dynamic_config_sysfs(c_name, id) \
+ static ssize_t ovt_tcm_sysfs_##c_name##_show(struct device *dev, \
+@@ -788,7 +793,7 @@
+ 	ovt_info(DEBUG_LOG, "%s exit!\n", __func__);
+ 	return 0;
+ }
+-EXPORT_SYMBOL(ovt_tcm_add_module);
++/* EXPORT_SYMBOL(ovt_tcm_add_module); -- see the NX302J note */
+ 
+ static void ovt_tcm_module_work(struct work_struct *work)
+ {
+@@ -4512,7 +4517,7 @@
+ 	return retval;
+ }
+ 
+-static int ovt_tcm_remove(struct platform_device *pdev)
++static void ovt_tcm_remove(struct platform_device *pdev)
+ {
+ 	int idx;
+ 	struct ovt_tcm_module_handler *mod_handler;
+@@ -4617,7 +4622,7 @@
+ 
+ 	kfree(tcm_hcd);
+ 	ovt_info(DEBUG_LOG, "%s exit!\n", __func__);
+-	return 0;
++	return;
+ }
+ 
+ #ifdef CONFIG_PM
+--- a/omnivision_tcm_core.h
++++ b/omnivision_tcm_core.h
+@@ -52,7 +52,10 @@
+ #include "ztp_common.h"
+ 
+ #define I2C_MODULE_NAME "omniVision_tcm_i2c"
+-#define SPI_MODULE_NAME "omnivision_tcm_spi"
++/* NX302J port: a stuck "Unloading" module keeps its own name occupied.  This
++ * string is only what /sys/bus/spi/drivers/ publishes, and binding is driven
++ * by .of_match_table, so the port takes a board-specific name. */
++#define SPI_MODULE_NAME "nx302j_ovt_spi"
+ 
+ /*zte_add*/
+ #define OVT_TCM_FW_NAME	"ovt_tcm_fw_"
+@@ -104,7 +107,9 @@
+ #define OMNIVISION_TCM_ID_VERSION 0x0300
+ #define OMNIVISION_TCM_ID_SUBVERSION 2
+ 
+-#define PLATFORM_DRIVER_NAME "omnivision_tcm"
++/* NX302J port: the stuck module still owns "zte_tp" on the platform bus.
++ * Binding uses of_match {.compatible = "zte_tp"}, so .name can move. */
++#define PLATFORM_DRIVER_NAME "nx302j_ovt_plat"
+ 
+ #define TOUCH_INPUT_NAME "omnivision_tcm_touch"
+ #define TOUCH_INPUT_PHYS_PATH "omnivision_tcm/touch_input"
+@@ -186,16 +191,6 @@
+ 			buffer.data_length = 0; \
+ 		} \
+ 	} while (0)
+-
+-#define MAX(a, b) \
+-	({__typeof__(a) _a = (a); \
+-	__typeof__(b) _b = (b); \
+-	_a > _b ? _a : _b; })
+-
+-#define MIN(a, b) \
+-	({__typeof__(a) _a = (a); \
+-	__typeof__(b) _b = (b); \
+-	_a < _b ? _a : _b; })
+ 
+ #define STR(x) #x
+ 
+--- a/omnivision_tcm_device.c
++++ b/omnivision_tcm_device.c
+@@ -232,7 +232,7 @@
+ 	return 0;
+ }
+ 
+-#ifdef HAVE_UNLOCKED_IOCTL
++#if 1 /* NX302J port: >=6.x has only unlocked_ioctl */
+ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ #else
+ static int device_ioctl(struct inode *inp, struct file *filp, unsigned int cmd,
+@@ -485,7 +485,7 @@
+ 	return 0;
+ }
+ 
+-static char *device_devnode(struct device *dev, umode_t *mode)
++static char *device_devnode(const struct device *dev, umode_t *mode)
+ {
+ 	if (!mode)
+ 		return NULL;
+@@ -501,7 +501,7 @@
+ 	if (device_hcd->class != NULL)
+ 		return 0;
+ 
+-	device_hcd->class = class_create(THIS_MODULE, PLATFORM_DRIVER_NAME);
++	device_hcd->class = class_create(PLATFORM_DRIVER_NAME);
+ 
+ 	if (IS_ERR(device_hcd->class)) {
+ 		ovt_info(ERR_LOG,
+@@ -522,7 +522,7 @@
+ 	.compat_ioctl = device_ioctl,
+ #endif
+ #else
+-	.ioctl = device_ioctl,
++	.ioctl = device_ioctl, /* unreachable on >=6.x, see below */
+ #endif
+ 	.llseek = device_llseek,
+ 	.read = device_read,
+@@ -601,20 +601,11 @@
+ 		goto err_create_device;
+ 	}
+ 
+-	if (bdata->irq_gpio >= 0) {
+-		retval = gpio_export(bdata->irq_gpio, false);
+-		if (retval < 0) {
+-			ovt_info(ERR_LOG,
+-					"Failed to export GPIO\n");
+-		} else {
+-			retval = gpio_export_link(&tcm_hcd->pdev->dev,
+-					"attn", bdata->irq_gpio);
+-			if (retval < 0) {
+-				ovt_info(ERR_LOG,
+-						"Failed to export GPIO link\n");
+-			}
+-		}
+-	}
++	/* NX302J port: gpio_export()/gpio_export_link() were removed from the
++	 * GPIO subsystem.  They only publish sysfs links for debugging; the touch
++	 * path never reads them, so the block is dropped instead of remapping the
++	 * legacy integer pin number onto gpiod_export().
++	 */
+ 
+ 	return 0;
+ 
+@@ -703,7 +694,14 @@
+ 	ovt_info(INFO_LOG, "%s enter!\n", __func__);
+ 
+ 	ovt_tcm_add_module(&device_module, false);
+-	wait_for_completion(&device_remove_complete);
++	/* NX302J port: the vendor waits on this completion forever.  It is only
++	 * signalled from a device remove callback, and after a *failed* probe no such
++	 * callback ever runs, so rmmod stuck the module in "Unloading" with refcnt -1
++	 * until a reboot (measured: rmmod blocked >120s inside device_module_exit,
++	 * then ovt_tcm_module_exit -> zte_touch_exit).  Bounding the wait keeps unload
++	 * correct when the device was never created, which is exactly this case. */
++	if (!wait_for_completion_timeout(&device_remove_complete, 5 * HZ))
++		ovt_info(ERR_LOG, "device_remove_complete not signalled, unload anyway\n");
+ }
+ 
+ /*module_init(device_module_init);
+--- a/omnivision_tcm_diagnostics.c
++++ b/omnivision_tcm_diagnostics.c
+@@ -77,7 +77,7 @@
+ };
+ 
+ static ssize_t diag_sysfs_data_show(struct file *data_file,
+-		struct kobject *kobj, struct bin_attribute *attributes,
++		struct kobject *kobj, const struct bin_attribute *attributes,
+ 		char *buf, loff_t pos, size_t count);
+ 
+ static struct bin_attribute bin_attr = {
+@@ -280,7 +280,7 @@
+ }
+ 
+ static ssize_t diag_sysfs_data_show(struct file *data_file,
+-		struct kobject *kobj, struct bin_attribute *attributes,
++		struct kobject *kobj, const struct bin_attribute *attributes,
+ 		char *buf, loff_t pos, size_t count)
+ {
+ 	int retval;
+--- a/omnivision_tcm_recovery.c
++++ b/omnivision_tcm_recovery.c
+@@ -161,7 +161,7 @@
+ };
+ 
+ static ssize_t recovery_sysfs_ihex_store(struct file *data_file,
+-		struct kobject *kobj, struct bin_attribute *attributes,
++		struct kobject *kobj, const struct bin_attribute *attributes,
+ 		char *buf, loff_t pos, size_t count);
+ 
+ static struct bin_attribute bin_attr = {
+@@ -576,7 +576,7 @@
+ }
+ 
+ static ssize_t recovery_sysfs_ihex_store(struct file *data_file,
+-		struct kobject *kobj, struct bin_attribute *attributes,
++		struct kobject *kobj, const struct bin_attribute *attributes,
+ 		char *buf, loff_t pos, size_t count)
+ {
+ 	int retval = 0;
+--- a/omnivision_tcm_spi.c
++++ b/omnivision_tcm_spi.c
+@@ -30,6 +30,22 @@
+ #include <linux/spi/spi.h>
+ #include <linux/of_gpio.h>
+ #include "omnivision_tcm_core.h"
++/* NX302J port: of_get_named_gpio_flags() was removed in 6.x.  The DT stores
++ * these flags as u32, not enum of_gpio_flags, so the shim takes u32 *.
++ */
++static inline int nx302j_of_get_named_gpio_flags(struct device_node *np,
++                                                 const char *list_name,
++                                                 int index, void *flags)
++{
++	/* NX302J port: the vendor call site passes `enum of_gpio_flags *`, the DT
++	 * stores u32; nothing here reads the flags back, so they are only zeroed. */
++	if (flags)
++		*(u32 *)flags = 0;
++	return of_get_named_gpio(np, list_name, index);
++}
++#define of_get_named_gpio_flags(np, name, index, flags) \
++	nx302j_of_get_named_gpio_flags((np), (name), (index), (flags))
++
+ 
+ static unsigned char *buf;
+ 
+@@ -50,7 +66,12 @@
+ 	return active_tcm_panel;
+ }
+ 
+-EXPORT_SYMBOL(tcm_get_panel);
++/* NX302J port: EXPORT_SYMBOL removed -- self-contained module.  Every caller
++ * is inside this module and the 7.2.8 tree references none of these names,
++ * while a module stuck in "Unloading" still owns the exports and refuses
++ * any later load: dmesg "exports duplicate symbol ovt_tcm_add_module
++ * (owned by omnivision_tcm)", insmod rc=255. */
++/* EXPORT_SYMBOL(tcm_get_panel); -- see the NX302J note */
+ 
+ static int ovt_tcm_check_dt(struct device_node *np)
+ {
+@@ -229,13 +250,13 @@
+ 	ovt_info(INFO_LOG, "%s:bdata->tpio_reset_gpio=%d\n", __func__, bdata->tpio_reset_gpio);
+ 
+ 	prop = of_find_property(np, "omnivision,x-flip", NULL);
+-	bdata->x_flip = prop > 0 ? true : false;
++	bdata->x_flip = !!prop;
+ 
+ 	prop = of_find_property(np, "omnivision,y-flip", NULL);
+-	bdata->y_flip = prop > 0 ? true : false;
++	bdata->y_flip = !!prop;
+ 
+ 	prop = of_find_property(np, "omnivision,swap-axes", NULL);
+-	bdata->swap_axes = prop > 0 ? true : false;
++	bdata->swap_axes = !!prop;
+ 
+ 	prop = of_find_property(np, "omnivision,byte-delay-us", NULL);
+ 	if (prop && prop->length) {
+@@ -387,6 +408,24 @@
+ 	}
+ 
+ 	return 0;
++}
++
++/* NX302J port: 6.x removed spi_transfer.delay_usecs in favour of struct spi_delay.
++ * spi-sprd accepts only SPI_DELAY_UNIT_SCK, so microseconds are converted to
++ * SCK ticks using the device's own speed instead of being passed as USECS.
++ */
++static void nx302j_usecs_to_sck_delay(struct spi_transfer *xfer,
++                                     struct spi_device *spi, u32 usecs)
++{
++	u64 hz = spi->max_speed_hz ? spi->max_speed_hz : 1;
++
++	/* NX302J port: spi-sprd reads t->word_delay (spi-sprd.c:666) and rejects any
++	 * transfer whose unit is not SPI_DELAY_UNIT_SCK (spi-sprd.c:670).  spi_transfer
++	 * also has a plain `delay` field, which is NOT the one checked -- writing that
++	 * one left word_delay.unit at 0 (== USECS) and every transfer still failed with
++	 * -EINVAL (measured: "failed to transfer one message from queue"). */
++	xfer->word_delay.unit = SPI_DELAY_UNIT_SCK;
++	xfer->word_delay.value = usecs ? (u32)((hz * (u64)usecs) / 1000000ULL) : 0;
+ }
+ 
+ static int ovt_tcm_spi_rmi_read(struct ovt_tcm_hcd *tcm_hcd,
+@@ -405,6 +444,8 @@
+ 	mutex_lock(&tcm_hcd->io_ctrl_mutex);
+ 
+ 	spi_message_init(&msg);
++	/* NX302J port: spi-sprd needs word_delay.unit stated on every transfer,
++	 * including ones with no delay; the builders below set it explicitly. */
+ 
+ 	byte_count = length + 2;
+ 
+@@ -423,30 +464,34 @@
+ 
+ 	if (bdata->ubl_byte_delay_us == 0) {
+ 		xfer[0].len = 2;
++		xfer[0].bits_per_word = spi->bits_per_word ? spi->bits_per_word : 8;
+ 		xfer[0].tx_buf = buf;
+ 		xfer[0].speed_hz = bdata->ubl_max_freq;
++		/* NX302J port: every queued transfer must state word_delay.unit; spi-sprd rejects a zeroed one with -EINVAL. */
++		nx302j_usecs_to_sck_delay(&xfer[0], spi, 0);
+ 		spi_message_add_tail(&xfer[0], &msg);
+ 		memset(&buf[2], 0xff, length);
+ 		xfer[1].len = length;
++		xfer[1].bits_per_word = spi->bits_per_word ? spi->bits_per_word : 8;
+ 		xfer[1].tx_buf = &buf[2];
+ 		xfer[1].rx_buf = data;
+-		if (bdata->block_delay_us)
+-			xfer[1].delay_usecs = bdata->block_delay_us;
++		nx302j_usecs_to_sck_delay(&xfer[1], spi, bdata->block_delay_us);;
+ 		xfer[1].speed_hz = bdata->ubl_max_freq;
+ 		spi_message_add_tail(&xfer[1], &msg);
+ 	} else {
+ 		buf[2] = 0xff;
+ 		for (idx = 0; idx < byte_count; idx++) {
+ 			xfer[idx].len = 1;
++			xfer[idx].bits_per_word = spi->bits_per_word ? spi->bits_per_word : 8;
+ 			if (idx < 2) {
+ 				xfer[idx].tx_buf = &buf[idx];
+ 			} else {
+ 				xfer[idx].tx_buf = &buf[2];
+ 				xfer[idx].rx_buf = &data[idx - 2];
+ 			}
+-			xfer[idx].delay_usecs = bdata->ubl_byte_delay_us;
++			nx302j_usecs_to_sck_delay(&xfer[idx], spi, bdata->ubl_byte_delay_us);
+ 			if (bdata->block_delay_us && (idx == byte_count - 1))
+-				xfer[idx].delay_usecs = bdata->block_delay_us;
++				nx302j_usecs_to_sck_delay(&xfer[idx], spi, bdata->block_delay_us);
+ 			xfer[idx].speed_hz = bdata->ubl_max_freq;
+ 			spi_message_add_tail(&xfer[idx], &msg);
+ 		}
+@@ -513,9 +558,9 @@
+ 	}
+ 
+ 	xfer[0].len = byte_count;
++	xfer[0].bits_per_word = spi->bits_per_word ? spi->bits_per_word : 8;
+ 	xfer[0].tx_buf = buf;
+-	if (bdata->block_delay_us)
+-		xfer[0].delay_usecs = bdata->block_delay_us;
++	nx302j_usecs_to_sck_delay(&xfer[0], spi, bdata->block_delay_us);;
+ 	spi_message_add_tail(&xfer[0], &msg);
+ 
+ 	mode = spi->mode;
+@@ -566,20 +611,21 @@
+ 	if (bdata->byte_delay_us == 0) {
+ 		memset(buf, 0xff, length);
+ 		xfer[0].len = length;
++		xfer[0].bits_per_word = spi->bits_per_word ? spi->bits_per_word : 8;
+ 		xfer[0].tx_buf = buf;
+ 		xfer[0].rx_buf = data;
+-		if (bdata->block_delay_us)
+-			xfer[0].delay_usecs = bdata->block_delay_us;
++		nx302j_usecs_to_sck_delay(&xfer[0], spi, bdata->block_delay_us);;
+ 		spi_message_add_tail(&xfer[0], &msg);
+ 	} else {
+ 		buf[0] = 0xff;
+ 		for (idx = 0; idx < length; idx++) {
+ 			xfer[idx].len = 1;
++			xfer[idx].bits_per_word = spi->bits_per_word ? spi->bits_per_word : 8;
+ 			xfer[idx].tx_buf = buf;
+ 			xfer[idx].rx_buf = &data[idx];
+-			xfer[idx].delay_usecs = bdata->byte_delay_us;
++			nx302j_usecs_to_sck_delay(&xfer[idx], spi, bdata->byte_delay_us);
+ 			if (bdata->block_delay_us && (idx == length - 1))
+-				xfer[idx].delay_usecs = bdata->block_delay_us;
++				nx302j_usecs_to_sck_delay(&xfer[idx], spi, bdata->block_delay_us);
+ 			spi_message_add_tail(&xfer[idx], &msg);
+ 		}
+ 	}
+@@ -625,17 +671,18 @@
+ 
+ 	if (bdata->byte_delay_us == 0) {
+ 		xfer[0].len = length;
++		xfer[0].bits_per_word = spi->bits_per_word ? spi->bits_per_word : 8;
+ 		xfer[0].tx_buf = data;
+-		if (bdata->block_delay_us)
+-			xfer[0].delay_usecs = bdata->block_delay_us;
++		nx302j_usecs_to_sck_delay(&xfer[0], spi, bdata->block_delay_us);;
+ 		spi_message_add_tail(&xfer[0], &msg);
+ 	} else {
+ 		for (idx = 0; idx < length; idx++) {
+ 			xfer[idx].len = 1;
++			xfer[idx].bits_per_word = spi->bits_per_word ? spi->bits_per_word : 8;
+ 			xfer[idx].tx_buf = &data[idx];
+-			xfer[idx].delay_usecs = bdata->byte_delay_us;
++			nx302j_usecs_to_sck_delay(&xfer[idx], spi, bdata->byte_delay_us);
+ 			if (bdata->block_delay_us && (idx == length - 1))
+-				xfer[idx].delay_usecs = bdata->block_delay_us;
++				nx302j_usecs_to_sck_delay(&xfer[idx], spi, bdata->block_delay_us);
+ 			spi_message_add_tail(&xfer[idx], &msg);
+ 		}
+ 	}
+@@ -669,17 +716,10 @@
+ 	};
+ #endif
+ 	ovt_info(INFO_LOG, "%s entry\n", __func__);
+-	if (spi->master->flags & SPI_MASTER_HALF_DUPLEX) {
++	if (spi->controller->flags & SPI_CONTROLLER_HALF_DUPLEX) {
+ 		ovt_info(ERR_LOG,
+ 				"Full duplex not supported by host\n");
+ 		return -EIO;
+-	}
+-
+-	ovt_tcm_spi_device = platform_device_alloc(PLATFORM_DRIVER_NAME, 0);
+-	if (!ovt_tcm_spi_device) {
+-		ovt_info(ERR_LOG,
+-				"Failed to allocate platform device\n");
+-		return -ENOMEM;
+ 	}
+ 
+ #ifdef CONFIG_OF
+@@ -689,7 +729,13 @@
+ 				"Failed to allocate memory for board data\n");
+ 		return -ENOMEM;
+ 	}
+-	parse_dt(&spi->dev, hw_if.bdata);
++	retval = parse_dt(&spi->dev, hw_if.bdata);
++	if (retval < 0)
++		return retval;
++	if (hw_if.bdata->irq_gpio < 0)
++		return hw_if.bdata->irq_gpio;
++	if (hw_if.bdata->reset_gpio < 0)
++		return hw_if.bdata->reset_gpio;
+ #else
+ 	hw_if.bdata = spi->dev.platform_data;
+ #endif
+@@ -731,6 +777,13 @@
+ 		return retval;
+ 	}
+ 
++	ovt_tcm_spi_device = platform_device_alloc(PLATFORM_DRIVER_NAME, 0);
++	if (!ovt_tcm_spi_device) {
++		ovt_info(ERR_LOG,
++				"Failed to allocate platform device\n");
++		return -ENOMEM;
++	}
++
+ 	ovt_tcm_spi_device->dev.parent = &spi->dev;
+ 	ovt_tcm_spi_device->dev.platform_data = &hw_if;
+ 
+@@ -738,20 +791,22 @@
+ 	if (retval < 0) {
+ 		ovt_info(ERR_LOG,
+ 				"Failed to add platform device\n");
++		platform_device_put(ovt_tcm_spi_device);
++		ovt_tcm_spi_device = NULL;
+ 		return retval;
+ 	}
+ 	ovt_info(DEBUG_LOG, "%s exit\n", __func__);
+ 	return 0;
+ }
+ 
+-static int ovt_tcm_spi_remove(struct spi_device *spi)
++static void ovt_tcm_spi_remove(struct spi_device *spi)
+ {
+ 	ovt_info(INFO_LOG, "%s entry\n", __func__);
+ 	ovt_tcm_spi_device->dev.platform_data = NULL;
+ 
+ 	platform_device_unregister(ovt_tcm_spi_device);
+ 
+-	return 0;
++	return;
+ }
+ 
+ static const struct spi_device_id ovt_tcm_id_table[] = {
+@@ -788,7 +843,7 @@
+ 	ovt_info(INFO_LOG, "%s entry\n", __func__);
+ 	return spi_register_driver(&ovt_tcm_spi_driver);
+ }
+-EXPORT_SYMBOL(ovt_tcm_bus_init);
++/* EXPORT_SYMBOL(ovt_tcm_bus_init); -- see the NX302J note */
+ 
+ void ovt_tcm_bus_exit(void)
+ {
+@@ -799,7 +854,7 @@
+ 
+ 	spi_unregister_driver(&ovt_tcm_spi_driver);
+ }
+-EXPORT_SYMBOL(ovt_tcm_bus_exit);
++/* EXPORT_SYMBOL(ovt_tcm_bus_exit); -- see the NX302J note */
+ 
+ MODULE_AUTHOR("omnivision, Inc.");
+ MODULE_DESCRIPTION("omnivision TCM SPI Bus Module");
+--- a/omnivision_tcm_testing.c
++++ b/omnivision_tcm_testing.c
+@@ -196,7 +196,7 @@
+ };
+ 
+ static ssize_t testing_sysfs_data_show(struct file *data_file,
+-		struct kobject *kobj, struct bin_attribute *attributes,
++		struct kobject *kobj, const struct bin_attribute *attributes,
+ 		char *buf, loff_t pos, size_t count);
+ 
+ static struct bin_attribute bin_attr = {
+@@ -332,7 +332,7 @@
+ }
+ 
+ static ssize_t testing_sysfs_data_show(struct file *data_file,
+-		struct kobject *kobj, struct bin_attribute *attributes,
++		struct kobject *kobj, const struct bin_attribute *attributes,
+ 		char *buf, loff_t pos, size_t count)
+ {
+ 	int retval;
+--- a/omnivision_tcm_touch.c
++++ b/omnivision_tcm_touch.c
+@@ -1076,18 +1076,20 @@
+ #if defined (HUB_TP_PS_ENABLE) && (HUB_TP_PS_ENABLE == 1)
+ static struct class ps_sensor_class = {
+ 	.name = "tp_ps",
+-	.owner = THIS_MODULE,
++	/* NX302J port: struct class lost .owner in 6.x, and this instance is not
++	 * registered with class_register() -- the file only class_create_file()s
++	 * attributes on it -- so the field is simply dropped. */
+ };
+ 
+-static ssize_t delay_show(struct class *class,
+-		struct class_attribute *attr,
++static ssize_t delay_show(const struct class *class,
++		const struct class_attribute *attr,
+ 		char *buf)
+ {
+ 	return snprintf(buf, 8, "%d\n", 200);
+ }
+ 
+-static ssize_t delay_store(struct class *class,
+-		struct class_attribute *attr,
++static ssize_t delay_store(const struct class *class,
++		const struct class_attribute *attr,
+ 		const char *buf, size_t count)
+ {
+ 	return count;
+@@ -1096,15 +1098,15 @@
+ static CLASS_ATTR_RW(delay);
+ 
+ 
+-static ssize_t enable_show(struct class *class,
+-		struct class_attribute *attr,
++static ssize_t enable_show(const struct class *class,
++		const struct class_attribute *attr,
+ 		char *buf)
+ {
+ 	return snprintf(buf, 64, "%d\n", touch_hcd->tcm_hcd->ovt_proximity_enable);
+ }
+ 
+-static ssize_t enable_store(struct class *class,
+-		struct class_attribute *attr,
++static ssize_t enable_store(const struct class *class,
++		const struct class_attribute *attr,
+ 		const char *buf, size_t count)
+ {
+ 	unsigned int enable;
+@@ -1159,15 +1161,15 @@
+ 
+ static CLASS_ATTR_RW(enable);
+ 
+-static ssize_t flush_show(struct class *class,
+-		struct class_attribute *attr,
++static ssize_t flush_show(const struct class *class,
++		const struct class_attribute *attr,
+ 		char *buf)
+ {
+ 	return snprintf(buf, 64, "%d\n", touch_hcd->tcm_hcd->ovt_proximity_enable);
+ }
+ 
+-static ssize_t flush_store(struct class *class,
+-		struct class_attribute *attr,
++static ssize_t flush_store(const struct class *class,
++		const struct class_attribute *attr,
+ 		const char *buf, size_t count)
+ {
+ 	static int flush_count = 0;
+@@ -1186,8 +1188,8 @@
+ 
+ static CLASS_ATTR_RW(flush);
+ 
+-static ssize_t batch_store(struct class *class,
+-		struct class_attribute *attr,
++static ssize_t batch_store(const struct class *class,
++		const struct class_attribute *attr,
+ 		const char *buf, size_t count)
+ {
+ 	return count;
+--- a/ztp_core.c
++++ b/ztp_core.c
+@@ -142,13 +142,14 @@
+ 	if (!ret) {
+ 		lcd_name_p = strstr(cmd_line, "lcd_name=");
+ 		if (lcd_name_p) {
+-			sscanf(lcd_name_p, "lcd_name=%s",lcd_name);
++			sscanf(lcd_name_p, "lcd_name=%127s", lcd_name);
+ 			TPD_DMESG("lcd name: %s\n",lcd_name);
+ 		}
+ 	} else {
+ 		snprintf(lcd_name, sizeof(lcd_name), "Unknown_lcd");
+ 		TPD_DMESG("can't not parse bootargs property\n");
+ 	}
++	of_node_put(cmdline_node);
+ 	return ret;
+ }
+ 
+@@ -1635,164 +1636,137 @@
+ 	return len;
+ }
+ 
+-static const struct file_operations proc_ops_tp_module_Info = {
+-	.owner = THIS_MODULE,
+-	.read = tp_module_info_read,
+-};
+-static const struct file_operations proc_ops_wake_gesture = {
+-	.owner = THIS_MODULE,
+-	.read = tp_wake_gesture_read,
+-	.write = tp_wake_gesture_write,
+-};
+-static const struct file_operations proc_ops_smart_cover = {
+-	.owner = THIS_MODULE,
+-	.read = tp_smart_cover_read,
+-	.write = tp_smart_cover_write,
+-};
+-
+-static const struct file_operations proc_ops_glove = {
+-	.owner = THIS_MODULE,
+-	.read = tp_glove_read,
+-	.write = tp_glove_write,
+-};
+-
+-static const struct file_operations proc_ops_tpfwupgrade = {
+-	.owner = THIS_MODULE,
+-	.write = tpfwupgrade_store,
+-};
+-
+-static const struct file_operations proc_ops_suspend = {
+-	.owner = THIS_MODULE,
+-	.read = suspend_show,
+-	.write = suspend_store,
+-};
+-
+-static const struct file_operations proc_ops_headset_state = {
+-	.owner = THIS_MODULE,
+-	.read = headset_state_show,
+-	.write = headset_state_store,
+-};
+-
+-static const struct file_operations proc_ops_mrotation = {
+-	.owner = THIS_MODULE,
+-	.read = display_rotation_show,
+-	.write = set_display_rotation,
+-};
+-
+-static const struct file_operations proc_ops_single_tap = {
+-	.owner = THIS_MODULE,
+-	.read = tp_single_tap_read,
+-	.write = tp_single_tap_write,
+-};
+-
+-static const struct file_operations proc_ops_single_aod = {
+-	.owner = THIS_MODULE,
+-	.read = tp_single_aod_read,
+-	.write = tp_single_aod_write,
+-};
+-
+-static const struct file_operations proc_ops_get_noise = {
+-	.owner = THIS_MODULE,
+-	.read = get_tp_noise_show,
+-	.write = get_tp_noise_store,
+-};
+-
+-static const struct file_operations proc_ops_edge_report_limit = {
+-	.owner = THIS_MODULE,
+-	.read = tp_edge_report_limit_read,
+-	.write = tp_edge_report_limit_write,
+-};
+-
+-static const struct file_operations proc_ops_onekey = {
+-	.owner = THIS_MODULE,
+-	.read = get_one_key,
+-	.write = set_one_key,
+-};
+-
+-static const struct file_operations proc_ops_playgame = {
+-	.owner = THIS_MODULE,
+-	.read = get_play_game,
+-	.write = set_play_game,
+-};
+-
+-static const struct file_operations proc_ops_tp_report_rate = {
+-	.owner = THIS_MODULE,
+-	.read = get_tp_report_rate,
+-	.write = set_tp_report_rate,
+-};
+-
+-static const struct file_operations proc_ops_sensibility_level = {
+-	.owner = THIS_MODULE,
+-	.read = tp_sensibility_level_read,
+-	.write = tp_sensibility_level_write,
+-};
+-
+-static const struct file_operations proc_ops_pen_only = {
+-	.owner = THIS_MODULE,
+-	.read = tp_pen_only_read,
+-	.write = tp_pen_only_write,
+-};
+-
+-static const struct file_operations proc_ops_tp_self_test = {
+-	.owner = THIS_MODULE,
+-	.read = tp_self_test_read,
+-	.write = tp_self_test_write,
+-};
+-
+-static const struct file_operations proc_ops_finger_lock_flag = {
+-	.owner = THIS_MODULE,
+-	.read = get_finger_lock_flag,
+-	.write = set_finger_lock_flag,
+-};
+-
+-static const struct file_operations proc_ops_zlog_debug = {
+-	.owner = THIS_MODULE,
+-	.read = tp_zlog_debug_read,
+-	.write = tp_zlog_debug_write,
+-};
+-
+-static const struct file_operations proc_ops_debug_log_enable = {
+-	.owner = THIS_MODULE,
+-	.read = tp_debug_log_enable_read,
+-	.write = tp_debug_log_enable_write,
+-};
+-
+-static const struct file_operations proc_ops_palm_mode = {
+-	.owner = THIS_MODULE,
+-	.read = tp_palm_mode_read,
+-	.write = tp_palm_mode_write,
+-};
+-
+-static const struct file_operations proc_ops_rotation_limit_level = {
+-	.owner = THIS_MODULE,
+-	.read = get_rotation_limit_level,
+-	.write = set_rotation_limit_level,
+-};
+-
+-static const struct file_operations proc_ops_ghost_debug = {
+-	.owner = THIS_MODULE,
+-	.read = ghost_debug_read,
+-	.write = ghost_debug_write,
++static const struct proc_ops proc_ops_tp_module_Info = {
++	.proc_read = tp_module_info_read,
++};
++static const struct proc_ops proc_ops_wake_gesture = {
++	.proc_read = tp_wake_gesture_read,
++	.proc_write = tp_wake_gesture_write,
++};
++static const struct proc_ops proc_ops_smart_cover = {
++	.proc_read = tp_smart_cover_read,
++	.proc_write = tp_smart_cover_write,
++};
++
++static const struct proc_ops proc_ops_glove = {
++	.proc_read = tp_glove_read,
++	.proc_write = tp_glove_write,
++};
++
++static const struct proc_ops proc_ops_tpfwupgrade = {
++	.proc_write = tpfwupgrade_store,
++};
++
++static const struct proc_ops proc_ops_suspend = {
++	.proc_read = suspend_show,
++	.proc_write = suspend_store,
++};
++
++static const struct proc_ops proc_ops_headset_state = {
++	.proc_read = headset_state_show,
++	.proc_write = headset_state_store,
++};
++
++static const struct proc_ops proc_ops_mrotation = {
++	.proc_read = display_rotation_show,
++	.proc_write = set_display_rotation,
++};
++
++static const struct proc_ops proc_ops_single_tap = {
++	.proc_read = tp_single_tap_read,
++	.proc_write = tp_single_tap_write,
++};
++
++static const struct proc_ops proc_ops_single_aod = {
++	.proc_read = tp_single_aod_read,
++	.proc_write = tp_single_aod_write,
++};
++
++static const struct proc_ops proc_ops_get_noise = {
++	.proc_read = get_tp_noise_show,
++	.proc_write = get_tp_noise_store,
++};
++
++static const struct proc_ops proc_ops_edge_report_limit = {
++	.proc_read = tp_edge_report_limit_read,
++	.proc_write = tp_edge_report_limit_write,
++};
++
++static const struct proc_ops proc_ops_onekey = {
++	.proc_read = get_one_key,
++	.proc_write = set_one_key,
++};
++
++static const struct proc_ops proc_ops_playgame = {
++	.proc_read = get_play_game,
++	.proc_write = set_play_game,
++};
++
++static const struct proc_ops proc_ops_tp_report_rate = {
++	.proc_read = get_tp_report_rate,
++	.proc_write = set_tp_report_rate,
++};
++
++static const struct proc_ops proc_ops_sensibility_level = {
++	.proc_read = tp_sensibility_level_read,
++	.proc_write = tp_sensibility_level_write,
++};
++
++static const struct proc_ops proc_ops_pen_only = {
++	.proc_read = tp_pen_only_read,
++	.proc_write = tp_pen_only_write,
++};
++
++static const struct proc_ops proc_ops_tp_self_test = {
++	.proc_read = tp_self_test_read,
++	.proc_write = tp_self_test_write,
++};
++
++static const struct proc_ops proc_ops_finger_lock_flag = {
++	.proc_read = get_finger_lock_flag,
++	.proc_write = set_finger_lock_flag,
++};
++
++static const struct proc_ops proc_ops_zlog_debug = {
++	.proc_read = tp_zlog_debug_read,
++	.proc_write = tp_zlog_debug_write,
++};
++
++static const struct proc_ops proc_ops_debug_log_enable = {
++	.proc_read = tp_debug_log_enable_read,
++	.proc_write = tp_debug_log_enable_write,
++};
++
++static const struct proc_ops proc_ops_palm_mode = {
++	.proc_read = tp_palm_mode_read,
++	.proc_write = tp_palm_mode_write,
++};
++
++static const struct proc_ops proc_ops_rotation_limit_level = {
++	.proc_read = get_rotation_limit_level,
++	.proc_write = set_rotation_limit_level,
++};
++
++static const struct proc_ops proc_ops_ghost_debug = {
++	.proc_read = ghost_debug_read,
++	.proc_write = ghost_debug_write,
+ };
+ 
+ #ifdef CONFIG_TOUCHSCREEN_KNUCKLE
+-static const struct file_operations proc_ops_tp_roi_enable = {
+-	.owner = THIS_MODULE,
+-	.read = tp_roi_enable_read,
+-	.write = tp_roi_enable_write,
+-};
+-
+-static const struct file_operations proc_ops_tp_roi_diffdata = {
+-	.owner = THIS_MODULE,
+-	.read = tp_roi_diffdata_read,
+-	.write = tp_roi_diffdata_write,
+-};
+-#endif
+-
+-static const struct file_operations proc_ops_BBAT_test = {
+-	.owner = THIS_MODULE,
+-	.read = tp_BBAT_test_read,
+-	.write = tp_BBAT_test_write,
++static const struct proc_ops proc_ops_tp_roi_enable = {
++	.proc_read = tp_roi_enable_read,
++	.proc_write = tp_roi_enable_write,
++};
++
++static const struct proc_ops proc_ops_tp_roi_diffdata = {
++	.proc_read = tp_roi_diffdata_read,
++	.proc_write = tp_roi_diffdata_write,
++};
++#endif
++
++static const struct proc_ops proc_ops_BBAT_test = {
++	.proc_read = tp_BBAT_test_read,
++	.proc_write = tp_BBAT_test_write,
+ };
+ 
+ static void create_tpd_proc_entry(void)
+@@ -1859,7 +1833,7 @@
+ 	tpd_proc_entry = proc_create(PROC_TOUCH_PEN_ONLY, 0664, tpd_proc_dir, &proc_ops_pen_only);
+ 	if (tpd_proc_entry == NULL)
+ 		TPD_DMESG("proc_create pen only failed!\n");
+-		tpd_proc_entry = proc_create(PROC_TOUCH_TP_SELF_TEST, 0664, tpd_proc_dir, &proc_ops_tp_self_test);
++	tpd_proc_entry = proc_create(PROC_TOUCH_TP_SELF_TEST, 0664, tpd_proc_dir, &proc_ops_tp_self_test);
+ 	if (tpd_proc_entry == NULL)
+ 		TPD_DMESG("proc_create tp self test failed!\n");
+ 	tpd_proc_entry = proc_create(PROC_TOUCH_FINGER_LOCK_FLAG, 0664,  tpd_proc_dir, &proc_ops_finger_lock_flag);
+@@ -1929,7 +1903,7 @@
+ }
+ 
+ static ssize_t tpd_sysfs_fwimage_store(struct file *file,
+-		struct kobject *kobj, struct bin_attribute *attr,
++		struct kobject *kobj, const struct bin_attribute *attr,
+ 		char *buf, loff_t pos, size_t count)
+ {
+ 	struct ztp_device *cdev = tpd_cdev;
+@@ -1958,7 +1932,7 @@
+ }
+ 
+ static ssize_t tpd_sysfs_fwimage_show(struct file *file,
+-		struct kobject *kobj, struct bin_attribute *attr,
++		struct kobject *kobj, const struct bin_attribute *attr,
+ 		char *buf, loff_t pos, size_t count)
+ {
+ 	struct ztp_device *cdev = tpd_cdev;
+@@ -2953,11 +2927,11 @@
+ 	return 0;
+ }
+ 
+-static int  zte_touch_remove(struct platform_device *pdev)
++static void  zte_touch_remove(struct platform_device *pdev)
+ {
+ 	TPD_DMESG("enter\n");
+ 	zte_touch_deinit();
+-	return 0;
++	return;
+ }
+ 
+ static void zte_touch_shutdown(struct platform_device *pdev)
+--- a/ztp_report_algo.c
++++ b/ztp_report_algo.c
+@@ -647,7 +647,12 @@
+ 	point->is_moving_in_limit_area = false;
+ 	mutex_unlock(&cdev->report_down_mutex);
+ }
+-EXPORT_SYMBOL_GPL(tpd_touch_press);
++/* NX302J port: EXPORT_SYMBOL removed -- self-contained module.  Every caller
++ * is inside this module and the 7.2.8 tree references none of these names,
++ * while a module stuck in "Unloading" still owns the exports and refuses
++ * any later load: dmesg "exports duplicate symbol ovt_tcm_add_module
++ * (owned by omnivision_tcm)", insmod rc=255. */
++/* EXPORT_SYMBOL(tpd_touch_press); -- see the NX302J note */
+ 
+ void tpd_touch_release(struct input_dev *input, u16 id)
+ {
+@@ -720,7 +725,7 @@
+ 	tpd_clean_diffdata();
+ #endif
+ }
+-EXPORT_SYMBOL_GPL(tpd_touch_release);
++/* EXPORT_SYMBOL(tpd_touch_release); -- see the NX302J note */
+ 
+ bool tp_ghost_check(void)
+ {
+@@ -827,7 +832,7 @@
+ 	tpd_clean_diffdata();
+ #endif
+ }
+-EXPORT_SYMBOL_GPL(tpd_clean_all_event);
++/* EXPORT_SYMBOL(tpd_clean_all_event); -- see the NX302J note */
+ 
+ static void edge_point_report(int id)
+ {
+--- a/ztp_ufp.c
++++ b/ztp_ufp.c
+@@ -200,7 +200,12 @@
+ 
+ 	report_lcd_uevent(&(ufp_tp_ops.uevent_pdev->dev.kobj), envp);
+ }
+-EXPORT_SYMBOL(ufp_report_lcd_state);
++/* NX302J port: EXPORT_SYMBOL removed -- self-contained module.  Every caller
++ * is inside this module and the 7.2.8 tree references none of these names,
++ * while a module stuck in "Unloading" still owns the exports and refuses
++ * any later load: dmesg "exports duplicate symbol ovt_tcm_add_module
++ * (owned by omnivision_tcm)", insmod rc=255. */
++/* EXPORT_SYMBOL(ufp_report_lcd_state); -- see the NX302J note */
+ 
+ /*for lcd low power mode*/
+ int ufp_notifier_cb(int in_lp)
+@@ -216,7 +221,7 @@
+ 
+ 	return retval;
+ }
+-EXPORT_SYMBOL(ufp_notifier_cb);
++/* EXPORT_SYMBOL(ufp_notifier_cb); -- see the NX302J note */
+ 
+ int ufp_mac_init(void)
+ {

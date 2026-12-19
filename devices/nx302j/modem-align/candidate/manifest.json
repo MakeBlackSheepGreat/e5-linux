@@ -1,0 +1,864 @@
+{
+  "activation": {
+    "activation_ready": false,
+    "blockers": [
+      "legacy-at-owner-active: mu300-atd-io holds stty_nr0,1,2,3,4,5,6,7",
+      "legacy-wan-proto: network.wan.proto=mu300cell",
+      "helper-cutover-required: apn",
+      "helper-cutover-required: roaming",
+      "helper-cutover-required: apn.uc",
+      "deferred-dbus-utils: dbus-monitor absent",
+      "deferred-lua-cjson: modemmanager-rpcd absent",
+      "deferred-e5-background: e5-mm-state cannot start",
+      "deferred-dbus-next: e5-mm-state cannot subscribe",
+      "deferred-e5-modemd: matching static binary absent",
+      "reboot-driven-trial-required: live AT owner switch remains forbidden",
+      "pre-dial-replay-must-be-disabled-or-redesigned: replay marker is tmpfs",
+      "hardware-load-of-sipc_wwan-unverified: owner observation forbids loading"
+    ],
+    "candidate_archive": "e5-linux/devices/nx302j/modem-align/candidate/payload.tar",
+    "current_default_route_device": "sipa_eth0",
+    "current_ipv4": [
+      "10.201.33.91/8"
+    ],
+    "current_network_healthy": true,
+    "deferred": [
+      {
+        "path": "usr/libexec/rpcd/modemmanager",
+        "reason": "requires lua-cjson, absent from the current NX302J root"
+      },
+      {
+        "path": "usr/libexec/e5-network-recovery",
+        "reason": "requires dbus-monitor from dbus-utils and upstream Python roaming policy output; current NX helper returns roaming_invalid"
+      },
+      {
+        "path": "etc/init.d/e5-network-recovery",
+        "reason": "depends on deferred e5-network-recovery and e5-background"
+      },
+      {
+        "path": "etc/init.d/e5-mm-state",
+        "reason": "requires /usr/libexec/e5-background and the bundled dbus_next wheel, both absent from the current NX302J root"
+      },
+      {
+        "path": "etc/init.d/e5-modemd",
+        "reason": "requires a matching compiled /usr/sbin/e5-modemd binary"
+      }
+    ],
+    "keep_android_b": true,
+    "live_owner_switch_allowed": false,
+    "live_write_performed": false,
+    "observations": [
+      "sipc_wwan module is present but not loaded",
+      "current IPv4 remains up on sipa_eth0 10.201.33.91/8",
+      "current NX ucode APN/roaming helpers differ from the E5 helper set"
+    ],
+    "offline_candidate_stageable": true,
+    "requires_reboot_based_boot_trial": true,
+    "schema": "nx302j-modem-align-activation/v1",
+    "status": "offline-candidate-stageable-activation-blocked"
+  },
+  "candidate": {
+    "archive": "e5-linux/devices/nx302j/modem-align/candidate/payload.tar",
+    "archive_sha256": "46fadfae6e8d428565c4158cf3b051029f54701c77eb2130d8ca2d608a071f91",
+    "hardware_verified": false,
+    "manifest": "e5-linux/devices/nx302j/modem-align/candidate/manifest.json",
+    "modemmanager_version": "1.24.0-r951",
+    "name": "nx302j-modemmanager-unisoc",
+    "profile": "nx302j"
+  },
+  "deferred": [
+    {
+      "path": "usr/libexec/rpcd/modemmanager",
+      "reason": "requires lua-cjson, absent from the current NX302J root"
+    },
+    {
+      "path": "usr/libexec/e5-network-recovery",
+      "reason": "requires dbus-monitor from dbus-utils and upstream Python roaming policy output; current NX helper returns roaming_invalid"
+    },
+    {
+      "path": "etc/init.d/e5-network-recovery",
+      "reason": "depends on deferred e5-network-recovery and e5-background"
+    },
+    {
+      "path": "etc/init.d/e5-mm-state",
+      "reason": "requires /usr/libexec/e5-background and the bundled dbus_next wheel, both absent from the current NX302J root"
+    },
+    {
+      "path": "etc/init.d/e5-modemd",
+      "reason": "requires a matching compiled /usr/sbin/e5-modemd binary"
+    }
+  ],
+  "files": [
+    {
+      "archive_path": "phase-a-core/etc/dbus-1/system.d/org.freedesktop.ModemManager1.conf",
+      "kind": "file",
+      "live_path": "etc/dbus-1/system.d/org.freedesktop.ModemManager1.conf",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "459854fdc2369748579e252c2aa6445f018bd4ca7292765df9ef4ba46c29b855",
+      "size": 422,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/etc/hotplug.d/net/25-modemmanager-net",
+      "kind": "file",
+      "live_path": "etc/hotplug.d/net/25-modemmanager-net",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "9a1977497fabcd5b00f5a42ae0565c784038c5491dcaa1cb5b44b807632dcc01",
+      "size": 886,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/etc/hotplug.d/tty/25-modemmanager-tty",
+      "kind": "file",
+      "live_path": "etc/hotplug.d/tty/25-modemmanager-tty",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "1c09040917401dbed98a093cfee9dbd07a531b43997afa54362d3bf4270e1c31",
+      "size": 474,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/etc/hotplug.d/wwan/25-modemmanager-wwan",
+      "kind": "file",
+      "live_path": "etc/hotplug.d/wwan/25-modemmanager-wwan",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "9b1c4c288c9fae7309e63cb96f7573139497d7f9b0158ca0fc84467089c846f5",
+      "size": 442,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/etc/hotplug.d/wwan/26-e5-sipa-eth",
+      "kind": "file",
+      "live_path": "etc/hotplug.d/wwan/26-e5-sipa-eth",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "bb2b367ec45d86b05a44040548d29532e8a0052782476945cc44a435213c3278",
+      "size": 196,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/etc/init.d/modemmanager",
+      "kind": "file",
+      "live_path": "etc/init.d/modemmanager",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "bafc8629edfcb8de1cae03764faaa62d0ec05acbefa4d623d5c3e6fb1ae209d1",
+      "size": 1407,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/netifd/proto/modemmanager.sh",
+      "kind": "file",
+      "live_path": "lib/netifd/proto/modemmanager.sh",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "38ef7803529447e9135c9dab604d180271b29828d038b58ed1be407fc76fc8ec",
+      "size": 34372,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-broadmobi-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-broadmobi-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "af16fbd4103e8ce3df48673e9340ecf8d2bd586e210c209b4b0d7e6f18f5c515",
+      "size": 936,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-cellient.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-cellient.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "844331fcb86e4b9b94e37539d5cf59a114e84fac3f87cb7fc0a0e16b71356b0f",
+      "size": 704,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-cinterion-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-cinterion-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "9619262e5be85a1a2c118902c406e1d7843ff9fb7fff8721b33a9ce42f94b2d2",
+      "size": 4395,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-dell-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-dell-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "289dc694d8e0e95f5df44ab305c27f33cbca11a03e833edce3b07ae7a3a65ca0",
+      "size": 1767,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-dlink-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-dlink-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "a8fe55997e8e28a26258eb0ad2b062099b31cdf46e6160d5b28b74398b59de83",
+      "size": 866,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-ericsson-mbm.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-ericsson-mbm.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "4f7a1fd73c81c925f41efb92f20786e146ae7c61805a5be1570884b907d55aa3",
+      "size": 8084,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-fibocom-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-fibocom-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "e54601dd97694f280c090a3f5d20140d28fac9e4f30c1cf98799d31a4d621da0",
+      "size": 8330,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-gosuncn-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-gosuncn-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "9f0b771661e5f48e01e319a99b7de9d84cc36430b4ded14060f4fe748893c34e",
+      "size": 907,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-haier-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-haier-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "d30f36393fccc1a52d2e1aa2a9affa15c6dd123c594aed0b4c8113e146c4fba5",
+      "size": 525,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-huawei-net-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-huawei-net-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "742c1795798acb572dab8a78716442e85866418af25ed9886bc4f7daf45c490a",
+      "size": 2598,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-linktop-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-linktop-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "dbd91b00395638764d698005e119a0cf9ea54826ba3e413afbe5ae6ee82cf45f",
+      "size": 697,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-longcheer-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-longcheer-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "e667d292eec05b801e16603c4c9ad98ddf8c8b90d22df25abfb93019433350bc",
+      "size": 14434,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-mtk-legacy-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-mtk-legacy-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "045c76cc752af0f61a7400f759f973e80e072ea9d7e7c22aa8ab06625c803ffe",
+      "size": 3620,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-netprisma-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-netprisma-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "3c97e65a22b38df9e5af6f6378cba01388d021c47cdcd119290fa1b2a1cfb5da",
+      "size": 7628,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-nokia-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-nokia-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "8792314d0cb6957b66b04941a3848135e0a8f2d0fa7596e419f50d2388e3f375",
+      "size": 2176,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-quectel-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-quectel-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "3c04273cdf33a77fca99b51b381586f50181d951ae66d6b344b362e7a6621724",
+      "size": 9770,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-rolling-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-rolling-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "4b417ece673d8c2e41a484384dd835421341fcaa7ff8f3fecc4cb37ea888c012",
+      "size": 3607,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-sierra.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-sierra.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "008c272b392914ea14839709c408fcd6a8d350c4e3cf28630d5f5db0b01b2c71",
+      "size": 3255,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-simtech-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-simtech-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "1839edd527af15a3ce6ea3eae0fc1e5a5befe0fa7c0229ecf505a7892537820f",
+      "size": 4330,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-telit-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-telit-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "834fddc3042b1c452ca2cef032d7d8071358908b5502ae303f71e8ec9e5a6e4f",
+      "size": 13115,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-tplink-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-tplink-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "dab5fe9246c71b13c37c57060a7cee4c753666ad143a99fab8a7904b22bd1c97",
+      "size": 739,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-ublox-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-ublox-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "654d065bbbebcd246adec6e4687a49eceb42d0b8794201ef349fb0230cabe228",
+      "size": 5057,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-unisoc-sipc.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-unisoc-sipc.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "5afbc9180eecc64d0387ddbe71f0556fde630cb3d72e057275201916a550f922",
+      "size": 3126,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-x22x-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-x22x-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "999e94b8763690f86eb5530ab11b0906a26eea1446f7487162d2e759dfe65963",
+      "size": 4602,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/77-mm-zte-port-types.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/77-mm-zte-port-types.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "a194d370066decda810670c71c9b812ef1eb3fe33b8903b2585f689f8e96dbc0",
+      "size": 17179,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/80-mm-candidate.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/80-mm-candidate.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "82456922f749da331225a6e0d06ba79fa5349648ccbb1e3a9424d6ba339321f9",
+      "size": 1614,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/bin/mmcli",
+      "kind": "file",
+      "live_path": "usr/bin/mmcli",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "82bf4cb4b51d444729b94d31282e14349f04205b9b9109aed5b880562bedfd49",
+      "size": 229020,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/lib/ModemManager/connection.d/10-report-down",
+      "kind": "file",
+      "live_path": "usr/lib/ModemManager/connection.d/10-report-down",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "98943f76e8b0274f50c3aca376ac8fce9a371753a09d438443cdaf4f0e4e7e80",
+      "size": 994,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/lib/libmm-glib.so.0",
+      "kind": "symlink",
+      "link_target": "libmm-glib.so.0.11.0",
+      "live_path": "usr/lib/libmm-glib.so.0",
+      "mode": "0777",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/lib/libmm-glib.so.0.11.0",
+      "kind": "file",
+      "live_path": "usr/lib/libmm-glib.so.0.11.0",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "cf77d4cc39b0ce96474fe6041edb43489441db5414283dc8f2a92aadaa14856e",
+      "size": 1196035,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/libexec/e5-mm-report-ports",
+      "kind": "file",
+      "live_path": "usr/libexec/e5-mm-report-ports",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "5b9b756be3e986c6e298b670a7762a64eb941c8c3822f1fa82a8b5470871c6b5",
+      "size": 1529,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/sbin/ModemManager",
+      "kind": "file",
+      "live_path": "usr/sbin/ModemManager",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "04759e96ba123db3ff4a665c53ea330fefa99b4cb799f52c9c4452791f7c0509",
+      "size": 1830012,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/sbin/ModemManager-monitor",
+      "kind": "file",
+      "live_path": "usr/sbin/ModemManager-monitor",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "8678cb4e25837b15027734d6f996787b607f1527718715461e799d4eadc6d3e9",
+      "size": 3791,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/sbin/ModemManager-wrapper",
+      "kind": "file",
+      "live_path": "usr/sbin/ModemManager-wrapper",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "0d7e23b52ebbb58611307f7551b8c386a28fc675a2ac0fbc3072ccf7092935b5",
+      "size": 958,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/sbin/modemmanager-unisoc-renew",
+      "kind": "file",
+      "live_path": "usr/sbin/modemmanager-unisoc-renew",
+      "mode": "0755",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "63a0c16306aae120394ac1c0465019ab96e4da0ca75e882fa9c6024f387897d0",
+      "size": 7042,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/share/ModemManager/modemmanager.common",
+      "kind": "file",
+      "live_path": "usr/share/ModemManager/modemmanager.common",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "ae4f6c5d20301ad44df65a7b8521c8f2fa1f8fd56987a018c61ed045f5ecbd38",
+      "size": 8872,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/usr/share/dbus-1/system-services/org.freedesktop.ModemManager1.service",
+      "kind": "file",
+      "live_path": "usr/share/dbus-1/system-services/org.freedesktop.ModemManager1.service",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "bundled E5 ModemManager 1.24.0-r951 asset",
+      "sha256": "6f31e0d8a0ee5d95fc6f4d2efa54321ee7bddc034fda8d3128ed06c97ad5ead9",
+      "size": 467,
+      "source": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar"
+    },
+    {
+      "archive_path": "phase-a-core/lib/udev/rules.d/78-mm-e5-sipc.rules",
+      "kind": "file",
+      "live_path": "lib/udev/rules.d/78-mm-e5-sipc.rules",
+      "mode": "0644",
+      "phase": "phase-a-core",
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "eb573d1540f78247c983f66d59b7e9c4c623c6905d57e374c962b149825fce2f",
+      "size": 947,
+      "source": "e5-linux/openwrt/overlay/lib/udev/rules.d/78-mm-e5-sipc.rules"
+    },
+    {
+      "archive_path": "phase-b-cutover/etc/init.d/e5-sipc-wwan",
+      "kind": "file",
+      "live_path": "etc/init.d/e5-sipc-wwan",
+      "mode": "0755",
+      "phase": "phase-b-cutover",
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "5d4991f33b482a95ec22a31829bcf8ec48e1870e147759086593caee4f450f2b",
+      "size": 2523,
+      "source": "e5-linux/openwrt/overlay/etc/init.d/e5-sipc-wwan"
+    },
+    {
+      "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/apn",
+      "kind": "file",
+      "live_path": "usr/libexec/unisoc-modem/apn",
+      "mode": "0755",
+      "phase": "phase-b-cutover",
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "8035305e35fed099abf8c818e98c006503378bdc614b9678353ddf57e6b81ede",
+      "size": 5265,
+      "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/apn"
+    },
+    {
+      "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/apn-worker",
+      "kind": "file",
+      "live_path": "usr/libexec/unisoc-modem/apn-worker",
+      "mode": "0755",
+      "phase": "phase-b-cutover",
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "b39993e1d917aae5fb1b4da08e570f31735d7a9f080d6b03929e3d3ab0ac175d",
+      "size": 1343,
+      "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/apn-worker"
+    },
+    {
+      "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/apn.uc",
+      "kind": "file",
+      "live_path": "usr/libexec/unisoc-modem/apn.uc",
+      "mode": "0644",
+      "phase": "phase-b-cutover",
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "c0d9a750e006ce4daa88a551c3954543c16e48cab7ee53c9a58ef74c3751f318",
+      "size": 10544,
+      "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/apn.uc"
+    },
+    {
+      "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/radio-allowed",
+      "kind": "file",
+      "live_path": "usr/libexec/unisoc-modem/radio-allowed",
+      "mode": "0755",
+      "phase": "phase-b-cutover",
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "35e41579ff9b30b065f7d45866ad8f01a4818d19e354da6a2145e7221767807c",
+      "size": 387,
+      "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/radio-allowed"
+    },
+    {
+      "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/roaming",
+      "kind": "file",
+      "live_path": "usr/libexec/unisoc-modem/roaming",
+      "mode": "0755",
+      "phase": "phase-b-cutover",
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "4625d14f7cae0753b2c2ed342eb3b53c26e5a65d7aba1eb21d8f080fc0863880",
+      "size": 3092,
+      "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/roaming"
+    },
+    {
+      "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/nx-mm-at",
+      "kind": "file",
+      "live_path": "usr/libexec/unisoc-modem/nx-mm-at",
+      "mode": "0755",
+      "phase": "phase-b-cutover",
+      "reason": "board-local bridge for future owner cutover",
+      "sha256": "9f5be4c75bde42415dd6ce8eb44d26a2e6a5267cc6ccde6ce9ddf88efa0abfd6",
+      "size": 1289,
+      "source": "e5-linux/devices/nx302j/modem-align/assets/nx-mm-at"
+    },
+    {
+      "archive_path": "projections/activation-network.batch",
+      "kind": "file",
+      "live_path": null,
+      "mode": "0644",
+      "phase": "projections",
+      "reason": "non-live activation projection, not a live configuration file",
+      "sha256": "444f5dc140d79ff96b342363d36b3c040da6a59a127fd1c0235414438c82b7a0",
+      "size": 273,
+      "source": "e5-linux/devices/nx302j/modem-align/assets/activation-network.batch"
+    },
+    {
+      "archive_path": "projections/activation-unisoc-modem.batch",
+      "kind": "file",
+      "live_path": null,
+      "mode": "0644",
+      "phase": "projections",
+      "reason": "non-live activation projection, not a live configuration file",
+      "sha256": "9d2d4e201475b41dfa1ad01119e2464a02120546c17caed04e34c5cbd2844008",
+      "size": 255,
+      "source": "e5-linux/devices/nx302j/modem-align/assets/activation-unisoc-modem.batch"
+    }
+  ],
+  "helpers": {
+    "phase_b": {
+      "apn": {
+        "sha256": "8035305e35fed099abf8c818e98c006503378bdc614b9678353ddf57e6b81ede",
+        "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/apn"
+      },
+      "apn.uc": {
+        "sha256": "c0d9a750e006ce4daa88a551c3954543c16e48cab7ee53c9a58ef74c3751f318",
+        "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/apn.uc"
+      },
+      "roaming": {
+        "sha256": "4625d14f7cae0753b2c2ed342eb3b53c26e5a65d7aba1eb21d8f080fc0863880",
+        "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/roaming"
+      }
+    }
+  },
+  "invariants": {
+    "device_written": false,
+    "live_network_config_modified": false,
+    "live_owner_switched": false,
+    "rc_links": []
+  },
+  "kernel": {
+    "config": {
+      "CONFIG_UNISOC_SIPA_ETH": "m",
+      "CONFIG_UNISOC_SIPA_V3": "m",
+      "CONFIG_UNISOC_SIPC": "m",
+      "CONFIG_UNISOC_SIPC_SPIPE": "m",
+      "CONFIG_UNISOC_SIPC_WWAN": "m",
+      "CONFIG_WWAN": "y"
+    },
+    "matches_snapshot": true,
+    "modules_sha256": {
+      "sipa-core.ko": "a169f6472d89554af303774881bd8274da2b231c95fe3826f5cc15241d45c1d4",
+      "sipa_eth.ko": "b57fe1952e7a82f5223ead9f8a66776a0d35a25e3a3fd83ce69a3e052f71164c",
+      "sipc-core.ko": "21e05696dff57b8563384e847f723cdd3527179170a7acd28b34eae5311917c4",
+      "sipc_wwan.ko": "f91665e81227d3e398f02ad11e8e8b78bd0fcc12fd8f8fcf7b534f44fa874a44",
+      "spipe.ko": "100d327e9edfe622062d2a491192abfede118348fcfdf39bb1642a175757e90c",
+      "sprd_power_manager.ko": "e9867a30a330891f654ca03af396436d504d820333489aa03155bcca45fee588",
+      "unisoc-mailbox.ko": "7bc063d85d1e63e0cd158800cbabcce1fe062fbbed50252885ed18ddf526d9d5"
+    },
+    "path": "artifacts/nx-display/native/lts2/candidate11",
+    "release": "6.18.54-nx302j-lts3"
+  },
+  "phases": {
+    "phase-a-core": {
+      "files": 45,
+      "purpose": "Inert ModemManager binaries, mmcli, libmm-glib, rules, hotplug helpers and D-Bus policy. No rc.d links."
+    },
+    "phase-b-cutover": {
+      "files": 7,
+      "purpose": "Install only with the reboot-based owner cutover. Contains the sipc_wwan loader, E5 APN/roaming helpers and MM AT bridge."
+    },
+    "projections": {
+      "files": 2,
+      "purpose": "Non-live UCI projections. Never copy directly to /etc/config."
+    }
+  },
+  "projections": [
+    "projections/activation-network.batch",
+    "projections/activation-unisoc-modem.batch"
+  ],
+  "required_runtime": {
+    "elf_needed": {
+      "usr/bin/mmcli": [
+        "libc.so",
+        "libgcc_s.so.1",
+        "libgio-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libmm-glib.so.0"
+      ],
+      "usr/lib/libmm-glib.so.0.11.0": [
+        "libc.so",
+        "libgcc_s.so.1",
+        "libgio-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0"
+      ],
+      "usr/sbin/ModemManager": [
+        "libc.so",
+        "libgcc_s.so.1",
+        "libgio-2.0.so.0",
+        "libglib-2.0.so.0",
+        "libgobject-2.0.so.0",
+        "libmm-glib.so.0"
+      ]
+    },
+    "kernel_modules": [
+      "sipc-core.ko",
+      "sipc_wwan.ko",
+      "spipe.ko",
+      "sipa-core.ko",
+      "sipa_eth.ko",
+      "sprd_power_manager.ko",
+      "unisoc-mailbox.ko"
+    ],
+    "network_ipv4_only": true,
+    "packages": [
+      "dbus",
+      "glib2",
+      "libc",
+      "ppp",
+      "python3"
+    ]
+  },
+  "schema": "nx302j-modem-align-manifest/v1",
+  "snapshot": {
+    "captured_utc": "2026-12-18T12:25:31Z",
+    "path": "e5-linux/devices/nx302j/modem-align/evidence/nx302j-readonly-20261218.json",
+    "sha256": "5a5907c2aad4c173cb1d331a1f89e9bdf4e48ec3424e5a441442403a4998ead4"
+  },
+  "source": {
+    "apk": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-1.24.0-r951.apk",
+    "apk_sha256": "5dc5427044905f9ecee175d542bf3bbe75d671c89c050b53dcc4b3b3db9cfd35",
+    "archive": "artifacts/nx-display/native/lts2/modem-r951/modemmanager-extracted.tar",
+    "archive_sha256": "54de197f905bab92dd54fe02ea13d60f7c72dd2a9e4d7652bd330072d8be2125",
+    "elf": {
+      "usr/bin/mmcli": {
+        "interpreter": "/lib/ld-musl-aarch64.so.1",
+        "machine": 183,
+        "needed": [
+          "libmm-glib.so.0",
+          "libglib-2.0.so.0",
+          "libgio-2.0.so.0",
+          "libgobject-2.0.so.0",
+          "libgcc_s.so.1",
+          "libc.so"
+        ],
+        "soname": null,
+        "type": 2
+      },
+      "usr/lib/libmm-glib.so.0.11.0": {
+        "interpreter": null,
+        "machine": 183,
+        "needed": [
+          "libglib-2.0.so.0",
+          "libgio-2.0.so.0",
+          "libgobject-2.0.so.0",
+          "libgcc_s.so.1",
+          "libc.so"
+        ],
+        "soname": "libmm-glib.so.0",
+        "type": 3
+      },
+      "usr/sbin/ModemManager": {
+        "interpreter": "/lib/ld-musl-aarch64.so.1",
+        "machine": 183,
+        "needed": [
+          "libmm-glib.so.0",
+          "libglib-2.0.so.0",
+          "libgio-2.0.so.0",
+          "libgobject-2.0.so.0",
+          "libgcc_s.so.1",
+          "libc.so"
+        ],
+        "soname": null,
+        "type": 2
+      }
+    },
+    "member_count": 69,
+    "netifd_markers": [
+      "modemmanager-unisoc-renew",
+      "proto_modemmanager_init_config",
+      "unisoc-apn-selection",
+      "unisoc-data-rf-independent"
+    ],
+    "rule_markers": [
+      "ID_MM_UNISOC_SIPC",
+      "sprd-spipe",
+      "sipa_eth0"
+    ],
+    "schema": "nx302j-modem-align-source/v1",
+    "unisoc_markers": [
+      "unisoc-sipc",
+      "mm-broadband-modem-unisoc"
+    ]
+  }
+}

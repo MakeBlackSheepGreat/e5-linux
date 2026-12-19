@@ -1,0 +1,31 @@
+{
+  "ok": 1,
+  "helper_schema": "nx302j-boot-helper-v1",
+  "profile": "nx302j",
+  "capabilities": {
+    "default_openwrt": true,
+    "android_switch": true,
+    "android_once_handoff": true,
+    "android_once_automatic_return": false,
+    "rearm": true,
+    "auto_default": true,
+    "reboot_scheduling": false,
+    "linux_success_marking": false
+  },
+  "default": "openwrt",
+  "default_intent": "linux",
+  "next_boot": "openwrt",
+  "control_hex": "5f61000042434142010200002f001e000000000000000000000000001c4994eb",
+  "warning": "none",
+  "linux_slot": "a",
+  "android_slot": "b",
+  "linux_successful": false,
+  "android_b_preserved": true,
+  "bounded_trial_required": true,
+  "pending_android_once": false,
+  "automatic_return": false,
+  "return_contract": "not_applicable",
+  "android_once_upstream_equivalent": "android_switch",
+  "reboot_required": false,
+  "reboot_scheduled": false
+}

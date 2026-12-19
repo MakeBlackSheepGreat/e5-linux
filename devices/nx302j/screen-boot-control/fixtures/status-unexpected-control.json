@@ -1,0 +1,33 @@
+{
+  "ok": 0,
+  "helper_schema": "nx302j-boot-helper-v1",
+  "profile": "nx302j",
+  "error": "unexpected_control",
+  "detail": "unexpected NX302J boot control; boot control unchanged",
+  "capabilities": {
+    "default_openwrt": false,
+    "android_switch": false,
+    "android_once_handoff": false,
+    "android_once_automatic_return": false,
+    "rearm": false,
+    "auto_default": false,
+    "reboot_scheduling": false,
+    "linux_success_marking": false
+  },
+  "default": "openwrt",
+  "default_intent": "linux",
+  "next_boot": "unknown",
+  "control_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "warning": "unexpected_control",
+  "linux_slot": "a",
+  "android_slot": "b",
+  "linux_successful": false,
+  "android_b_preserved": false,
+  "bounded_trial_required": true,
+  "pending_android_once": false,
+  "automatic_return": false,
+  "return_contract": "not_applicable",
+  "android_once_upstream_equivalent": "android_switch",
+  "reboot_required": false,
+  "reboot_scheduled": false
+}

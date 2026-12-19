@@ -1,0 +1,1355 @@
+#!/usr/bin/python3
+# NX302J_SCREEN_USB_NETWORK_V1
+"""Screen USB network contract, transaction writer, readback and rollback.
+
+This helper reuses the existing device-usb backend as the sole writer. It
+never writes UCI, sysfs, configfs, UDC or service state directly.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows offline test harness
+    fcntl = None
+
+
+BASE = os.environ.get(
+    'NX302J_SCREEN_USB_NETWORK_BASE',
+    '/usr/libexec/unisoc-modem/device-usb.nx302j-network-base',
+)
+LOCK_PATH = os.environ.get(
+    'NX302J_SCREEN_USB_NETWORK_LOCK',
+    '/var/lock/nx302j-screen-usb-network.lock',
+)
+KCONFIG_PATH = os.environ.get(
+    'NX302J_SCREEN_USB_NETWORK_KCONFIG',
+    '/proc/config.gz',
+)
+NET_CLASS = os.environ.get(
+    'NX302J_SCREEN_USB_NETWORK_NET_CLASS',
+    '/sys/class/net',
+)
+BOOT_DEVICE_POINTER = os.environ.get(
+    'NX302J_SCREEN_USB_NETWORK_BOOT_DEVICE_POINTER',
+    '/run/bootdev',
+)
+BOOT_IMAGE = os.environ.get(
+    'NX302J_SCREEN_USB_NETWORK_BOOT_IMAGE',
+    '',
+)
+
+MODES = ('ncm', 'ecm', 'rndis')
+SCOPES = ('once', 'permanent')
+MODE_CONFIG = {
+    'ncm': 'CONFIG_USB_CONFIGFS_NCM=y',
+    'ecm': 'CONFIG_USB_CONFIGFS_ECM=y',
+    'rndis': 'CONFIG_USB_CONFIGFS_RNDIS=y',
+}
+FIELD_IDS = (
+    'usb_net_mode',
+    'usb_net_scope',
+    'usb_net_auto',
+    'usb_lan_auto',
+)
+BOOT_PAGE_SIZE = 4096
+BOOT_MAX_RAMDISK = 32 * 1024 * 1024
+BOOT_MAX_IMAGE_END = 64 * 1024 * 1024
+LZ4_LEGACY_MAGIC = 0x184C2102
+LZ4_MAX_BLOCK = 8 * 1024 * 1024
+LZ4_MAX_COMPRESSED_BLOCK = 9 * 1024 * 1024
+
+
+class BootProbeError(ValueError):
+    pass
+
+
+def _flag(value):
+    if value is True or value == 1 or value == '1':
+        return 1
+    if value is False or value == 0 or value == '0':
+        return 0
+    return None
+
+
+def _clean(value, limit=260):
+    if not isinstance(value, str):
+        return ''
+    value = ' '.join(value.replace('\x00', '').split())
+    return value[:limit]
+
+
+def _json_output(value):
+    print(json.dumps(value, ensure_ascii=True, separators=(',', ':')))
+
+
+def _base_command(args):
+    if os.name == 'nt':
+        if BASE.endswith('.py'):
+            return [sys.executable, BASE, *args]
+        try:
+            with open(BASE, 'rb') as stream:
+                header = stream.read(64)
+            shell = os.environ.get('NX302J_SCREEN_USB_NETWORK_SHELL') or shutil.which('sh')
+            if header.startswith(b'#!/bin/sh') and shell:
+                return [shell, BASE, *args]
+        except OSError:
+            pass
+    return [BASE, *args]
+
+
+def _base_call(args, timeout=15):
+    """Run one existing-backend command without a shell."""
+    if not os.path.isfile(BASE):
+        return {
+            'returncode': 127,
+            'data': {},
+            'error': 'device_usb_backend_missing',
+            'raw': '',
+        }
+    try:
+        result = subprocess.run(
+            _base_command(args),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return {
+            'returncode': 126,
+            'data': {},
+            'error': _clean(getattr(error, 'strerror', '') or str(error))
+            or 'device_usb_backend_failed',
+            'raw': '',
+        }
+    raw = (result.stdout or '').strip()
+    data = {}
+    for line in reversed(raw.splitlines()):
+        line = line.strip()
+        if not line.startswith('{'):
+            continue
+        try:
+            candidate = json.loads(line)
+            if isinstance(candidate, dict):
+                data = candidate
+                break
+        except (TypeError, ValueError):
+            continue
+    error = ''
+    if not data:
+        error = _clean(result.stderr) or _clean(raw) or 'invalid_device_usb_response'
+    elif data.get('ok') in (0, False, '0'):
+        error = _clean(data.get('error')) or 'device_usb_operation_failed'
+    return {
+        'returncode': result.returncode,
+        'data': data,
+        'error': error,
+        'raw': raw,
+    }
+
+
+def _base_get():
+    result = _base_call(['get'], timeout=8)
+    data = result['data']
+    if result['returncode'] != 0:
+        return data, result['error'] or 'device_usb_get_failed'
+    if not data:
+        return {}, result['error'] or 'invalid_device_usb_response'
+    if data.get('ok') in (0, False, '0'):
+        return data, _clean(data.get('error')) or 'device_usb_get_failed'
+    return data, ''
+
+
+def _kernel_supported():
+    config = set()
+    error = ''
+    try:
+        with gzip.open(KCONFIG_PATH, 'rt', encoding='utf-8', errors='replace') as stream:
+            config = {line.strip() for line in stream if line.strip()}
+    except (OSError, EOFError, ValueError):
+        error = 'kernel_config_unavailable'
+    supported = [mode for mode in MODES if MODE_CONFIG[mode] in config]
+    return supported, error
+
+
+def _read_boot_bytes(path, offset, size):
+    """Read one bounded range from the current boot image without writes."""
+    try:
+        mode = path.stat().st_mode
+    except OSError as error:
+        raise BootProbeError(
+            'boot_image_unavailable:' + _clean(getattr(error, 'strerror', ''))
+        ) from error
+    if stat.S_ISREG(mode):
+        try:
+            with path.open('rb') as stream:
+                stream.seek(offset)
+                data = stream.read(size)
+        except OSError as error:
+            raise BootProbeError(
+                'boot_image_unavailable:' + _clean(getattr(error, 'strerror', ''))
+            ) from error
+        if len(data) != size:
+            raise BootProbeError('boot_image_truncated')
+        return data
+    if not stat.S_ISBLK(mode):
+        raise BootProbeError('boot_image_not_block_or_regular')
+    if offset % BOOT_PAGE_SIZE:
+        raise BootProbeError('boot_offset_not_page_aligned')
+    pages = (size + BOOT_PAGE_SIZE - 1) // BOOT_PAGE_SIZE
+    command = [
+        'dd',
+        'bs=4096',
+        'if=' + str(path),
+        'skip=' + str(offset // BOOT_PAGE_SIZE),
+        'count=' + str(pages),
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise BootProbeError(
+            'boot_image_read_failed:' + _clean(getattr(error, 'strerror', '') or str(error))
+        ) from error
+    if result.returncode != 0:
+        raise BootProbeError('boot_image_read_failed:dd')
+    data = result.stdout[:size]
+    if len(data) != size:
+        raise BootProbeError('boot_image_truncated')
+    return data
+
+
+def _lz4_block(src):
+    """Decode one raw LZ4 block, including overlapping back-references."""
+    output = bytearray()
+    pos = 0
+    size = len(src)
+    while pos < size:
+        token = src[pos]
+        pos += 1
+        literals = token >> 4
+        if literals == 15:
+            while True:
+                if pos >= size:
+                    raise BootProbeError('lz4_truncated_literal_length')
+                extra = src[pos]
+                pos += 1
+                literals += extra
+                if extra != 255:
+                    break
+        if pos + literals > size:
+            raise BootProbeError('lz4_truncated_literals')
+        output.extend(src[pos:pos + literals])
+        pos += literals
+        if len(output) > LZ4_MAX_BLOCK:
+            raise BootProbeError('lz4_block_too_large')
+        if pos >= size:
+            break
+        if pos + 2 > size:
+            raise BootProbeError('lz4_truncated_offset')
+        distance = src[pos] | (src[pos + 1] << 8)
+        pos += 2
+        if distance == 0 or distance > len(output):
+            raise BootProbeError('lz4_invalid_offset')
+        match_length = token & 15
+        if match_length == 15:
+            while True:
+                if pos >= size:
+                    raise BootProbeError('lz4_truncated_match_length')
+                extra = src[pos]
+                pos += 1
+                match_length += extra
+                if extra != 255:
+                    break
+        match_length += 4
+        start = len(output) - distance
+        if match_length <= distance:
+            output.extend(output[start:start + match_length])
+        else:
+            pattern = bytes(output[start:])
+            repeats, remainder = divmod(match_length, distance)
+            output.extend(pattern * repeats + pattern[:remainder])
+        if len(output) > LZ4_MAX_BLOCK:
+            raise BootProbeError('lz4_block_too_large')
+    return bytes(output)
+
+
+def _lz4_legacy_frames(data):
+    """Decode bounded concatenated LZ4 legacy ramdisk segments."""
+    frames = []
+    pos = 0
+    total = 0
+    while pos < len(data):
+        if pos + 4 > len(data):
+            raise BootProbeError('lz4_truncated_frame_magic')
+        magic = int.from_bytes(data[pos:pos + 4], 'little')
+        if magic != LZ4_LEGACY_MAGIC:
+            raise BootProbeError('lz4_invalid_frame_magic')
+        pos += 4
+        frame = bytearray()
+        while True:
+            if pos == len(data):
+                break
+            if pos + 4 > len(data):
+                raise BootProbeError('lz4_truncated_block_size')
+            block_size = int.from_bytes(data[pos:pos + 4], 'little')
+            if block_size == LZ4_LEGACY_MAGIC:
+                break
+            pos += 4
+            if block_size == 0:
+                break
+            if block_size > LZ4_MAX_COMPRESSED_BLOCK:
+                raise BootProbeError('lz4_block_size_exceeds_limit')
+            if pos + block_size > len(data):
+                raise BootProbeError('lz4_truncated_block')
+            frame.extend(_lz4_block(data[pos:pos + block_size]))
+            pos += block_size
+            if len(frame) > BOOT_MAX_RAMDISK or total + len(frame) > BOOT_MAX_RAMDISK:
+                raise BootProbeError('ramdisk_exceeds_limit')
+        if not frame:
+            raise BootProbeError('lz4_empty_frame')
+        frames.append(bytes(frame))
+        total += len(frame)
+        if len(frames) > 32 or total > BOOT_MAX_RAMDISK:
+            raise BootProbeError('ramdisk_exceeds_limit')
+    if not frames:
+        raise BootProbeError('ramdisk_empty')
+    return frames
+
+
+def _last_cpio_init(frames):
+    """Return the last init file installed by concatenated newc archives."""
+    last_init = None
+    saw_archive = False
+    for frame in frames:
+        pos = 0
+        while pos + 110 <= len(frame):
+            first = frame.find(b'070701', pos)
+            second = frame.find(b'070702', pos)
+            candidates = [value for value in (first, second) if value >= 0]
+            if not candidates:
+                break
+            header_at = min(candidates)
+            if header_at + 110 > len(frame):
+                break
+            header = frame[header_at:header_at + 110]
+            try:
+                values = [
+                    int(header[6 + index * 8:14 + index * 8], 16)
+                    for index in range(13)
+                ]
+            except ValueError:
+                pos = header_at + 6
+                continue
+            filesize = values[6]
+            namesize = values[11]
+            if namesize <= 0 or namesize > 256:
+                pos = header_at + 6
+                continue
+            name_start = header_at + 110
+            name_end = name_start + namesize - 1
+            if name_end > len(frame):
+                raise BootProbeError('cpio_truncated_name')
+            if filesize > BOOT_MAX_RAMDISK:
+                raise BootProbeError('cpio_member_too_large')
+            body_start = (name_end + 3) & ~3
+            body_end = body_start + filesize
+            if body_end > len(frame):
+                raise BootProbeError('cpio_truncated_member')
+            name = frame[name_start:name_end].decode('utf-8', 'replace')
+            if name.startswith('./'):
+                name = name[2:]
+            if name == 'init':
+                last_init = frame[body_start:body_end]
+            saw_archive = True
+            pos = (body_end + 3) & ~3
+    if not saw_archive:
+        raise BootProbeError('cpio_archive_not_found')
+    return last_init
+
+
+def _init_consumes_usb_boot_policy(body):
+    if body is None:
+        return False
+    text = body.decode('utf-8', 'replace')
+    return (
+        'read_usb_boot_policy()' in text
+        and text.count('read_usb_boot_policy') >= 2
+        and 'usb-boot.conf' in text
+        and 'MU300_USBNET=' in text
+    )
+
+
+def _probe_boot_image(path):
+    header = _read_boot_bytes(path, 0, BOOT_PAGE_SIZE)
+    if header[:8] != b'ANDROID!':
+        raise BootProbeError('android_boot_magic_missing')
+    kernel_size = int.from_bytes(header[8:12], 'little')
+    ramdisk_size = int.from_bytes(header[12:16], 'little')
+    header_version = int.from_bytes(header[40:44], 'little')
+    if header_version not in (3, 4):
+        raise BootProbeError('unsupported_android_boot_header')
+    if ramdisk_size <= 0 or ramdisk_size > BOOT_MAX_RAMDISK:
+        raise BootProbeError('ramdisk_size_invalid')
+    ramdisk_offset = (
+        BOOT_PAGE_SIZE
+        + ((kernel_size + BOOT_PAGE_SIZE - 1) // BOOT_PAGE_SIZE) * BOOT_PAGE_SIZE
+    )
+    if ramdisk_offset + ramdisk_size > BOOT_MAX_IMAGE_END:
+        raise BootProbeError('ramdisk_offset_exceeds_limit')
+    ramdisk = _read_boot_bytes(path, ramdisk_offset, ramdisk_size)
+    frames = _lz4_legacy_frames(ramdisk)
+    init = _last_cpio_init(frames)
+    if init is None:
+        raise BootProbeError('init_not_found_in_ramdisk')
+    digest = hashlib.sha256(init).hexdigest()
+    if _init_consumes_usb_boot_policy(init):
+        return {
+            'status': 'present',
+            'source': 'current_boot_image_init',
+            'diagnostic': '',
+            'reason': '',
+            'init_sha256': digest,
+        }
+    return {
+        'status': 'missing',
+        'source': 'current_boot_image_init',
+        'diagnostic': 'usb_net_boot_consumer_missing',
+        'reason': 'init_does_not_read_usb_boot_conf',
+        'init_sha256': digest,
+    }
+
+
+_BOOT_CONSUMER_CACHE = None
+
+
+def _boot_consumer_probe():
+    global _BOOT_CONSUMER_CACHE
+    if _BOOT_CONSUMER_CACHE is not None:
+        return _BOOT_CONSUMER_CACHE
+    try:
+        if BOOT_IMAGE:
+            image_path = Path(BOOT_IMAGE)
+        else:
+            try:
+                pointer = Path(BOOT_DEVICE_POINTER).read_text(
+                    encoding='utf-8', errors='replace'
+                ).strip()
+            except OSError as error:
+                raise BootProbeError(
+                    'boot_device_pointer_unavailable:'
+                    + _clean(getattr(error, 'strerror', ''))
+                ) from error
+            if not pointer.startswith('/dev/') or '..' in pointer.split('/'):
+                raise BootProbeError('invalid_boot_device_pointer')
+            image_path = Path(pointer)
+        result = _probe_boot_image(image_path)
+    except (OSError, BootProbeError) as error:
+        reason = _clean(str(error)) or 'boot_probe_failed'
+        result = {
+            'status': 'unproven',
+            'source': 'current_boot_image_init',
+            'diagnostic': 'usb_net_boot_consumer_unproven:' + reason,
+            'reason': reason,
+            'init_sha256': '',
+        }
+    _BOOT_CONSUMER_CACHE = result
+    return result
+
+
+def _supported_modes(data):
+    supplied = data.get('net_supported') if isinstance(data, dict) else None
+    if isinstance(supplied, list):
+        normalized = []
+        for mode in MODES:
+            if mode in supplied and mode not in normalized:
+                normalized.append(mode)
+        if normalized:
+            return normalized, ''
+        return [], 'net_supported_empty'
+    supported, error = _kernel_supported()
+    if supported:
+        return supported, ''
+    current = data.get('net_current') if isinstance(data, dict) else ''
+    if current in MODES:
+        return [current], error or 'kernel_mode_probe_partial'
+    return [], error or 'usb_network_modes_unavailable'
+
+
+def _field(access, diagnostic='', supported=None):
+    value = {
+        'access': access,
+        'readonly': access == 'readonly',
+        'unavailable': access == 'unavailable',
+        'diagnostic': diagnostic,
+    }
+    if supported is not None:
+        value['supported'] = list(supported)
+    return value
+
+
+def _analyze(data, get_error=''):
+    """Normalize existing USB fields and derive honest screen capabilities."""
+    data = data if isinstance(data, dict) else {}
+    valid_response = bool(data) and not get_error
+    raw_error = _clean(data.get('error')) if data else ''
+
+    mode = data.get('net_mode') if data.get('net_mode') in MODES else ''
+    scope = data.get('net_scope') if data.get('net_scope') in SCOPES else ''
+    auto = _flag(data.get('net_auto'))
+    lan_auto = _flag(data.get('lan_auto'))
+    supported, support_error = _supported_modes(data) if valid_response else ([], '')
+    policy_error = _flag(data.get('net_policy_error'))
+    if policy_error is None:
+        policy_error = 1 if valid_response and data.get('net_policy_error') not in (None, '') else 0
+
+    if not valid_response:
+        diagnostic = get_error or raw_error or 'device_usb_unavailable'
+        fields = {field: _field('unavailable', diagnostic) for field in FIELD_IDS}
+        fields['usb_net_mode']['supported'] = []
+        return {
+            'valid_response': False,
+            'diagnostic': diagnostic,
+            'fields': fields,
+            'supported': [],
+            'mode': mode,
+            'scope': scope,
+            'auto': auto,
+            'lan_auto': lan_auto,
+            'role': data.get('role') if isinstance(data.get('role'), str) else '',
+            'role_auto': _flag(data.get('role_auto')) or 0,
+            'policy_error': policy_error,
+            'net_next': data.get('net_next') if isinstance(data.get('net_next'), str) else '',
+            'net_boot': data.get('net_boot') if isinstance(data.get('net_boot'), dict) else {},
+            'boot_consumer': {
+                'status': 'not_probed',
+                'source': 'current_boot_image_init',
+                'diagnostic': diagnostic,
+                'reason': 'device_usb_unavailable',
+                'init_sha256': '',
+            },
+        }
+
+    role = data.get('role') if isinstance(data.get('role'), str) else ''
+    role_auto = _flag(data.get('role_auto')) or 0
+    host_mode = role == 'host' or role_auto == 1
+    boot_consumer = _boot_consumer_probe()
+    boot_consumer_ready = boot_consumer['status'] == 'present'
+    boot_consumer_diag = boot_consumer['diagnostic']
+    diagnostics = []
+
+    if support_error and support_error != 'kernel_config_unavailable':
+        diagnostics.append(support_error)
+
+    # Network policy controls: persist a complete mode/scope/auto tuple for the
+    # next boot. They remain read-only whenever the backend would reject them.
+    if not mode:
+        mode_access, mode_diag = 'unavailable', 'net_mode_missing'
+    elif not supported:
+        mode_access, mode_diag = 'unavailable', 'usb_network_modes_unavailable'
+    elif host_mode:
+        mode_access, mode_diag = 'readonly', 'usb_network_unavailable_in_host_role'
+    elif policy_error:
+        mode_access, mode_diag = 'readonly', 'usb_net_policy_inconsistent'
+    elif not boot_consumer_ready:
+        mode_access, mode_diag = 'readonly', boot_consumer_diag
+    elif len(supported) < 2:
+        mode_access = 'readonly'
+        mode_diag = 'single_usb_network_mode'
+        if support_error:
+            mode_diag += '; ' + support_error
+    else:
+        mode_access, mode_diag = 'writable', ''
+
+    def policy_field(value, missing_code):
+        if value is None or value == '':
+            return _field('unavailable', missing_code)
+        if not supported:
+            return _field('unavailable', 'usb_network_modes_unavailable')
+        if mode not in supported:
+            return _field('readonly', 'usb_net_mode_not_supported')
+        if host_mode:
+            return _field('readonly', 'usb_network_unavailable_in_host_role')
+        if policy_error:
+            return _field('readonly', 'usb_net_policy_inconsistent')
+        if not boot_consumer_ready:
+            return _field('readonly', boot_consumer_diag)
+        return _field('writable')
+
+    fields = {
+        'usb_net_mode': _field(mode_access, mode_diag, supported),
+        'usb_net_scope': policy_field(scope, 'net_scope_missing'),
+        'usb_net_auto': policy_field(auto, 'net_auto_missing'),
+    }
+
+    if lan_auto is None:
+        fields['usb_lan_auto'] = _field('unavailable', 'lan_auto_missing')
+    elif host_mode or lan_auto == 1:
+        # The base backend accepts a disable at any time; enabling requires
+        # the real host role.
+        fields['usb_lan_auto'] = _field('writable')
+    else:
+        fields['usb_lan_auto'] = _field('readonly', 'lan_auto_requires_host_role')
+
+    for field in FIELD_IDS:
+        diagnostic = fields[field]['diagnostic']
+        if diagnostic and diagnostic not in diagnostics:
+            diagnostics.append(diagnostic)
+
+    return {
+        'valid_response': True,
+        'diagnostic': '; '.join(diagnostics),
+        'fields': fields,
+        'supported': supported,
+        'mode': mode,
+        'scope': scope,
+        'auto': auto,
+        'lan_auto': lan_auto,
+        'role': role,
+        'role_auto': role_auto,
+        'policy_error': policy_error,
+        'net_next': data.get('net_next') if isinstance(data.get('net_next'), str) else '',
+        'net_boot': data.get('net_boot') if isinstance(data.get('net_boot'), dict) else {},
+        'boot_consumer': boot_consumer,
+    }
+
+
+def _state_from_raw(data, get_error=''):
+    analysis = _analyze(data, get_error)
+    state = dict(data) if isinstance(data, dict) else {}
+    supported = analysis['supported']
+    host_mode = analysis['role'] == 'host' or analysis['role_auto'] == 1
+    boot_consumer_ready = analysis['boot_consumer']['status'] == 'present'
+    if analysis['valid_response']:
+        state.update(
+            {
+                'ok': True,
+                'net_mode': analysis['mode'],
+                'net_scope': analysis['scope'],
+                'net_auto': bool(analysis['auto']),
+                'net_supported': supported,
+                'net_available': bool(
+                    len(supported) > 1 and not host_mode and boot_consumer_ready
+                ),
+                'net_policy_error': bool(analysis['policy_error']),
+                'lan_auto': bool(analysis['lan_auto']),
+            }
+        )
+        boot = analysis['net_boot']
+        next_mode = analysis['net_next'] or boot.get('mode') or 'ncm'
+        state['net_next'] = next_mode
+        state['net_boot'] = {
+            'mode': boot.get('mode') if boot.get('mode') in MODES else next_mode,
+            'error': _clean(boot.get('error'))
+            or ('USB network boot policy is inconsistent' if analysis['policy_error'] else ''),
+        }
+    else:
+        state.update(
+            {
+                'ok': False,
+                'error': analysis['diagnostic'],
+                'net_mode': analysis['mode'] or '',
+                'net_scope': analysis['scope'] or '',
+                'net_auto': False,
+                'net_supported': [],
+                'net_available': False,
+                'net_policy_error': False,
+                'lan_auto': False,
+                'net_current': data.get('net_current', '') if isinstance(data, dict) else '',
+                'net_next': 'none',
+                'net_boot': {'mode': 'none', 'error': analysis['diagnostic']},
+            }
+        )
+    state['usb_network_contract'] = {
+        'version': 1,
+        'backend': 'device-usb',
+        'single_owner': 'device-usb',
+        'readback': 1,
+        'rollback': 1,
+        'diagnostic': analysis['diagnostic'],
+        'fields': analysis['fields'],
+        'boot_consumer': analysis['boot_consumer'],
+    }
+    return state, analysis
+
+
+def _bridge_name():
+    explicit = os.environ.get('NX302J_SCREEN_USB_NETWORK_BRIDGE')
+    if explicit:
+        return explicit
+    try:
+        result = subprocess.run(
+            ['uci', '-q', 'get', 'unisoc_modem.main.lan_device'],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        )
+        name = (result.stdout or '').strip()
+        if name and '/' not in name and '\\' not in name:
+            return name
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return 'br-lan'
+
+
+def _bridge_snapshot():
+    """Read-only bridge membership snapshot for lan_auto verification."""
+    bridge = _bridge_name()
+    members = []
+    root = Path(NET_CLASS)
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        master = entry / 'master'
+        target = ''
+        try:
+            if master.is_symlink():
+                target = os.path.realpath(master)
+            elif master.is_file():
+                target = os.path.realpath(entry / master.read_text().strip())
+        except OSError:
+            continue
+        if os.path.basename(target.rstrip('/\\')) == bridge:
+            members.append(entry.name)
+    return {'bridge': bridge, 'members': members}
+
+
+def _bridge_delta(before, after):
+    before_members = set((before or {}).get('members', []))
+    after_members = set((after or {}).get('members', []))
+    return sorted(after_members - before_members), sorted(before_members - after_members)
+
+
+def _lan_bridge_readback_ok(before, after, value):
+    if before.get('bridge') != after.get('bridge'):
+        return False
+    added, removed = _bridge_delta(before, after)
+    if removed:
+        return False
+    if value == 0 and added:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def _transaction_lock():
+    stream = None
+    try:
+        path = Path(LOCK_PATH)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stream = path.open('a+')
+        if fcntl is not None:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        if stream is not None:
+            if fcntl is not None:
+                try:
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            stream.close()
+
+
+def _tuple(data, analysis=None):
+    analysis = analysis or _analyze(data)
+    return {
+        'mode': analysis['mode'],
+        'scope': analysis['scope'],
+        'auto': analysis['auto'],
+        'next': analysis['net_next'],
+        'policy_error': analysis['policy_error'],
+    }
+
+
+def _tuple_equal(left, right):
+    return (
+        left.get('mode') == right.get('mode')
+        and left.get('scope') == right.get('scope')
+        and left.get('auto') == right.get('auto')
+        and left.get('policy_error', 0) == right.get('policy_error', 0)
+    )
+
+
+def _expected_next(mode, auto):
+    return mode if auto == 1 else 'ncm'
+
+
+def _network_readback_ok(data, error, mode, scope, auto):
+    if error or not isinstance(data, dict) or data.get('ok') in (0, False, '0'):
+        return False
+    analysis = _analyze(data)
+    if not analysis['valid_response']:
+        return False
+    if (analysis['mode'], analysis['scope'], analysis['auto']) != (mode, scope, auto):
+        return False
+    if analysis['policy_error'] != 0:
+        return False
+    expected_next = _expected_next(mode, auto)
+    next_mode = analysis['net_next']
+    if next_mode != expected_next:
+        return False
+    boot = analysis['net_boot']
+    boot_mode = boot.get('mode') if isinstance(boot, dict) else ''
+    # The role wrapper's raw get response exposes net_next but may not contain
+    # the network helper's enriched net_boot field. net_next already derives
+    # from the boot policy in the backend. When net_boot is present, require it
+    # to agree with the same policy.
+    if boot_mode and boot_mode != expected_next:
+        return False
+    return True
+
+
+def _base_error(result, fallback):
+    return _clean(result.get('error')) or fallback
+
+
+def _network_response(
+    *,
+    ok,
+    error='',
+    diagnostic='',
+    previous=None,
+    requested=None,
+    changed=0,
+    write_attempted=0,
+    restored=1,
+    rolled_back=0,
+    rollback_failed=0,
+    raw=None,
+    analysis=None,
+):
+    raw = raw if isinstance(raw, dict) else {}
+    analysis = analysis or _analyze(raw)
+    response = {
+        'ok': bool(ok),
+        'action': 'net',
+        'changed': int(bool(changed)),
+        'write_attempted': int(bool(write_attempted)),
+        'restored': int(bool(restored)),
+        'rolled_back': int(bool(rolled_back)),
+        'rollback_failed': int(bool(rollback_failed)),
+        'error': error,
+        'diagnostic': diagnostic,
+        'previous': previous or {},
+        'requested': requested or {},
+        'net_mode': analysis['mode'],
+        'net_scope': analysis['scope'],
+        'net_auto': bool(analysis['auto']),
+        'net_supported': analysis['supported'],
+        'net_policy_error': bool(analysis['policy_error']),
+        'net_next': analysis['net_next'],
+        'net_boot': raw.get('net_boot', {}) if isinstance(raw.get('net_boot'), dict) else {},
+        'lan_auto': bool(analysis['lan_auto']),
+        'usb_network_contract': {
+            'version': 1,
+            'backend': 'device-usb',
+            'single_owner': 'device-usb',
+            'readback': 1,
+            'rollback': 1,
+            'diagnostic': analysis['diagnostic'],
+            'fields': analysis['fields'],
+            'boot_consumer': analysis['boot_consumer'],
+        },
+    }
+    return response
+
+
+def _invalid_network(error, diagnostic):
+    return _network_response(
+        ok=False,
+        error=error,
+        diagnostic=diagnostic,
+        restored=1,
+    )
+
+
+def _network_dry_run(mode, scope, auto):
+    raw, get_error = _base_get()
+    state, analysis = _state_from_raw(raw, get_error)
+    diagnostic = _clean(get_error or raw.get('error'))
+    if not analysis['valid_response']:
+        return _network_response(
+            ok=False,
+            error='usb_net_unavailable',
+            diagnostic=diagnostic or 'device_usb_unavailable',
+            raw=raw,
+            analysis=analysis,
+        )
+    previous = _tuple(raw, analysis)
+    requested = {'mode': mode, 'scope': scope, 'auto': auto}
+    changes = {
+        'usb_net_mode': mode != analysis['mode'],
+        'usb_net_scope': scope != analysis['scope'],
+        'usb_net_auto': auto != analysis['auto'],
+    }
+    for field, changed in changes.items():
+        if not changed:
+            continue
+        access = analysis['fields'][field]['access']
+        if access != 'writable':
+            why = analysis['fields'][field].get('diagnostic') or access
+            return _network_response(
+                ok=False,
+                error='usb_net_unavailable',
+                diagnostic=why,
+                previous=previous,
+                requested=requested,
+                raw=raw,
+                analysis=analysis,
+            )
+    return _network_response(
+        ok=True,
+        previous=previous,
+        requested=requested,
+        changed=any(changes.values()),
+        write_attempted=0,
+        raw=raw,
+        analysis=analysis,
+    ) | {
+        'dry_run': 1,
+        'would_write': int(any(changes.values())),
+        'expected_after': {
+            'net_mode': mode,
+            'net_scope': scope,
+            'net_auto': auto,
+            'net_next': _expected_next(mode, auto),
+            'net_policy_error': 0,
+        },
+    }
+
+
+def _rollback_network(previous, initial):
+    raw_after, get_error = _base_get()
+    if not get_error and _tuple_equal(_tuple(raw_after), previous):
+        return True, False, False, raw_after
+    result = _base_call(
+        ['set-net', previous['mode'], previous['scope'], str(previous['auto'])]
+    )
+    raw_restored, restored_error = _base_get()
+    ok = _network_readback_ok(
+        raw_restored,
+        restored_error,
+        previous['mode'],
+        previous['scope'],
+        previous['auto'],
+    )
+    if ok:
+        return True, True, False, raw_restored
+    return False, False, True, raw_restored
+
+
+def set_network(args, dry_run=False):
+    if len(args) != 3:
+        return _invalid_network('usb_net_unavailable', 'invalid_usb_network_request')
+    mode, scope, auto_text = args
+    if mode not in MODES or scope not in SCOPES or auto_text not in ('0', '1'):
+        return _invalid_network('usb_net_unavailable', 'invalid_usb_network_request')
+    auto = int(auto_text)
+    if dry_run:
+        return _network_dry_run(mode, scope, auto)
+
+    with _transaction_lock():
+        raw, get_error = _base_get()
+        analysis = _analyze(raw, get_error)
+        if not analysis['valid_response']:
+            return _network_response(
+                ok=False,
+                error='usb_net_unavailable',
+                diagnostic=_clean(get_error or raw.get('error')) or 'device_usb_unavailable',
+                raw=raw,
+                analysis=analysis,
+            )
+        previous_raw = raw
+        previous = _tuple(raw, analysis)
+        requested = {'mode': mode, 'scope': scope, 'auto': auto}
+        changes = {
+            'usb_net_mode': mode != analysis['mode'],
+            'usb_net_scope': scope != analysis['scope'],
+            'usb_net_auto': auto != analysis['auto'],
+        }
+        for field, changed in changes.items():
+            if not changed:
+                continue
+            access = analysis['fields'][field]['access']
+            if access != 'writable':
+                why = analysis['fields'][field].get('diagnostic') or access
+                return _network_response(
+                    ok=False,
+                    error='usb_net_unavailable',
+                    diagnostic=why,
+                    previous=previous,
+                    requested=requested,
+                    raw=raw,
+                    analysis=analysis,
+                )
+        if not any(changes.values()):
+            return _network_response(
+                ok=True,
+                previous=previous,
+                requested=requested,
+                changed=0,
+                write_attempted=0,
+                raw=raw,
+                analysis=analysis,
+            )
+
+        initial = _tuple(raw)
+        result = _base_call(['set-net', mode, scope, str(auto)])
+        after_raw, after_error = _base_get()
+        after_analysis = _analyze(after_raw, after_error)
+        if result['returncode'] == 0 and _network_readback_ok(
+            after_raw, after_error, mode, scope, auto
+        ):
+            return _network_response(
+                ok=True,
+                previous=previous,
+                requested=requested,
+                changed=1,
+                write_attempted=1,
+                raw=after_raw,
+                analysis=after_analysis,
+            )
+
+        if result['returncode'] != 0 or result['data'].get('ok') in (0, False, '0'):
+            error = 'usb_net_write_failed'
+            diagnostic = _base_error(result, 'device_usb_set_net_failed')
+        else:
+            error = 'usb_net_readback_failed'
+            diagnostic = 'net_mode_scope_auto_boot_policy_readback_mismatch'
+
+        restored, rolled, rollback_failed, restored_raw = _rollback_network(previous, initial)
+        if rollback_failed:
+            diagnostic = (diagnostic + '; ' if diagnostic else '') + 'rollback_failed'
+        return _network_response(
+            ok=False,
+            error=error,
+            diagnostic=diagnostic,
+            previous=previous,
+            requested=requested,
+            changed=0,
+            write_attempted=1,
+            restored=restored,
+            rolled_back=rolled,
+            rollback_failed=rollback_failed,
+            raw=restored_raw,
+            analysis=_analyze(restored_raw),
+        )
+
+
+def _lan_response(
+    *,
+    ok,
+    error='',
+    diagnostic='',
+    previous=0,
+    requested=0,
+    changed=0,
+    write_attempted=0,
+    restored=1,
+    rolled_back=0,
+    rollback_failed=0,
+    raw=None,
+    bridge_before=None,
+    bridge_after=None,
+):
+    raw = raw if isinstance(raw, dict) else {}
+    analysis = _analyze(raw)
+    bridge_before = bridge_before or {'bridge': _bridge_name(), 'members': []}
+    bridge_after = bridge_after or bridge_before
+    added, removed = _bridge_delta(bridge_before, bridge_after)
+    return {
+        'ok': bool(ok),
+        'action': 'lan-auto',
+        'changed': int(bool(changed)),
+        'write_attempted': int(bool(write_attempted)),
+        'restored': int(bool(restored)),
+        'rolled_back': int(bool(rolled_back)),
+        'rollback_failed': int(bool(rollback_failed)),
+        'error': error,
+        'diagnostic': diagnostic,
+        'previous': {'lan_auto': int(bool(previous))},
+        'requested': {'lan_auto': int(bool(requested))},
+        'lan_auto': bool(analysis['lan_auto']),
+        'net_mode': analysis['mode'],
+        'net_scope': analysis['scope'],
+        'net_auto': bool(analysis['auto']),
+        'net_policy_error': bool(analysis['policy_error']),
+        'net_supported': analysis['supported'],
+        'bridge_before': bridge_before,
+        'bridge_after': bridge_after,
+        'bridge_unchanged': int(bridge_before == bridge_after),
+        'bridge_preserved': int(bridge_before.get('bridge') == bridge_after.get('bridge') and not removed),
+        'bridge_added': added,
+        'bridge_removed': removed,
+        'usb_network_contract': {
+            'version': 1,
+            'backend': 'device-usb',
+            'readback': 1,
+            'rollback': 1,
+            'diagnostic': analysis['diagnostic'],
+            'fields': analysis['fields'],
+            'boot_consumer': analysis['boot_consumer'],
+        },
+    }
+
+
+def _lan_dry_run(value):
+    raw, get_error = _base_get()
+    analysis = _analyze(raw, get_error)
+    bridge = _bridge_snapshot()
+    if not analysis['valid_response']:
+        return _lan_response(
+            ok=False,
+            error='usb_lan_auto_unavailable',
+            diagnostic=_clean(get_error or raw.get('error')) or 'device_usb_unavailable',
+            requested=value,
+            raw=raw,
+            bridge_before=bridge,
+            bridge_after=bridge,
+        )
+    access = analysis['fields']['usb_lan_auto']['access']
+    if access != 'writable' and value != analysis['lan_auto']:
+        return _lan_response(
+            ok=False,
+            error='usb_lan_auto_unavailable',
+            diagnostic=analysis['fields']['usb_lan_auto'].get('diagnostic') or access,
+            previous=analysis['lan_auto'] or 0,
+            requested=value,
+            raw=raw,
+            bridge_before=bridge,
+            bridge_after=bridge,
+        )
+    return _lan_response(
+        ok=True,
+        previous=analysis['lan_auto'] or 0,
+        requested=value,
+        changed=int((analysis['lan_auto'] or 0) != value),
+        write_attempted=0,
+        raw=raw,
+        bridge_before=bridge,
+        bridge_after=bridge,
+    ) | {
+        'dry_run': 1,
+        'would_write': int((analysis['lan_auto'] or 0) != value),
+        'expected_after': {'lan_auto': value},
+    }
+
+
+def set_lan_auto(args, dry_run=False):
+    if len(args) != 1 or args[0] not in ('0', '1'):
+        return _lan_response(
+            ok=False,
+            error='usb_lan_auto_unavailable',
+            diagnostic='invalid_usb_lan_auto_request',
+        )
+    value = int(args[0])
+    if dry_run:
+        return _lan_dry_run(value)
+
+    with _transaction_lock():
+        raw, get_error = _base_get()
+        analysis = _analyze(raw, get_error)
+        bridge_before = _bridge_snapshot()
+        if not analysis['valid_response']:
+            return _lan_response(
+                ok=False,
+                error='usb_lan_auto_unavailable',
+                diagnostic=_clean(get_error or raw.get('error')) or 'device_usb_unavailable',
+                requested=value,
+                raw=raw,
+                bridge_before=bridge_before,
+                bridge_after=bridge_before,
+            )
+        previous = analysis['lan_auto']
+        access = analysis['fields']['usb_lan_auto']['access']
+        if access != 'writable' and value != previous:
+            return _lan_response(
+                ok=False,
+                error='usb_lan_auto_unavailable',
+                diagnostic=analysis['fields']['usb_lan_auto'].get('diagnostic') or access,
+                previous=previous or 0,
+                requested=value,
+                raw=raw,
+                bridge_before=bridge_before,
+                bridge_after=bridge_before,
+            )
+        if value == previous:
+            return _lan_response(
+                ok=True,
+                previous=previous or 0,
+                requested=value,
+                changed=0,
+                write_attempted=0,
+                raw=raw,
+                bridge_before=bridge_before,
+                bridge_after=bridge_before,
+            )
+
+        old_mode = analysis['mode']
+        result = _base_call(['set-lan-auto', str(value)])
+        after_raw, after_error = _base_get()
+        after_analysis = _analyze(after_raw, after_error)
+        bridge_after = _bridge_snapshot()
+        bridge_readback_ok = _lan_bridge_readback_ok(
+            bridge_before, bridge_after, value
+        )
+        readback_ok = (
+            result['returncode'] == 0
+            and after_analysis['valid_response']
+            and after_analysis['lan_auto'] == value
+            and after_analysis['mode'] == old_mode
+            and bridge_readback_ok
+        )
+        if readback_ok:
+            added, _removed = _bridge_delta(bridge_before, bridge_after)
+            success_diagnostic = (
+                'bridge_members_added:' + ','.join(added) if added else ''
+            )
+            return _lan_response(
+                ok=True,
+                diagnostic=success_diagnostic,
+                previous=previous or 0,
+                requested=value,
+                changed=1,
+                write_attempted=1,
+                raw=after_raw,
+                bridge_before=bridge_before,
+                bridge_after=bridge_after,
+            )
+
+        if result['returncode'] != 0 or result['data'].get('ok') in (0, False, '0'):
+            error = 'usb_lan_auto_write_failed'
+            diagnostic = _base_error(result, 'device_usb_set_lan_auto_failed')
+        else:
+            error = 'usb_lan_auto_readback_failed'
+            mismatches = []
+            if not after_analysis['valid_response'] or after_analysis['lan_auto'] != value:
+                mismatches.append('lan_auto')
+            if after_analysis['mode'] != old_mode:
+                mismatches.append('net_mode')
+            if not bridge_readback_ok:
+                mismatches.append('bridge_membership')
+            diagnostic = 'readback_mismatch:' + ','.join(mismatches or ['unknown'])
+
+        if previous is not None and (
+            not after_analysis['valid_response']
+            or after_analysis['lan_auto'] != previous
+        ):
+            _base_call(['set-lan-auto', str(previous)])
+            restored_raw, restored_error = _base_get()
+            restored_analysis = _analyze(restored_raw, restored_error)
+            bridge_restored = _bridge_snapshot()
+            restored = (
+                restored_analysis['valid_response']
+                and restored_analysis['lan_auto'] == previous
+                and restored_analysis['mode'] == old_mode
+                and _lan_bridge_readback_ok(bridge_before, bridge_restored, previous)
+            )
+            rolled_back = restored
+            rollback_failed = not restored
+        else:
+            restored_raw = after_raw
+            restored_analysis = after_analysis
+            bridge_restored = bridge_after
+            restored = (
+                after_analysis['valid_response']
+                and _lan_bridge_readback_ok(bridge_before, bridge_after, previous)
+            )
+            rolled_back = False
+            rollback_failed = not restored
+
+        if rollback_failed:
+            diagnostic = (diagnostic + '; ' if diagnostic else '') + 'rollback_failed'
+        return _lan_response(
+            ok=False,
+            error=error,
+            diagnostic=diagnostic,
+            previous=previous or 0,
+            requested=value,
+            changed=0,
+            write_attempted=1,
+            restored=restored,
+            rolled_back=rolled_back,
+            rollback_failed=rollback_failed,
+            raw=restored_raw,
+            bridge_before=bridge_before,
+            bridge_after=bridge_restored,
+        )
+
+
+def _stdin_raw():
+    try:
+        text = sys.stdin.read()
+    except OSError:
+        return {}, 'device_usb_get_failed'
+    text = text.strip()
+    if not text:
+        return {}, 'invalid_device_usb_response'
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line.startswith('{'):
+            continue
+        try:
+            data = json.loads(line)
+            if isinstance(data, dict):
+                error = ''
+                if data.get('ok') in (0, False, '0'):
+                    error = _clean(data.get('error')) or 'device_usb_get_failed'
+                return data, error
+        except (TypeError, ValueError):
+            pass
+    return {}, 'invalid_device_usb_response'
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    action = args.pop(0) if args else 'get'
+    if action == 'get' and not args:
+        raw, error = _stdin_raw()
+        state, _analysis = _state_from_raw(raw, error)
+        _json_output(state)
+        return 0
+    if action == 'set-net':
+        result = set_network(args)
+    elif action == 'set-lan-auto':
+        result = set_lan_auto(args)
+    elif action == 'dry-run' and len(args) == 4 and args[0] == 'net':
+        result = set_network(args[1:], dry_run=True)
+    elif action == 'dry-run' and len(args) == 2 and args[0] == 'lan-auto':
+        result = set_lan_auto(args[1:], dry_run=True)
+    else:
+        result = {
+            'ok': 0,
+            'error': 'invalid_screen_usb_network_action',
+            'diagnostic': action,
+        }
+    _json_output(result)
+    return 0 if result.get('ok') else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

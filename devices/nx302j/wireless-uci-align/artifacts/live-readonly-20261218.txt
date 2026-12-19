@@ -1,0 +1,113 @@
+schema=nx302j-wireless-uci-align-probe/v1
+captured_at_utc=2026-12-18T12:46:44Z
+probe_root=live
+profile=nx302j
+kernel=6.18.54-nx302j-lts3
+boot_id=26b05348-7e51-49d7-9f9a-f196e75a1a30
+uptime_seconds=27856.50
+uci_available=1
+ubus_available=1
+hostapd_object_present=1
+network_wireless_object_present=1
+nxhotspot_object_present=1
+hostapd_objects=hostapd.wlan0 
+wifi_config_present=1
+wifi_config_size=33
+wifi_config_section_count=0
+wifi_config_sha256=6b856bc0433c6dc1bb3c540dea969cdfbad53e6a68942e679254bf1fcbb305cb
+hotplug_guard_sha256=d1d67fa040d3fc1d50d00bf4d85edc590ecb1548d72fadf57612136bfcbd9ef7
+standalone_copy_sha256=6b856bc0433c6dc1bb3c540dea969cdfbad53e6a68942e679254bf1fcbb305cb
+legacy_wireless_sha256=4049f894bdd0ac05a997ded1233d63d5828040050b46f011fb1d581554d84508
+legacy_hotplug_sha256=0f8f0830ce3f7708505596b6b933e6ec6bc1156af26ae890ba4b69ae015abdfb
+owner_module_sha256=8aa1c490a348ea3857c1f888b64424d91f0e8747c393cd9ab07663ed468d3d80
+runtime_hostapd_sha256=1eb3ec386a98fe3e500d50cd738f000e07ad700879ac9dc35432d5934e72431c
+persistent_hotspot_sha256=f4e7f2c76f07ecfa1537aba62748b32f4ab84dc975a8ab0cc9d6c8bc2e083062
+owner_service_present=1
+owner_supervisor_present=1
+board_wlan_claim=1
+firstboot_script_present=0
+firstboot_stamp_present=0
+firstboot_hotplug_present=0
+firstboot_hazard=0
+network_manager_hotspot_present=0
+nmcli_present=0
+hostapd_process_count=1
+hostapd_managed_process_count=1
+dnsmasq_process_count=2
+dhcp_lease_file_present=1
+dhcp_lease_count=2
+phy0_present=1
+phy0_path=platform/sprd-marlin3/sprd-marlin3:wlan
+sysfs_wlan_driver=wlan
+wlan0_present=1
+wlan0_operstate=up
+wlan0_master=br-lan
+bridge_member=1
+brlan_members=usb0 wlan0
+iw_reg_country=CN
+netifd_teardown_log_count=0
+=== UCI_WIRELESS ===
+
+=== UCI_WIRELESS_CHANGES ===
+
+=== UBUS_NETWORK_WIRELESS_STATUS ===
+{ }
+=== UBUS_HOSTAPD_WLAN0_STATUS ===
+{ "driver": "nl80211", "status": "ENABLED", "bssid": "<redacted>", "ssid": "NX302J-4BDC", "freq": 5180, "channel": 36, "op_class": 128, "beacon_interval": 100, "bss_color": -1, "phy": "phy0", "rrm": { "neighbor_report_tx": 0 }, "wnm": { "bss_transition_query_rx": 0, "bss_transition_request_tx": 0, "bss_transition_response_rx": 0 }, "airtime": { "time": 0, "time_busy": 0, "utilization": 0 }, "dfs": { "cac_seconds": 0, "cac_active": false, "cac_seconds_left": 0 } }
+=== IW_DEV_WLAN0_INFO ===
+Interface wlan0
+	ifindex 22
+	wdev 0x2
+	ssid NX302J-4BDC
+	type AP
+	wiphy 0
+	channel 36 (5180 MHz), width: 80 MHz, center1: 5210 MHz
+=== UCI_NETWORK_SUBSET ===
+network.@device[0]=device
+network.@device[0].name='br-lan'
+network.@device[0].type='bridge'
+network.@device[0].bridge_empty='1'
+network.@device[0].ports='usb0'
+network.lan=interface
+network.lan.device='br-lan'
+network.lan.proto='static'
+network.lan.netmask='255.255.255.0'
+network.lan.ipaddr='192.168.77.1'
+=== UCI_DHCP_SUBSET ===
+dhcp.@dnsmasq[0].domain='lan'
+dhcp.@dnsmasq[0].authoritative='1'
+dhcp.@dnsmasq[0].leasefile='/tmp/dhcp.leases'
+dhcp.@dnsmasq[0].logdhcp='1'
+dhcp.lan=dhcp
+dhcp.lan.interface='lan'
+dhcp.lan.start='100'
+dhcp.lan.limit='150'
+dhcp.lan.leasetime='12h'
+dhcp.lan.dhcpv4='server'
+dhcp.lan.dhcpv6='relay'
+dhcp.lan.ra='relay'
+dhcp.lan.ndp='relay'
+=== HOSTAPD_CONFIG_WHITELIST ===
+interface=wlan0
+driver=nl80211
+ssid=NX302J-4BDC
+country_code=CN
+bridge=br-lan
+hw_mode=a
+channel=36
+ieee80211d=1
+ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]
+ieee80211ac=1
+vht_oper_chwidth=1
+vht_oper_centr_freq_seg0_idx=42
+ieee80211n=1
+wmm_enabled=1
+auth_algs=1
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+=== BRCTL_SHOW_BR_LAN ===
+bridge name	bridge id		STP enabled	interfaces
+br-lan <bridge-id>	no		wlan0
+							usb0
+=== END ===

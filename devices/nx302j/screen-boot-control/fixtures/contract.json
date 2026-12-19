@@ -1,0 +1,65 @@
+{
+  "schema": "nx302j-screen-boot-control-v1",
+  "read": {
+    "method": "GET",
+    "path": "/api/settings/system",
+    "source": "nx-next-boot status --json",
+    "items": [
+      "default_boot",
+      "android_once"
+    ]
+  },
+  "write": {
+    "method": "POST",
+    "path": "/api/settings/system",
+    "requests": {
+      "default_boot": {
+        "openwrt": "default-openwrt",
+        "linux": "default-openwrt",
+        "android": "android-switch"
+      },
+      "android_once": "android-once"
+    }
+  },
+  "readback": {
+    "default_boot": {
+      "openwrt": {
+        "default": "openwrt",
+        "next_boot": "openwrt",
+        "pending_android_once": false
+      },
+      "android": {
+        "default": "android",
+        "next_boot": "android"
+      }
+    },
+    "android_once": {
+      "default": "openwrt",
+      "next_boot": "android",
+      "pending_android_once": true,
+      "return_contract": "android_handoff_required"
+    },
+    "always": {
+      "linux_slot": "a",
+      "android_slot": "b",
+      "linux_successful": false,
+      "android_b_preserved": true,
+      "automatic_return": false,
+      "reboot_scheduled": false
+    }
+  },
+  "restore": {
+    "openwrt": "default-openwrt",
+    "android": "android-switch",
+    "cancel_android_once": "default-openwrt",
+    "scope": "persistent default intent through the existing helper transaction"
+  },
+  "forbidden": [
+    "direct misc access",
+    "slot selection commands",
+    "reboot scheduling",
+    "poweroff",
+    "fastboot",
+    "automatic Android return claim"
+  ]
+}

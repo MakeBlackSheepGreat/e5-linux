@@ -1,0 +1,1469 @@
+#!/usr/bin/env python3
+"""NX302J (P720S15) handheld staging on top of the shared UMS9620 base.
+
+The shared base is devices/m8/stage.py, which is also what changxing60 builds on
+(changxing60/stage.py calls m8/stage.py with its own profile, then adds only the
+board-level pieces).  This file follows the same shape: m8 first, then the
+per-board hooks that are actually measurable on this hardware.
+
+Board facts used here are all read back from the device, never copied from
+another board (AGENTS principle 5):
+  * panel "td4160", 1612 x 720      -> /proc/device-tree, DSI-1 portrait mode 720x1612
+  * touch OmniVision TCM on spi1.0
+  * charger bq256xx, fuel gauge sc27xx-fgu                  (NOT changxing60's 0x6b/0x14)
+  * battery charge_full_design 5000 mAh                     (NOT 3000 / 3082 mAh)
+
+The running kernel exposes loopback only. Real codec, AMP and DSP routing
+require board-specific validation before enabling audio staging.
+"""
+
+import json
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import posixpath
+import re
+import runpy
+import shutil
+import stat
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+TOP = HERE.parents[1]
+WORKSPACE = HERE.parents[2]
+M8_STAGE = HERE.parent / 'm8' / 'stage.py'
+UFS_STAGE = HERE.parent / 'common' / 'stage-ufs.py'
+AURORA_STAGE = HERE / 'luci-aurora' / 'stage.py'
+LUCI_SCREEN_STAGE = HERE / 'luci-screen.py'
+HOTSPOT_STAGE = HERE / 'hotspot-compat' / 'stage.py'
+HOTSPOT_UFI_STAGE = HERE / 'hotspot-compat' / 'stage_ufi.py'
+UFI_RUNTIME_STAGE = HERE / 'ufi-compat' / 'runtime-stage.py'
+BOOT_COMPAT_ROOT = HERE / 'boot-compat' / 'root'
+USB_COMPAT_STAGE = HERE / 'usb-compat' / 'generate.py'
+PANEL_STATUS_STAGE = HERE / 'panel-status' / 'generate.py'
+PANEL_PIN_STAGE = HERE / 'panel-pin' / 'generate.py'
+SCREEN_CONTROLS_STAGE = HERE / 'screen-controls' / 'generate.py'
+SCREEN_RECOVERY_STAGE = HERE / 'screen-recovery' / 'generate.py'
+CHARGE_RPC_STAGE = HERE / 'charge-rpc' / 'stage.py'
+CPU_COMPAT_STAGE = HERE / 'cpu-compat' / 'stage.py'
+NV_COMPAT_STAGE = HERE / 'nv-compat' / 'stage.py'
+SMS_COMPAT_STAGE = HERE / 'sms-compat' / 'stage.py'
+DASH_COMPAT_STAGE = HERE / 'dash-compat' / 'patch-mu300dash.py'
+STAGE_RUNTIME_PATH = HERE / 'stage-runtime.py'
+CHARGE_POLICY_BUILDER = WORKSPACE / 'tools' / 'nx-display' / 'build_native_ui.py'
+MU300DASH_BASELINE = (
+    WORKSPACE
+    / 'mu300-linux'
+    / 'openwrt'
+    / 'luci-app-mu300'
+    / 'root'
+    / 'usr'
+    / 'libexec'
+    / 'rpcd'
+    / 'mu300dash'
+)
+MU300DASH_TARGET = 'usr/libexec/rpcd/mu300dash'
+LUCI_MU300_ACL = 'usr/share/rpcd/acl.d/luci-app-mu300.json'
+UFI_TOOLS_PACKAGE = Path('usr/lib/ufi-tools/ufitools')
+UFI_LEGACY_CONFIG = Path('var/lib/ufi-tools/config.json')
+
+STAGING_ORDER = (
+    'shared-base',
+    'mu300dash-baseline',
+    'identity',
+    'panel-status',
+    'battery-history',
+    'screen',
+    'luci-screen',
+    'screen-controls',
+    'screen-recovery',
+    'touch',
+    'storage-kind',
+    'ufs',
+    'aurora',
+    'boot-compat',
+    'dash-compat',
+    'usb-compat',
+    'panel-pin',
+    'nv-compat',
+    'sms-compat',
+    'charge-rpc',
+    'cpu-compat',
+    'ufi-overlay',
+)
+
+# LF-normalized known mu300dash inputs.  The m8 shared base writes the
+# e5-linux t551m-sms backend, while this board's RPC stack is built from the
+# pinned mu300-linux baseline.  Recognized previous candidates may be rebuilt
+# from that pinned baseline; an unknown local modification is rejected before
+# any component runs.
+MU300DASH_INPUT_SHA256 = {
+    '9778248bea74dca1f7c0b99556c8d7e844f1db77ada4918d70ed039a7df63780',
+    '9affa64fdcbf577cfd7c4c4d9947d3517cf8af9a612995da33743dc63e574139',
+    'a75879fc10cc6c65e66085835e6ae23df23b1fac259287cb94bc8a10a6be0b4c',
+    '24780e9995c529326a34b6c2d05778188a08324b32de5b5f92fb1553191fd9f1',
+    '63ae0a69a86a7da94680383978ef7162c60bc6069b41c7210f59ef30f6cff778',
+    'd52de6fe6449e0292eae01cd06346d4a8d994d5126a3ea0c3174d3331ac90d60',
+    'c52c4d8925565be608e85a5979aa90920c3a659cf5c759ff0d1a245494b232ba',
+    '33e6a06967471467cc6e5eefe661b4c93b5ecf8aca32b90b6da3602d0b6156e6',
+    '294e10a3fb473975506a4d426fa9851df2450facbfee1f6ca2b17cb9b4844b4a',
+    '6ae32638a94635d06b7c7a6f70c777732496ccc948a60551dd7881a096b03645',
+    'dcd3a95a37797387cd28057669ea6d515d3fbb421e971e50c8bbc7be20a3a669',
+    '3ef70c0b38b4d1bf0e6782d74b3259dc5a20ebfd66b5a6316089ffbaf8e2f0c7',
+}
+
+IDENTITY_MODEL = '努比亚小牛 NX302J'
+IDENTITY_HOSTNAME = 'Xiaoniu'
+LEGACY_HOSTNAMES = {'openwrt', 'mu300', 'm300', 'u30air', 'nx302j'}
+IDENTITY_HOOKS = (
+    ('etc/init.d/e5-board-identity', 'openwrt/overlay/etc/init.d/e5-board-identity'),
+    ('etc/uci-defaults/97-e5-hostname', 'openwrt/overlay/etc/uci-defaults/97-e5-hostname'),
+)
+
+BOOT_COMPAT_FILES = {
+    'usr/libexec/nx-boot-compat/nx-next-boot': (
+        '851890c5abf6d30349075287aa24619b6a3aa8954c61c37f955d5260001ef3f5',
+        0o755,
+    ),
+    'usr/libexec/nx-boot-compat/nxboot.uc': (
+        'a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a',
+        0o644,
+    ),
+    'usr/libexec/nx-boot-compat/boot-default.uc': (
+        'd658f475a33b73f040322a0e8add293670ad566c5ec9ce1ea4fed129d7f2f33a',
+        0o644,
+    ),
+    'usr/libexec/rpcd/nxboot': (
+        'c2990eef2c28449d404cba056bd0a489866d1a5f3ec9e59124a302f491007432',
+        0o755,
+    ),
+    'usr/share/luci/menu.d/luci-app-nxboot.json': (
+        '28b588e412498080816a6bb278cb792fe74798396626ffe7a7228697e653956e',
+        0o644,
+    ),
+    'usr/share/rpcd/acl.d/luci-app-nxboot.json': (
+        'e6426a1abaf1e94b1d82fd4a106c1abd95247161168b895c7ec7fdd4693040a5',
+        0o644,
+    ),
+    'www/luci-static/resources/view/nxboot/switch.js': (
+        '7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353',
+        0o644,
+    ),
+}
+
+BOOT_DEFAULT_SERVICE = """#!/bin/sh /etc/rc.common
+# NX302J boot-control service. OpenWrt remains a bounded trial: no path marks
+# Linux A successful, and a failed userspace rearm leaves Android B to win.
+START=99
+USE_PROCD=1
+
+log_message() {
+    logger -t nx-boot-default "$*" 2>/dev/null || true
+}
+
+resolve_misc_dev() {
+    local disk node target candidate
+    target=
+    if [ -r /usr/lib/e5/storage.sh ]; then
+        . /usr/lib/e5/storage.sh
+        if disk=$(e5_storage_disk 2>/dev/null); then
+            if node=$(e5_storage_part misc "$disk" 2>/dev/null); then
+                [ -z "$node" ] || target="/dev/$node"
+            fi
+        fi
+    fi
+    if [ -z "$target" ] && [ -r /run/mu300/misc-dev ]; then
+        target=$(sed -n '1p' /run/mu300/misc-dev 2>/dev/null | tr -d '\\r\\n')
+    fi
+    case "$target" in
+        /dev/*) ;;
+        *) return 1 ;;
+    esac
+    [ -e "$target" ] && [ ! -d "$target" ] || return 1
+    mkdir -p /run/e5linux || return 1
+    candidate=/run/e5linux/.misc-dev.$$
+    printf '%s\\n' "$target" > "$candidate" &&
+        mv -f "$candidate" /run/e5linux/misc-dev || {
+        rm -f "$candidate"
+        return 1
+    }
+    export NX_BOOT_MISC="$target"
+}
+
+start_service() {
+    resolve_misc_dev || {
+        log_message 'misc target unavailable; boot control unchanged'
+        return 1
+    }
+    /usr/libexec/nx-boot-compat/nx-next-boot status --json >/dev/null 2>&1 || {
+        log_message 'boot status validation failed; boot control unchanged'
+        return 1
+    }
+    [ -x /usr/bin/ucode ] &&
+        [ -r /usr/libexec/nx-boot-compat/boot-default.uc ] || {
+        log_message 'automatic default helper unavailable; trial not promoted'
+        return 1
+    }
+    procd_open_instance auto-default
+    procd_set_param command /usr/bin/ucode /usr/libexec/nx-boot-compat/boot-default.uc
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+    /usr/libexec/nx-boot-compat/nx-next-boot --rearm 2>&1 |
+        logger -t nx-boot-default 2>/dev/null || true
+}
+"""
+
+BOOT_DEFAULT_RC_LINK = 'etc/rc.d/S99nx-boot-default'
+
+# Legacy service-manager links owned by earlier NX302J staging.  Only exact
+# path/target pairs are removed before screen-recovery installs its sole
+# graphics autostart entry; unrelated and held links remain untouched.
+LEGACY_GRAPHICS_AUTOSTARTS = {
+    'etc/rc.d/S99nx-e5': '../init.d/nx-e5',
+}
+
+
+def _legacy_hostname(value):
+    key = re.sub(r'[\s_-]+', '', value.strip()).casefold()
+    return not key or key in LEGACY_HOSTNAMES
+
+
+def _write_if_changed(path, data, mode=None):
+    data = data.encode('utf-8') if isinstance(data, str) else data
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_bytes() == data:
+        if mode is not None and os.name != 'nt':
+            if stat.S_IMODE(path.stat().st_mode) != mode:
+                path.chmod(mode)
+        return False
+    descriptor, temporary = tempfile.mkstemp(
+        prefix='.' + path.name + '.',
+        suffix='.identity.tmp',
+        dir=str(path.parent),
+    )
+    temp = Path(temporary)
+    try:
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode is not None:
+            temp.chmod(mode)
+        os.replace(temp, path)
+    finally:
+        if temp.exists():
+            temp.unlink()
+    return True
+
+
+def _board_update(path):
+    """Return updated board.json bytes, or None when no change is needed."""
+    if not path.is_file():
+        return None
+    try:
+        board = json.loads(path.read_text(encoding='utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError('Invalid /etc/board.json: ' + str(exc)) from exc
+    if not isinstance(board, dict):
+        raise ValueError('Invalid /etc/board.json object')
+    model = board.get('model')
+    if model is None:
+        model = {}
+        board['model'] = model
+    elif not isinstance(model, dict):
+        raise ValueError('Invalid model in /etc/board.json')
+    if model.get('name') == IDENTITY_MODEL:
+        return None
+    model['name'] = IDENTITY_MODEL
+    return json.dumps(board, ensure_ascii=False, indent=2) + '\n'
+
+
+def _uci_value(raw):
+    raw = raw.strip()
+    if raw[:1] in ("'", '"'):
+        quote = raw[0]
+        escaped = False
+        for index in range(1, len(raw)):
+            char = raw[index]
+            if char == quote and not escaped:
+                suffix = raw[index + 1:].strip()
+                return raw[1:index], suffix, quote
+            escaped = char == '\\' and not escaped
+            if char != '\\':
+                escaped = False
+        return raw[1:], '', quote
+    value, marker, comment = raw.partition('#')
+    suffix = '#' + comment.strip() if marker else ''
+    return value.strip(), suffix, ''
+
+
+def _system_hostname_update(path):
+    """Migrate only known factory hostnames; return (bytes_or_None, hostname)."""
+    if not path.is_file():
+        return None, IDENTITY_HOSTNAME
+    with path.open('r', encoding='utf-8', newline='') as stream:
+        text = stream.read()
+    lines = text.splitlines(keepends=True)
+    in_system = False
+    seen_system = False
+    insert_at = None
+    hostname_index = None
+    hostname_prefix = None
+    hostname_raw = None
+    newline = '\n'
+    for index, line in enumerate(lines):
+        body = line.rstrip('\r\n')
+        ending = line[len(body):]
+        if re.match(r'^\s*config\s+system(?:\s|$)', body):
+            if seen_system:
+                break
+            seen_system = True
+            in_system = True
+            insert_at = index + 1
+            if ending:
+                newline = ending
+            continue
+        if in_system and re.match(r'^\s*config\s+', body):
+            break
+        if in_system:
+            match = re.match(r'^(\s*option\s+hostname\s+)(.*)$', body)
+            if match:
+                hostname_index = index
+                hostname_prefix, hostname_raw = match.groups()
+                break
+    if not seen_system:
+        return None, IDENTITY_HOSTNAME
+    if hostname_index is not None:
+        value, suffix, quote = _uci_value(hostname_raw)
+        if not _legacy_hostname(value):
+            return None, value.strip()
+        body = lines[hostname_index].rstrip('\r\n')
+        ending = lines[hostname_index][len(body):] or newline
+        quote = quote or "'"
+        lines[hostname_index] = (
+            hostname_prefix + quote + IDENTITY_HOSTNAME + quote
+            + ((' ' + suffix) if suffix else '') + ending
+        )
+        return ''.join(lines), IDENTITY_HOSTNAME
+    if lines and insert_at == len(lines) and not lines[-1].endswith(('\n', '\r')):
+        lines[-1] += newline
+    lines.insert(insert_at, '\toption hostname \'' + IDENTITY_HOSTNAME + '\'' + newline)
+    return ''.join(lines), IDENTITY_HOSTNAME
+
+
+def _static_hostname_update(path, desired):
+    if not path.is_file():
+        return None
+    current = path.read_text(encoding='utf-8').strip()
+    if current and not _legacy_hostname(current):
+        return None
+    return desired + '\n'
+
+
+def _mode_for(path, default=0o644):
+    if path.exists():
+        return stat.S_IMODE(path.stat().st_mode)
+    return default
+
+
+def stage_identity(root):
+    """Apply the E5 NX302J identity to an offline OpenWrt root idempotently."""
+    root = Path(root)
+    marker = root / 'etc/e5/device-profile'
+    if not marker.is_file() or marker.read_text(encoding='utf-8').strip() != 'nx302j':
+        raise ValueError('Identity profile belongs to another board')
+
+    board_path = root / 'etc/board.json'
+    board_data = _board_update(board_path)
+    system_path = root / 'etc/config/system'
+    system_data, desired_hostname = _system_hostname_update(system_path)
+    hostname_path = root / 'etc/hostname'
+    hostname_data = _static_hostname_update(hostname_path, desired_hostname)
+    tmp_model_path = root / 'tmp/sysinfo/model'
+    tmp_model_data = None
+    if tmp_model_path.is_file() and tmp_model_path.read_text(encoding='utf-8').strip() != IDENTITY_MODEL:
+        tmp_model_data = IDENTITY_MODEL + '\n'
+    hooks = []
+    for target, source in IDENTITY_HOOKS:
+        source_path = TOP / source
+        if not source_path.is_file():
+            raise ValueError('Missing E5 identity hook: ' + source)
+        data = source_path.read_bytes().replace(b'\r\n', b'\n')
+        hooks.append((target, data))
+
+    _write_if_changed(root / 'etc/e5/device-model', IDENTITY_MODEL + '\n', 0o644)
+    _write_if_changed(root / 'etc/e5/device-hostname', IDENTITY_HOSTNAME + '\n', 0o644)
+    if board_data is not None:
+        _write_if_changed(board_path, board_data, _mode_for(board_path))
+    if system_data is not None:
+        _write_if_changed(system_path, system_data, _mode_for(system_path))
+    if hostname_data is not None:
+        _write_if_changed(hostname_path, hostname_data, _mode_for(hostname_path))
+    if tmp_model_data is not None:
+        _write_if_changed(tmp_model_path, tmp_model_data, _mode_for(tmp_model_path))
+    for target, data in hooks:
+        _write_if_changed(root / target, data, 0o755)
+
+    link = root / 'etc/rc.d/S11e5-board-identity'
+    link.parent.mkdir(parents=True, exist_ok=True)
+    expected = '../init.d/e5-board-identity'
+    if link.is_symlink():
+        if os.readlink(link) != expected:
+            raise ValueError('Unexpected service link: ' + str(link))
+    elif link.exists():
+        raise ValueError('Service link occupied: ' + str(link))
+    else:
+        link.symlink_to(expected)
+
+
+
+# Share the scale and profile guard with the standalone screen installer.
+def stage_screen(root):
+    runpy.run_path(str(HERE / 'infoscreen.py'))['stage_screen'](root)
+
+
+def stage_battery_history(root):
+    """Use the shared E5 collector with the status from the NX302J charger."""
+    root = Path(root)
+    if (root / 'etc/e5/device-profile').read_text().strip() != 'nx302j':
+        raise ValueError('Battery profile belongs to another board')
+    common = HERE.parents[1] / 'openwrt/luci-app-t551m/root'
+    for name, mode in [('usr/share/ucode/mu300/battery-history.uc', 0o644),
+                       ('usr/libexec/unisoc-modem/battery-history', 0o755),
+                       ('etc/init.d/unisoc-battery-history', 0o755)]:
+        dest = root / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.is_symlink():
+            raise ValueError('Unexpected battery service symlink')
+        dest.write_bytes((common / name).read_bytes().replace(b'\r\n', b'\n'))
+        dest.chmod(mode)
+    profile = root / 'usr/share/unisoc-battery-history/profile.json'
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    if profile.is_symlink():
+        raise ValueError('Unexpected battery profile symlink')
+    profile.write_bytes(b'{"family":"e5","status_supplies":["bq256xx-charger"]}\n')
+    for priority in ('S96', 'K12'):
+        link = root / ('etc/rc.d/' + priority + 'unisoc-battery-history')
+        link.parent.mkdir(parents=True, exist_ok=True)
+        target = Path('../init.d/unisoc-battery-history')
+        if link.is_symlink() and link.readlink() == target:
+            continue
+        link.symlink_to(target)
+
+
+def stage_touch(root):
+    """Load the OmniVision driver verified on spi1.0."""
+    root = Path(root)
+    if (root / 'etc/e5/device-profile').read_text().strip() != 'nx302j':
+        raise ValueError('Touch profile belongs to another board')
+    path = root / 'etc/modules.d/42-nx302j-touch'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('spi-sprd\nnx302j_ovt\n')
+
+
+def stage_aurora(root):
+    """Apply the hash-pinned Aurora 1.4.0 overlay to an NX302J offline root."""
+    return runpy.run_path(str(AURORA_STAGE))['stage_root'](root)
+
+
+def stage_boot_compat(root):
+    """Install NX302J boot control and its S99 default-trial integration."""
+    root = Path(root)
+    if (root / 'etc/e5/device-profile').read_text().strip() != 'nx302j':
+        raise ValueError('Boot compatibility profile belongs to another board')
+
+    sources = []
+    for relative, (expected_hash, mode) in BOOT_COMPAT_FILES.items():
+        source = BOOT_COMPAT_ROOT / relative
+        if source.is_symlink() or not source.is_file():
+            raise ValueError('Missing NX302J boot compatibility source: ' + relative)
+        data = source.read_bytes().replace(b'\r\n', b'\n')
+        if hashlib.sha256(data).hexdigest() != expected_hash:
+            raise ValueError('NX302J boot compatibility source hash mismatch: '
+                             + relative)
+        sources.append((relative, data, mode))
+
+    targets = [relative for relative, _, _ in sources]
+    service = 'etc/init.d/nx-boot-default'
+    targets.append(service)
+    for relative in targets:
+        destination = root / relative
+        if destination.is_symlink():
+            raise ValueError('Unexpected NX302J boot compatibility symlink: '
+                             + relative)
+        if destination.exists() and not destination.is_file():
+            raise ValueError('NX302J boot compatibility target is not a file: '
+                             + relative)
+
+    link = root / BOOT_DEFAULT_RC_LINK
+    target = Path('../init.d/nx-boot-default')
+    if link.is_symlink():
+        current_target = link.readlink()
+        if (current_target != target
+                and current_target.as_posix() != target.as_posix()):
+            raise ValueError('Unexpected NX302J boot service link: ' + str(link))
+    elif link.exists():
+        raise ValueError('NX302J boot service link occupied: ' + str(link))
+    create_link = not link.is_symlink()
+
+    changed = []
+    for relative, data, mode in sources:
+        if _write_if_changed(root / relative, data, mode):
+            changed.append(relative)
+    if _write_if_changed(
+        root / service,
+        BOOT_DEFAULT_SERVICE.encode('utf-8').replace(b'\r\n', b'\n'),
+        0o755,
+    ):
+        changed.append(service)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if create_link:
+        link.symlink_to(target)
+        changed.append(BOOT_DEFAULT_RC_LINK)
+    return {
+        'status': 'integrated',
+        'enabled': True,
+        'service_mode': 'auto_default_and_rearm',
+        'misc_source': '/run/e5linux/misc-dev',
+        'misc_fallback': '/run/mu300/misc-dev',
+        'rc_link': BOOT_DEFAULT_RC_LINK,
+        'changed': changed,
+    }
+
+
+def stage_usb_compat(root):
+    """Apply the known NX mu300dash USB adapter after the existing dash layer."""
+    root = Path(root)
+    dash = root / 'usr/libexec/rpcd/mu300dash'
+    if not dash.exists():
+        return {
+            'status': 'not_integrated',
+            'reason': 'mu300dash not present',
+            'changed': (),
+        }
+    changed = runpy.run_path(str(USB_COMPAT_STAGE))['stage'](root)
+    return {
+        'status': 'integrated',
+        'changed': tuple(
+            Path(value).relative_to(root.resolve()).as_posix()
+            for value in changed
+        ),
+    }
+
+
+def _load_ufi_runtime_stage():
+    return runpy.run_path(str(UFI_RUNTIME_STAGE))
+
+
+def _ufi_tools_present(root):
+    package = Path(root) / UFI_TOOLS_PACKAGE
+    if package.is_symlink() or not package.is_dir():
+        return False
+    required = (
+        Path('api/__init__.py'),
+        Path('api/ui_compat.py'),
+        Path('app.py'),
+        Path('auth.py'),
+        Path('control.py'),
+    )
+    return all(
+        (path := package / relative).is_file() and not path.is_symlink()
+        for relative in required
+    )
+
+
+def _load_ufi_stage():
+    stage_dir = str(HOTSPOT_UFI_STAGE.parent)
+    sentinel = object()
+    previous = sys.modules.pop('stage', sentinel)
+    sys.path.insert(0, stage_dir)
+    try:
+        return runpy.run_path(str(HOTSPOT_UFI_STAGE))
+    finally:
+        sys.path.remove(stage_dir)
+        if previous is sentinel:
+            sys.modules.pop('stage', None)
+        else:
+            sys.modules['stage'] = previous
+
+
+def _ufi_runtime_source_ready(runtime_stage):
+    source_overlay = Path(runtime_stage['SOURCE_OVERLAY'])
+    package = source_overlay / runtime_stage['PACKAGE_TREE']
+    if not source_overlay.exists():
+        return False
+    if not os.path.lexists(package):
+        return False
+    runtime_stage['_load_sources']()
+    return True
+
+
+def _ufi_runtime_authentication(root, runtime_stage):
+    raw = runtime_stage['_read_target_config'](root)
+    if raw is None:
+        token = runtime_stage['_requested_token_hash'](None)
+        if token is not None:
+            return None, token
+        legacy = runtime_stage['_checked_path'](
+            root,
+            UFI_LEGACY_CONFIG.as_posix(),
+        )
+        if not os.path.lexists(legacy):
+            return None, None
+        if not legacy.is_file():
+            raise ValueError(
+                'offline root path is not a regular file: '
+                + UFI_LEGACY_CONFIG.as_posix()
+            )
+        raw = legacy.read_bytes()
+    _config, problem = runtime_stage['_inspect_config'](raw)
+    if problem is not None:
+        raise ValueError(runtime_stage['_config_problem_message'](problem))
+    return raw, None
+
+
+def _copy_ufi_runtime_config(planned, runtime_stage, raw):
+    if raw is None:
+        return
+    target = planned / runtime_stage['TARGET_CONFIG']
+    target.parent.mkdir(parents=True)
+    target.write_bytes(raw)
+    if os.name != 'nt':
+        target.chmod(0o600)
+
+
+def _copy_hotspot_inputs(root, planned, hotspot_stage):
+    for relative in (
+        hotspot_stage['HOTSPOT'],
+        hotspot_stage['COMMON_API'],
+        hotspot_stage['E5_DASH'],
+    ):
+        source = hotspot_stage['_check_components'](
+            root,
+            relative,
+            output=False,
+        )
+        if not os.path.lexists(source):
+            continue
+        if not source.is_file():
+            raise ValueError('Offline-root input is not a file: ' + relative)
+        destination = planned / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+
+
+def _collect_staged_files(root, reports):
+    outputs = {}
+    root = Path(root)
+    for report in reports:
+        for relative in report['files']:
+            path = root / relative
+            if path.is_symlink() or not path.is_file():
+                raise ValueError('Staged output is not a regular file: ' + relative)
+            mode = stat.S_IMODE(path.stat().st_mode) if os.name != 'nt' else 0o644
+            outputs[relative] = (path.read_bytes(), mode)
+    return outputs
+
+
+def _stage_ufi_overlay(root):
+    root = Path(root).resolve()
+    hotspot_stage = runpy.run_path(str(HOTSPOT_STAGE))
+    runtime_stage = _load_ufi_runtime_stage()
+    if not _ufi_runtime_source_ready(runtime_stage):
+        hotspot = hotspot_stage['stage'](root)
+        return {
+            'status': 'hotspot_only',
+            'reason': 'UFI-TOOLS runtime source not present',
+            'hotspot': hotspot,
+            'files': (),
+            'changed': (),
+            'transaction_changed': hotspot['changed'],
+        }
+    runtime_config, token_hash = _ufi_runtime_authentication(root, runtime_stage)
+    if runtime_config is None and token_hash is None:
+        hotspot = hotspot_stage['stage'](root)
+        reason = (
+            'strong UFI-TOOLS authentication not configured'
+            if _ufi_tools_present(root)
+            else 'UFI-TOOLS package not present'
+        )
+        return {
+            'status': 'hotspot_only',
+            'reason': reason,
+            'hotspot': hotspot,
+            'files': (),
+            'changed': (),
+            'transaction_changed': hotspot['changed'],
+        }
+    ufi_stage = _load_ufi_stage()
+    if _ufi_tools_present(root):
+        ufi_stage['_pinned_baseline'](root)
+
+    # Use the runtime helper's public stage API in an isolated mirror. The real
+    # root receives one combined write transaction only after runtime
+    # authentication, the complete source manifest, and both overlays pass.
+    with tempfile.TemporaryDirectory(prefix='nx302j-ufi-plan-') as temporary:
+        planned = Path(temporary).resolve()
+        (planned / 'etc/e5').mkdir(parents=True)
+        (planned / 'etc/e5/device-profile').write_text('nx302j\n', encoding='ascii')
+        _copy_ufi_runtime_config(planned, runtime_stage, runtime_config)
+        runtime_report = runtime_stage['stage'](planned, token_hash=token_hash)
+        _copy_hotspot_inputs(root, planned, hotspot_stage)
+        hotspot_report = hotspot_stage['stage'](planned)
+        ufi_report = ufi_stage['stage'](planned)
+        combined = _collect_staged_files(
+            planned,
+            (runtime_report, hotspot_report, ufi_report),
+        )
+
+    changed = runtime_stage['_write_outputs'](root, combined)
+    runtime_files = set(runtime_report['files'])
+    hotspot_files = set(hotspot_report['files'])
+    ufi_files = set(ufi_report['files'])
+    runtime = {
+        'root': str(root),
+        'files': tuple(runtime_report['files']),
+        'changed': tuple(path for path in changed if path in runtime_files),
+    }
+    hotspot = {
+        'root': str(root),
+        'files': tuple(hotspot_report['files']),
+        'changed': tuple(path for path in changed if path in hotspot_files),
+    }
+    ufi = {
+        'root': str(root),
+        'files': tuple(ufi_report['files']),
+        'changed': tuple(path for path in changed if path in ufi_files),
+    }
+    return {
+        'status': 'integrated',
+        'runtime': runtime,
+        'hotspot': hotspot,
+        'files': ufi['files'],
+        'changed': ufi['changed'],
+        'transaction_changed': tuple(changed),
+    }
+
+
+def stage_panel_status(root):
+    """Replace the pinned generic e5status source with the NX data adapter."""
+    generator = runpy.run_path(str(PANEL_STATUS_STAGE))
+    changed = generator['stage'](Path(root))
+    resolved_root = Path(root).resolve()
+    relative = tuple(
+        Path(path).resolve().relative_to(resolved_root).as_posix()
+        for path in changed
+    )
+    return {
+        'status': 'integrated',
+        'changed': relative,
+        'methods': generator['ACL_METHODS'],
+        'upstream_baseline_sha256': generator['UPSTREAM_PLUGIN_SHA256'],
+    }
+
+
+def stage_luci_screen(root):
+    """Install the complete C13-managed LuCI screen controls."""
+    installer = runpy.run_path(str(LUCI_SCREEN_STAGE))
+    changed = installer['install'](Path(root))
+    return {
+        'status': 'integrated',
+        'files': tuple(installer['MANAGED_FILES']),
+        'changed': tuple(changed),
+    }
+
+
+def _load_component(path):
+    return runpy.run_path(str(path))
+
+
+def _load_stage_runtime():
+    name = 'nx302j_stage_runtime_for_stage'
+    spec = importlib.util.spec_from_file_location(name, STAGE_RUNTIME_PATH)
+    if spec is None or spec.loader is None:
+        raise ValueError('Cannot load stage runtime: ' + str(STAGE_RUNTIME_PATH))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_charge_policy_builder():
+    tools_dir = str(CHARGE_POLICY_BUILDER.parent)
+    sys.path.insert(0, tools_dir)
+    try:
+        return _load_component(CHARGE_POLICY_BUILDER)
+    finally:
+        try:
+            sys.path.remove(tools_dir)
+        except ValueError:
+            pass
+
+
+def _safe_target(root, relative, *, output=False):
+    root = Path(root).resolve()
+    relative = Path(relative)
+    if (
+        relative.is_absolute()
+        or not relative.parts
+        or '..' in relative.parts
+    ):
+        raise ValueError('Unsafe offline-root path: ' + str(relative))
+    current = root
+    for part in relative.parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError('Refusing symlink in offline-root path: '
+                             + relative.as_posix())
+        if current.exists() and not current.is_dir():
+            raise ValueError('Offline-root parent is not a directory: '
+                             + relative.as_posix())
+    target = root.joinpath(*relative.parts)
+    if output:
+        if target.is_symlink():
+            raise ValueError('Refusing symlink target: ' + relative.as_posix())
+        if target.exists() and not target.is_file():
+            raise ValueError('Output target is not a regular file: '
+                             + relative.as_posix())
+    return target
+
+
+def _write_planned_file(root, relative, data, mode):
+    root = Path(root).resolve()
+    if isinstance(data, str):
+        data = data.encode('utf-8')
+    target = _safe_target(root, relative, output=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file():
+        current = target.read_bytes()
+        mode_matches = (
+            os.name == 'nt'
+            or stat.S_IMODE(target.stat().st_mode) == mode
+        )
+        if current == data and mode_matches:
+            return False
+    descriptor, temporary = tempfile.mkstemp(
+        prefix='.' + target.name + '.',
+        suffix='.nx302j-plan.tmp',
+        dir=str(target.parent),
+    )
+    try:
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return True
+
+
+def _relative_paths(root, values):
+    resolved_root = Path(root).resolve()
+    result = []
+    for value in values:
+        path = Path(value)
+        if path.is_absolute():
+            try:
+                path = path.resolve().relative_to(resolved_root)
+            except ValueError:
+                path = Path(os.path.relpath(path.resolve(), resolved_root))
+        result.append(path.as_posix())
+    return tuple(result)
+
+
+def _normalized_mu300dash_sha256(data):
+    return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
+
+
+def _validate_existing_mu300dash(root):
+    path = _safe_target(root, MU300DASH_TARGET, output=True)
+    if not os.path.lexists(path):
+        return None
+    if not path.is_file():
+        raise ValueError('Existing mu300dash is not a regular file')
+    raw = path.read_bytes()
+    digest = _normalized_mu300dash_sha256(raw)
+    if digest in MU300DASH_INPUT_SHA256:
+        return digest
+    try:
+        usb_component = _load_component(USB_COMPAT_STAGE)
+        inspection = usb_component['inspect_script'](
+            raw.replace(b'\r\n', b'\n'),
+            source=str(path),
+        )
+    except Exception as exc:
+        raise ValueError(
+            'Unsupported existing mu300dash; refusing to replace: ' + digest
+        ) from exc
+    if inspection.get('sha256') not in MU300DASH_INPUT_SHA256:
+        # inspect_script accepted a registered V1/V2/V3 intermediate.  It is a
+        # verified compatibility state and can be rebuilt from the pinned base.
+        return digest
+    return digest
+
+
+def _prepare_mu300dash_baseline(root):
+    source = MU300DASH_BASELINE
+    if source.is_symlink() or not source.is_file():
+        raise ValueError('Missing pinned mu300-linux mu300dash baseline')
+    raw = source.read_bytes().replace(b'\r\n', b'\n')
+    if _normalized_mu300dash_sha256(raw) != (
+        'a75879fc10cc6c65e66085835e6ae23df23b1fac259287cb94bc8a10a6be0b4c'
+    ):
+        raise ValueError('mu300-linux mu300dash baseline hash mismatch')
+    _write_planned_file(root, MU300DASH_TARGET, raw, 0o755)
+
+
+def stage_screen_controls(root):
+    """Apply NX302J brightness, idle and touch controls to LuCI screen."""
+    generator = _load_component(SCREEN_CONTROLS_STAGE)
+    changed = _relative_paths(root, generator['stage'](Path(root)))
+    return {
+        'status': 'integrated',
+        'root': str(Path(root).resolve()),
+        'files': (generator['FORM_PATH'],),
+        'changed': changed,
+    }
+
+
+def stage_screen_recovery(root):
+    """Install the bounded screen recovery runtime and init script."""
+    root = Path(root).resolve()
+    generator = _load_component(SCREEN_RECOVERY_STAGE)
+    files = tuple(path.as_posix() for path in generator['MANAGED_FILES'])
+    removals = []
+    for relative, expected_target in LEGACY_GRAPHICS_AUTOSTARTS.items():
+        parts = Path(relative).parts
+        current = root
+        for part in parts[:-1]:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError(
+                    'Refusing symlink in legacy graphics autostart path: '
+                    + relative
+                )
+            if current.exists() and not current.is_dir():
+                raise ValueError(
+                    'Legacy graphics autostart parent is not a directory: '
+                    + relative
+                )
+        link = root.joinpath(*parts)
+        if not os.path.lexists(link):
+            continue
+        if not link.is_symlink():
+            raise ValueError(
+                'Legacy graphics autostart is occupied: ' + relative
+            )
+        actual_target = os.readlink(link).replace('\\', '/')
+        if actual_target != expected_target:
+            raise ValueError(
+                'Unexpected legacy graphics autostart target: '
+                + relative + ' -> ' + actual_target
+            )
+        removals.append((relative, link, actual_target))
+
+    for _relative, link, _target in removals:
+        link.unlink()
+
+    removed = tuple(relative for relative, _link, _target in removals)
+    try:
+        generated_changed = _relative_paths(
+            root,
+            generator['stage'](root),
+        )
+    except BaseException:
+        for _relative, link, target in reversed(removals):
+            if not os.path.lexists(link):
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(target)
+        raise
+    return {
+        'status': 'integrated',
+        'root': str(root),
+        'files': files,
+        'autostart': generator['AUTOSTART_LINK'].as_posix(),
+        'removed_legacy': removed,
+        'changed': removed + generated_changed,
+    }
+
+
+def stage_charge_rpc(root):
+    """Stage both charge RPC entry points and the shared NX302J policy."""
+    builder = _load_charge_policy_builder()
+    generator = _load_component(CHARGE_RPC_STAGE)
+    outputs = generator['files'](builder['charge_policy']())
+    root = Path(root).resolve()
+    changed = []
+    for relative, (data, mode) in outputs.items():
+        if _write_planned_file(root, relative, data, mode):
+            changed.append(Path(relative).as_posix())
+    return {
+        'status': 'integrated',
+        'root': str(root),
+        'files': tuple(Path(name).as_posix() for name in outputs),
+        'changed': tuple(changed),
+    }
+
+
+def stage_cpu_compat(root):
+    """Install e5-cpu compatibility and merge its grants into mu300 ACL."""
+    component = _load_component(CPU_COMPAT_STAGE)
+    root = Path(root).resolve()
+    acl = _safe_target(root, component['NX_ACL_TARGET'], output=False)
+    if not acl.is_file():
+        raise ValueError('Missing luci-app-mu300 rpcd ACL')
+    outputs = component['files'](acl.read_bytes())
+    changed = []
+    for relative, (data, mode) in outputs.items():
+        if _write_planned_file(root, relative, data, mode):
+            changed.append(Path(relative).as_posix())
+    return {
+        'status': 'integrated',
+        'root': str(root),
+        'files': tuple(Path(name).as_posix() for name in outputs),
+        'changed': tuple(changed),
+    }
+
+
+def stage_nv_compat(root):
+    """Install the read-only NX302J e5-nv RPC replacement."""
+    component = _load_component(NV_COMPAT_STAGE)
+    raw_report = component['stage'](Path(root))
+    report = dict(raw_report)
+    report['status'] = 'integrated'
+    report['root'] = str(Path(root).resolve())
+    report['files'] = tuple(raw_report['files'])
+    report['changed'] = _relative_paths(root, raw_report['changed'])
+    return report
+
+
+def stage_sms_compat(root):
+    """Install the NX302J e5-sms RPC compatibility overlay."""
+    component = _load_component(SMS_COMPAT_STAGE)
+    raw_report = component['stage'](Path(root))
+    report = dict(raw_report)
+    report['status'] = 'integrated'
+    report['root'] = str(Path(root).resolve())
+    report['files'] = tuple(raw_report['files'])
+    report['changed'] = _relative_paths(root, raw_report['changed'])
+    return report
+
+
+def stage_dash_compat(root):
+    """Advance mu300dash to the NX302J V2 compatibility increment."""
+    component = _load_component(DASH_COMPAT_STAGE)
+    root = Path(root).resolve()
+    target = _safe_target(root, MU300DASH_TARGET, output=True)
+    if not target.is_file():
+        raise ValueError('Missing mu300dash target')
+    raw = target.read_bytes()
+    patched, inspection = component['patch_bytes'](raw, source=str(target))
+    mode = stat.S_IMODE(target.stat().st_mode) or 0o755
+    changed = _write_planned_file(root, MU300DASH_TARGET, patched, mode)
+    return {
+        'status': 'integrated',
+        'root': str(root),
+        'files': (MU300DASH_TARGET,),
+        'changed': (MU300DASH_TARGET,) if changed else (),
+        'compatibility_version': inspection.compatibility_version,
+        'sha256': inspection.sha256,
+    }
+
+
+def stage_panel_pin(root):
+    """Install NX302J SIM PIN methods, adapter and ACL increment."""
+    component = _load_component(PANEL_PIN_STAGE)
+    root = Path(root).resolve()
+    changed = _relative_paths(root, component['stage'](root))
+    plan = component['_plan'](root)
+    files = tuple(relative for relative, _data, _mode in plan.managed)
+    return {
+        'status': 'integrated',
+        'root': str(root),
+        'files': files,
+        'changed': changed,
+    }
+
+
+def _copy_mirror_tree(source, planned):
+    source = Path(source).resolve()
+    planned = Path(planned).resolve()
+    redirects = {}
+
+    def copy_directory(current_source, current_planned):
+        current_planned.mkdir(parents=True, exist_ok=True)
+        with os.scandir(current_source) as iterator:
+            entries = sorted(iterator, key=lambda item: item.name)
+        for entry in entries:
+            source_path = Path(entry.path)
+            target_path = current_planned / entry.name
+            if entry.is_symlink():
+                original_target = os.readlink(source_path)
+                is_directory = False
+                if os.path.isabs(original_target):
+                    target_posix = original_target.replace('\\', '/')
+                    if re.match(r'^[A-Za-z]:', target_posix):
+                        raise ValueError(
+                            'Unsupported absolute symlink: '
+                            + source_path.relative_to(source).as_posix()
+                        )
+                    logical = posixpath.normpath(target_posix.lstrip('/'))
+                    if logical == '.':
+                        logical = ''
+                    if (
+                        logical == '..'
+                        or logical.startswith('../')
+                        or logical.startswith('/')
+                    ):
+                        raise ValueError(
+                            'Symlink escapes offline root: '
+                            + source_path.relative_to(source).as_posix()
+                        )
+                    relative_link = source_path.relative_to(source).as_posix()
+                    start = posixpath.dirname(relative_link) or '.'
+                    linked = posixpath.relpath(logical or '.', start=start)
+                    intended = source.joinpath(*logical.split('/')) if logical else source
+                    is_directory = intended.is_dir()
+                    os.symlink(
+                        linked,
+                        target_path,
+                        target_is_directory=is_directory,
+                    )
+                    redirects[relative_link] = (original_target, linked)
+                else:
+                    target_posix = original_target.replace('\\', '/')
+                    if re.match(r'^[A-Za-z]:', target_posix):
+                        raise ValueError(
+                            'Unsupported absolute symlink: '
+                            + source_path.relative_to(source).as_posix()
+                        )
+                    relative_link = source_path.relative_to(source).as_posix()
+                    resolved = posixpath.normpath(
+                        posixpath.join(posixpath.dirname(relative_link), target_posix)
+                    )
+                    if (
+                        resolved == '..'
+                        or resolved.startswith('../')
+                        or resolved.startswith('/')
+                    ):
+                        raise ValueError(
+                            'Symlink escapes offline root: ' + relative_link
+                        )
+                    is_directory = source_path.is_dir()
+                    os.symlink(
+                        original_target,
+                        target_path,
+                        target_is_directory=is_directory,
+                    )
+            elif entry.is_dir(follow_symlinks=False):
+                copy_directory(source_path, target_path)
+            elif entry.is_file(follow_symlinks=False):
+                shutil.copy2(source_path, target_path)
+            else:
+                raise ValueError(
+                    'Unsupported filesystem entry in offline root: '
+                    + source_path.relative_to(source).as_posix()
+                )
+
+    copy_directory(source, planned)
+    return redirects
+
+
+def _snapshot_tree(root, redirects=None):
+    root = Path(root).resolve()
+    redirects = redirects or {}
+    snapshot = {}
+
+    def walk(current, relative):
+        with os.scandir(current) as iterator:
+            entries = sorted(iterator, key=lambda item: item.name)
+        for entry in entries:
+            path = Path(entry.path)
+            item = (
+                entry.name
+                if not relative
+                else relative + '/' + entry.name
+            )
+            if entry.is_symlink():
+                target = os.readlink(path)
+                if item in redirects and target == redirects[item][1]:
+                    target = redirects[item][0]
+                snapshot[item] = ('link', target)
+            elif entry.is_dir(follow_symlinks=False):
+                snapshot[item] = ('dir',)
+                walk(path, item)
+            elif entry.is_file(follow_symlinks=False):
+                mode = (
+                    stat.S_IMODE(os.lstat(path).st_mode)
+                    if os.name != 'nt'
+                    else None
+                )
+                snapshot[item] = ('file', path.read_bytes(), mode)
+            else:
+                raise ValueError(
+                    'Unsupported filesystem entry in offline root: ' + item
+                )
+
+    walk(root, '')
+    return snapshot
+
+
+def _diff_snapshots(before, after):
+    remove_entries = []
+    remove_dirs = []
+    create_dirs = []
+    writes = []
+    create_links = []
+    changed = set()
+    for relative in sorted(set(before) | set(after)):
+        old = before.get(relative)
+        new = after.get(relative)
+        if old == new:
+            continue
+        if old is None:
+            changed.add(relative)
+            if new[0] == 'dir':
+                create_dirs.append(relative)
+            elif new[0] == 'file':
+                writes.append((relative, new[1], new[2]))
+            elif new[0] == 'link':
+                create_links.append((relative, new[1]))
+            continue
+        if new is None:
+            changed.add(relative)
+            if old[0] == 'dir':
+                remove_dirs.append(relative)
+            else:
+                remove_entries.append(relative)
+            continue
+        if old[0] == 'file' and new[0] == 'file':
+            changed.add(relative)
+            writes.append((relative, new[1], new[2]))
+            continue
+        if old[0] == 'dir' and new[0] == 'dir':
+            continue
+        changed.add(relative)
+        if old[0] == 'dir':
+            remove_dirs.append(relative)
+        else:
+            remove_entries.append(relative)
+        if new[0] == 'dir':
+            create_dirs.append(relative)
+        elif new[0] == 'file':
+            writes.append((relative, new[1], new[2]))
+        elif new[0] == 'link':
+            create_links.append((relative, new[1]))
+    return {
+        'remove_entries': tuple(remove_entries),
+        'remove_dirs': tuple(
+            sorted(
+                remove_dirs,
+                key=lambda item: (item.count('/'), item),
+                reverse=True,
+            )
+        ),
+        'create_dirs': tuple(
+            sorted(
+                create_dirs,
+                key=lambda item: (item.count('/'), item),
+            )
+        ),
+        'writes': tuple(writes),
+        'create_links': tuple(create_links),
+        'changed': changed,
+    }
+
+
+def _commit_planned_tree(real_root, planned_root, redirects, plan):
+    runtime = _load_stage_runtime()
+    transaction = runtime._Transaction()
+    try:
+        for relative in plan['remove_entries']:
+            transaction.remove_file(real_root.joinpath(*relative.split('/')))
+        for relative in plan['remove_dirs']:
+            transaction.remove_dir(real_root.joinpath(*relative.split('/')))
+        for relative in plan['create_dirs']:
+            transaction.ensure_dir(real_root.joinpath(*relative.split('/')))
+        for relative, data, mode in plan['writes']:
+            transaction.write_file(
+                real_root.joinpath(*relative.split('/')),
+                data,
+                0o644 if mode is None else mode,
+            )
+        for relative, target in plan['create_links']:
+            planned_link = planned_root.joinpath(*relative.split('/'))
+            transaction.symlink(
+                real_root.joinpath(*relative.split('/')),
+                target,
+                planned_link.is_dir(),
+            )
+        committed = _snapshot_tree(real_root)
+        desired = _snapshot_tree(planned_root, redirects)
+        if committed != desired:
+            raise ValueError('Committed staging tree differs from planned tree')
+    except BaseException:
+        transaction.rollback()
+        raise
+    transaction.undo.clear()
+
+
+def _replace_planned_prefix(value, planned, real):
+    planned_text = str(planned)
+    real_text = str(real)
+    if value == planned_text:
+        return real_text
+    for separator in (os.sep, '/'):
+        prefix = planned_text + separator
+        if value.startswith(prefix):
+            return real_text + value[len(planned_text):]
+    return value
+
+
+def _rewrite_report_paths(value, planned, real):
+    if isinstance(value, dict):
+        return {
+            key: _rewrite_report_paths(item, planned, real)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_rewrite_report_paths(item, planned, real) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_rewrite_report_paths(item, planned, real) for item in value)
+    if isinstance(value, str):
+        return _replace_planned_prefix(value, planned, real)
+    return value
+
+
+def _filter_report_changes(value, actual_changed):
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if (
+                key in ('changed', 'transaction_changed')
+                and isinstance(item, (list, tuple, set))
+                and all(isinstance(entry, str) for entry in item)
+            ):
+                filtered = [entry for entry in item if entry in actual_changed]
+                if isinstance(item, tuple):
+                    filtered = tuple(filtered)
+                elif isinstance(item, set):
+                    filtered = set(filtered)
+                result[key] = filtered
+            else:
+                result[key] = _filter_report_changes(item, actual_changed)
+        return result
+    if isinstance(value, list):
+        return [_filter_report_changes(item, actual_changed) for item in value]
+    if isinstance(value, tuple):
+        return tuple(
+            _filter_report_changes(item, actual_changed)
+            for item in value
+        )
+    return value
+
+
+def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False):
+    if profile != 'nx302j':
+        raise ValueError('Expected nx302j profile')
+    root = Path(root)
+    if not root.is_dir():
+        raise ValueError('Offline root is not a directory: ' + str(root))
+    real_root = root.resolve()
+    with tempfile.TemporaryDirectory(prefix='nx302j-stage-plan-') as temporary:
+        planned_root = Path(temporary).resolve() / 'root'
+        redirects = _copy_mirror_tree(real_root, planned_root)
+
+        _validate_existing_mu300dash(planned_root)
+        runpy.run_path(str(M8_STAGE))['stage'](
+            planned_root,
+            profile=profile,
+        )
+        _prepare_mu300dash_baseline(planned_root)
+        stage_identity(planned_root)
+        panel_status = stage_panel_status(planned_root)
+        stage_battery_history(planned_root)
+        stage_screen(planned_root)
+        luci_screen = stage_luci_screen(planned_root)
+        screen_controls = stage_screen_controls(planned_root)
+        screen_recovery = stage_screen_recovery(planned_root)
+        stage_touch(planned_root)
+        # Recorded by the device itself:
+        # /sys/block/sda/queue/logical_block_size = 4096
+        _write_planned_file(
+            planned_root,
+            'etc/e5/storage-kind',
+            b'ufs\n',
+            0o644,
+        )
+        runpy.run_path(str(UFS_STAGE))['stage'](planned_root)
+        aurora = stage_aurora(planned_root)
+        boot_compat = stage_boot_compat(planned_root)
+        dash_compat = stage_dash_compat(planned_root)
+        usb_compat = stage_usb_compat(planned_root)
+        panel_pin = stage_panel_pin(planned_root)
+        nv_compat = stage_nv_compat(planned_root)
+        sms_compat = stage_sms_compat(planned_root)
+        charge_rpc = stage_charge_rpc(planned_root)
+        cpu_compat = stage_cpu_compat(planned_root)
+        ufi_overlay = _stage_ufi_overlay(planned_root)
+        if audio:
+            runpy.run_path(str(HERE / 'audio-stage.py'))['stage_audio'](
+                planned_root
+            )
+        if bluetooth:
+            runpy.run_path(str(HERE / 'bluetooth-stage.py'))['stage_bt'](
+                planned_root,
+                *bluetooth,
+            )
+        if panfrost:
+            runpy.run_path(str(HERE / 'gpu-lts.py'))['stage_gpu'](planned_root)
+
+        before = _snapshot_tree(real_root)
+        after = _snapshot_tree(planned_root, redirects)
+        plan = _diff_snapshots(before, after)
+        _commit_planned_tree(real_root, planned_root, redirects, plan)
+
+    report = {
+        'profile': profile,
+        'root': str(real_root),
+        'aurora': aurora,
+        'boot_compat': boot_compat,
+        'screen_controls': screen_controls,
+        'screen_recovery': screen_recovery,
+        'dash_compat': dash_compat,
+        'usb_compat': usb_compat,
+        'panel_pin': panel_pin,
+        'nv_compat': nv_compat,
+        'sms_compat': sms_compat,
+        'charge_rpc': charge_rpc,
+        'cpu_compat': cpu_compat,
+        'panel_status': panel_status,
+        'luci_screen': luci_screen,
+        'ufi_overlay': ufi_overlay,
+    }
+    report = _rewrite_report_paths(report, planned_root, real_root)
+    return _filter_report_changes(report, plan['changed'])
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', required=True, type=Path)
+    parser.add_argument('--with-panfrost', action='store_true', help='Use the gated LTS Mesa session')
+    parser.add_argument('--with-audio', action='store_true', help='Use the four NX302J XML files in lib/firmware')
+    parser.add_argument('--with-bluetooth', nargs=3, type=Path, metavar=('PSKEY_INI','RF_INI','BTMAC_TXT'),
+                        help='Use only the matching pair and address from this NX302J')
+    args = parser.parse_args()
+    report = stage(
+        args.root,
+        audio=args.with_audio,
+        bluetooth=args.with_bluetooth,
+        panfrost=args.with_panfrost,
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
