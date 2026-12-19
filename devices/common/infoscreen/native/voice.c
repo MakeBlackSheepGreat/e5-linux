@@ -70,6 +70,46 @@ static void bt_release(App *a);
 static GQuark domain(void) {
     return g_quark_from_static_string("e5-voice-native");
 }
+static void caller_number(const char *value, char *out, size_t size) {
+    size_t used = 0;
+    if (!out || !size)
+        return;
+    out[0] = '\0';
+    if (!value || !strcmp(value, "--"))
+        return;
+    const char *start = value, *end = value + strlen(value);
+    const char *left = strchr(value, '<'), *right = left ? strchr(left, '>') : NULL;
+    if (left && right && right > left) {
+        start = left + 1;
+        end = right;
+    }
+    if ((size_t)(end - start) >= 4 && !g_ascii_strncasecmp(start, "sip:", 4))
+        start += 4;
+    else if ((size_t)(end - start) >= 5 && !g_ascii_strncasecmp(start, "sips:", 5))
+        start += 5;
+    else if ((size_t)(end - start) >= 4 && !g_ascii_strncasecmp(start, "tel:", 4))
+        start += 4;
+    for (const char *p = start; p < end; p++) {
+        if (*p == '@' || *p == ';' || *p == '?') {
+            end = p;
+            break;
+        }
+    }
+    for (const char *p = start; p < end && used + 1 < size; p++) {
+        unsigned char ch = (unsigned char)*p;
+        if (ch == '%' && p + 2 < end &&
+            g_ascii_isxdigit(p[1]) && g_ascii_isxdigit(p[2])) {
+            char raw[3] = {p[1], p[2], 0};
+            ch = (unsigned char)strtoul(raw, NULL, 16);
+            p += 2;
+        }
+        if (g_ascii_isdigit(ch) || ch == '+' || ch == '*' || ch == '#')
+            out[used++] = (char)ch;
+        else if (g_ascii_isspace(ch) || ch == '(' || ch == ')' || ch == '.' || ch == '-')
+            continue;
+    }
+    out[used] = '\0';
+}
 static void cancel_child(GCancellable *parent, gpointer child) {
     (void)parent;
     g_cancellable_cancel(child);
@@ -904,7 +944,9 @@ static void observed(App *a) {
         js(call, "id", id);
         js(call, "state", state >= 0 && state < 8 ? states[state] : "unknown");
         js(call, "reason", reason >= 0 && reason < 10 ? reasons[reason] : "unknown");
-        js(call, "number", jstr(p, "Number", ""));
+        char number[41];
+        caller_number(jstr(p, "Number", ""), number, sizeof(number));
+        js(call, "number", number);
         int direction = jint(p, "Direction", 0);
         js(call, "direction",
            direction == 1   ? "incoming"

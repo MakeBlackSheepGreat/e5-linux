@@ -4,6 +4,24 @@
 // Require the match to cover the input: newer ucode may treat ^/$ as line anchors.
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
+function caller_number(value) {
+	let text = trim(`${value ?? ''}`);
+	if (text == '--' || text == '')
+		return '';
+	let left = index(text, '<'), right = left >= 0 ? index(text, '>') : -1;
+	if (left >= 0 && right > left)
+		text = substr(text, left + 1, right - left - 1);
+	text = replace(text, /^(sips?|tel):/i, '');
+	let at = index(text, '@'), semi = index(text, ';'), q = index(text, '?');
+	let end = length(text);
+	for (let mark in [at, semi, q])
+		if (mark >= 0 && mark < end) end = mark;
+	text = substr(text, 0, end);
+	text = replace(replace(replace(text, /%2B/ig, '+'), /%23/ig, '#'), /%2A/ig, '*');
+	text = replace(text, /[\s().-]/g, '');
+	return whole(text, /^\+?[0-9*#]{1,40}$/) ? text : '';
+}
+
 import { readfile } from 'fs';
 
 return function(ctx) {
@@ -37,7 +55,7 @@ return function(ctx) {
 			// '--'/unknown objects have been created but not started. A terminated
 			// object also remains on D-Bus until explicitly deleted. Neither is live.
 			if (index(LIVE, p?.state) < 0) continue;
-			push(calls, { id, path: PATH + id, number: p.number == '--' ? '' : (p.number ?? ''),
+			push(calls, { id, path: PATH + id, number: caller_number(p.number),
 				state: p.state, reason: p['state-reason'], direction: p.direction,
 				card: +p['sim-slot'] == 1 ? 0 : +p['sim-slot'] == 2 ? 1 : null,
 				sim: +p['sim-slot'] > 0 ? `SIM${+p['sim-slot']}` : null });

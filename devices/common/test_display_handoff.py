@@ -23,8 +23,15 @@ def main():
     kernel = parser.parse_args().kernel
     source = (kernel/'drivers/gpu/drm/drm_panel.c').read_text()
     panel = (kernel/'drivers/unisoc_platform/sprd_disp/sprd_dsi_panel.c').read_text()
-    start = panel.index('\t/* Linux DRM tracks the same live LK handoff')
-    end = panel.index('\tpanel->enabled = true;', start)
+    cold = 'NX302J-LTS: sprd_panel_prepare owns' in panel
+    if cold:
+        start = panel.index('\tpanel->base.prepared = false;', panel.index('NX302J-LTS: sprd_panel_prepare owns'))
+        end = panel.index('\tpanel->enabled = false;', start)
+        probe = panel[panel.rindex('mipi_dsi_set_drvdata', 0, start):start]
+        assert 'regulator_enable(' not in probe and 'schedule_delayed_work' not in probe
+    else:
+        start = panel.index('\t/* Linux DRM tracks the same live LK handoff')
+        end = panel.index('\tpanel->enabled = true;', start)
     handoff = panel[start:end]
     wrappers = '\n'.join(function(source, 'drm_panel_' + name)
                          for name in ('prepare', 'enable', 'disable', 'unprepare'))
@@ -87,6 +94,15 @@ int main(void) {
  return 0;
 }
 '''.replace('HANDOFF', handoff)
+    if cold:
+        prefix, rest = body.split(' // Bootloader already', 1)
+        body = prefix.replace(' int ret;', '') + '''
+ supply=lit=esd=false;
+ assert(adopt(panel)==0 && !refs && !panel->base.prepared && !panel->base.enabled);
+ drm_panel_prepare(&panel->base);drm_panel_enable(&panel->base);
+ assert(refs==1 && lit && esd && prepares==1 && enables==1);
+ prepares=enables=0;
+ for(int i=0;i<100;i++) {''' + rest.split('for(int i=0;i<100;i++) {', 1)[1]
     with tempfile.TemporaryDirectory() as directory:
         c = Path(directory)/'handoff.c'
         exe = c.with_suffix('')

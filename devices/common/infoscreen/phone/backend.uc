@@ -2,6 +2,24 @@
 // Require the match to cover the input: newer ucode may treat ^/$ as line anchors.
 function whole(s, re) { let m = match(s, re); return m && m[0] === '' + s ? m : null; }
 
+function caller_number(value) {
+	let text = trim(`${value ?? ''}`);
+	if (text == '--' || text == '')
+		return '';
+	let left = index(text, '<'), right = left >= 0 ? index(text, '>') : -1;
+	if (left >= 0 && right > left)
+		text = substr(text, left + 1, right - left - 1);
+	text = replace(text, /^(sips?|tel):/i, '');
+	let at = index(text, '@'), semi = index(text, ';'), q = index(text, '?');
+	let end = length(text);
+	for (let mark in [at, semi, q])
+		if (mark >= 0 && mark < end) end = mark;
+	text = substr(text, 0, end);
+	text = replace(replace(replace(text, /%2B/ig, '+'), /%23/ig, '#'), /%2A/ig, '*');
+	text = replace(text, /[\s().-]/g, '');
+	return whole(text, /^\+?[0-9*#]{1,40}$/) ? text : '';
+}
+
 import { readfile, writefile, rename } from 'fs';
 const CONTACTS = '/etc/e5/contacts.json';
 const AUDIO = '/run/e5-voice-audio';
@@ -32,6 +50,8 @@ return function(ctx) {
 		if (a.available && type(a.calls) == 'array' && time() - a.updated < 2)
 			state = { calls: a.calls, error: null };
 		else state = voice.list();
+		if (type(state.calls) == 'array')
+			state.calls = map(state.calls, c => ({ ...c, number: caller_number(c.number) }));
 		return { ...state, audio: a,
 			wake: ctx.uci().get('e5-plugin-phone', 'settings', 'ring_screen') != '0' };
 	}
@@ -54,7 +74,7 @@ return function(ctx) {
 			let wake = ctx.uci().get('e5-plugin-phone', 'settings', 'ring_screen') != '0';
 			return { notifications: map(filter(list, c => c.state == 'ringing-in' || c.state == 'waiting'),
 				c => ({ id: 'call-' + c.id, title: { zh: '来电', en: 'Incoming call' },
-					body: (c.sim ? c.sim + ' · ' : '') + c.number, wake })) };
+					body: (c.sim ? c.sim + ' · ' : '') + caller_number(c.number), wake })) };
 		},
 		'GET /status': function(req) { return { ...live(), contacts: contacts(),
 			sim: { card: trim(readfile('/sys/module/sipc_wwan/parameters/card') ?? '0') == '1' ? 1 : 0 } }; },

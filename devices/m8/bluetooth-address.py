@@ -16,12 +16,19 @@ def parse_address(value):
 
 
 def prepare(root=Path('/')):
-    if (root / 'etc/e5/device-profile').read_text().strip() not in ('m8', 'k1', 'changxing60', 'y60'):
+    profile = (root / 'etc/e5/device-profile').read_text().strip()
+    if profile not in ('m8', 'k1', 'changxing60', 'y60', 'nx302j'):
         raise ValueError('M8-family profile required')
     path = root / 'lib/firmware/sprd/marlin3lite_pskey.bin'
     data = bytearray(path.read_bytes())
     if len(data) != 176:
         raise ValueError('Unexpected Marlin3Lite PSKEY layout')
+    if profile == 'nx302j':
+        # NX uses a prevalidated pair. Do not repair it from another root.
+        if path.with_name('marlin3lite_rf.bin').stat().st_size != 252:
+            raise ValueError('Unexpected NX302J RF layout')
+        parse_address(':'.join(f'{v:02x}' for v in reversed(data[20:26])))
+        return False
     # The existing collector writes device_addr (six HCI-order bytes) at 20.
     current = ':'.join(f'{v:02x}' for v in reversed(data[20:26]))
     try:
@@ -41,11 +48,12 @@ def prepare(root=Path('/')):
         os.fsync(stream.fileno())
     temporary.chmod(path.stat().st_mode & 0o777)
     temporary.replace(path)
-    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    if os.name != 'nt':
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     print('Bluetooth: restored local adapter address from this device Android settings')
     return True
 

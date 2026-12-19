@@ -37,9 +37,15 @@ class SimAbsent(RuntimeError):
 def execute(argv, timeout=12):
     result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     if result.returncode:
+        combined = result.stdout + result.stderr
+        if re.search(r'(?:MobileEquipment\.)?SimNotInserted|SIM not inserted',
+                     combined, re.IGNORECASE):
+            # mmcli exposes the Unisoc absence error as D-Bus text rather than
+            # the modem's +CME ERROR reply. Normalize both APIs for read_card().
+            raise RuntimeError('+CME ERROR: 10')
         # Do not include arbitrary AT responses/PDU data in a diagnostic error.
         match = re.search(r'\+CM[ES] ERROR:\s*(?:\d+|SIM not inserted)(?=\s*(?:\r?\n|$))',
-                          result.stdout + result.stderr, re.IGNORECASE)
+                          combined, re.IGNORECASE)
         raise RuntimeError(match[0] if match else f'{Path(argv[0]).name} failed (exit {result.returncode})')
     return result.stdout
 

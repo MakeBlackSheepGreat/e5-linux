@@ -37,6 +37,11 @@ def voice_hint(message):
             '\r' not in line and '\n' not in line and bool(HINT.match(line.strip())))
 
 
+def use_nx_native_observer(path=Path('/opt/nx-e5/e5-voice-native')):
+    """NX keeps the legacy mu300-modemd file but ModemManager owns calls."""
+    return path.exists()
+
+
 def caller_number(value):
     """Extract the user part; never display SIP credentials, domain or params."""
     value = str(value or '').strip()
@@ -349,7 +354,8 @@ def main():
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     deliveries, events = queue.Queue(32), queue.Queue(64)
     refresh_pending = threading.Event()
-    is_mu = Path('/opt/mu300/bin/mu300-modemd').exists()
+    is_mu = (Path('/opt/mu300/bin/mu300-modemd').exists()
+             and not use_nx_native_observer())
     is_pro = Path('/etc/mu300/platform').read_text().strip() == 'u30pro' if Path('/etc/mu300/platform').exists() else False
     owner = ModemOwner(is_pro)
 

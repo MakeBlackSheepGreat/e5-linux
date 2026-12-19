@@ -33,18 +33,27 @@ def config(base, here=HERE):
 
 
 def main(*, profile='yuanhang41s', here=HERE):
-    if profile not in ('yuanhang41s','changxing60','y60'):
+    if profile not in ('yuanhang41s','changxing60','y60','nx302j'):
         raise ValueError('Unsupported UMS9620 profile')
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('kernel','build','base-config','out'):parser.add_argument('--'+name,type=Path,required=True)
     parser.add_argument('--jobs',type=int,default=8)
+    if profile == 'nx302j':
+        parser.add_argument('--vendor-kernel', type=Path, required=True)
     args=parser.parse_args()
     if os.name=='nt':parser.error('Use Linux/WSL and reuse the existing source/object directories')
     kernel,build,out=(p.resolve() for p in (args.kernel,args.build,args.out))
-    baseline=args.base_config.read_bytes();wanted=config(baseline.decode(),here)
+    baseline=args.base_config.read_bytes()
+    nx = runpy.run_path(str(here/'prepare-lts.py')) if profile == 'nx302j' else None
+    wanted = config(nx['platform_config'](baseline.decode()) if nx else baseline.decode(), here)
     if kernel==build or out==kernel or out==build or Path('/') in (build,out):
         parser.error('Source, object and delivery directories must be separate')
-    runpy.run_path(str(here/'prepare-kernel.py'))['apply'](kernel)
+    if nx:
+        if out.exists() and any(out.iterdir()):
+            parser.error('Use an empty NX302J candidate output directory')
+        nx['prepare'](kernel, args.vendor_kernel.resolve())
+    else:
+        runpy.run_path(str(here/'prepare-kernel.py'))['apply'](kernel)
     subprocess.run(['python3',str(TOP/'devices/common/test_display_clock_context.py'),
                     '--kernel',str(kernel)],check=True)
     if profile in ('changxing60', 'y60'):
@@ -63,7 +72,7 @@ def main(*, profile='yuanhang41s', here=HERE):
     tests=['test_boot_soc.py', 'test_battery_periodic.py', 'test_capacity_remap.py']
     # The BQ endpoint test is specific to the 41S/CX60 charger implementation.
     # Y60 has a different silicon/register map and executes its own real C callbacks.
-    if profile!='y60':tests.append('test_charger_endpoint.py')
+    if profile not in ('y60','nx302j'):tests.append('test_charger_endpoint.py')
     for test in tests:
         extra = ['--kernel'] if test == 'test_charger_endpoint.py' else []
         subprocess.run(['python3', str(TOP/'devices/common'/test), *extra, str(kernel)], check=True)
@@ -75,8 +84,12 @@ def main(*, profile='yuanhang41s', here=HERE):
     # a persistent duplicate root. Only the delivery module cohort is staged.
     (build/'.config').write_text(wanted)
     env=dict(os.environ,LOCALVERSION='')
-    command=['make','-C',str(kernel),'O='+str(build),'ARCH=arm64','LLVM=1','LLVM_IAS=1','CROSS_COMPILE=aarch64-linux-gnu-']
+    command=['make','-C',str(kernel),'O='+str(build),'ARCH=arm64','CROSS_COMPILE=aarch64-linux-gnu-']
+    if not nx:
+        command.extend(['LLVM=1','LLVM_IAS=1'])
     subprocess.run(command+['olddefconfig'],env=env,check=True)
+    if nx:
+        nx['validate']((build/'.config').read_text())
     subprocess.run(command+['-j'+str(args.jobs),'Image','modules'],env=env,check=True)
     if profile=='y60' and (kernel/'drivers/power/supply/eta6937-charger.c').read_bytes()!=(here/'eta6937-charger.c').read_bytes():
         raise ValueError('Y60 charger input changed during compilation; rerun preparation/build before delivery')
@@ -94,11 +107,14 @@ def main(*, profile='yuanhang41s', here=HERE):
         source=(build/line).with_suffix('.ko')
         if source.name in names:raise ValueError('Colliding module basename: '+source.name)
         names.add(source.name);target=modules/source.name;shutil.copy2(source,target)
-        subprocess.run(['llvm-strip','--strip-debug',str(target)],check=True)
+        subprocess.run(['aarch64-linux-gnu-strip' if nx else 'llvm-strip','--strip-debug',str(target)],check=True)
     for stale in modules.glob('*.ko'):
         if stale.name not in names:stale.unlink()
     resolve=runpy.run_path(str(TOP/'devices/common/bringup-probe.py'))['module_order']
-    early=resolve(modules,(here/'module-order.txt').read_text().split(),release)
+    early=resolve(modules,(here/('module-order-lts.txt' if nx else 'module-order.txt')).read_text().split(),release)
+    if nx:
+        all_modules = resolve(modules, sorted(names), release)
+        (out/'resolved-all.txt').write_text('\n'.join(all_modules)+'\n')
     (out/'module-order.txt').write_text('\n'.join(early)+'\n')
     def owned(info):
         info.uid=info.gid=0;info.uname=info.gname='root';return info
@@ -107,7 +123,7 @@ def main(*, profile='yuanhang41s', here=HERE):
     (out/'baseline.json').write_text(json.dumps({'sha256':hashlib.sha256(baseline).hexdigest(),
         'profile':profile,'source_commit':subprocess.check_output(['git','-c','safe.directory='+str(kernel),'-C',str(kernel),'rev-parse','HEAD'],text=True).strip()},indent=2)+'\n')
     runpy.run_path(str(TOP/'upstream/check-container-support.py'))['check'](out,record=True)
-    print('Verified complete profile kernel and module cohort:',out)
+    print('Verified NX302J offline candidate only:' if nx else 'Verified complete profile kernel and module cohort:',out)
 
 
 if __name__=='__main__':main()

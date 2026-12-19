@@ -1150,9 +1150,31 @@ async function smsCheck(st) {
 	smsUnread = now;
 	if (before == null) return;                 // the first poll: nothing is new
 	const fresh = now.filter((id) => !before.includes(id));
+	const viewingSms = page == P.sms && !blank && !locked && !window.T551M?.isLocked?.();
+	const pending = viewingSms ? now.filter((id) => !smsList.some((m) => m.id == id)) : [];
 	if (!fresh.length) {
+		if (pending.length) {
+			await loadSms();
+			const newest = smsList.find((m) => pending.includes(m.id));
+			if (newest) {
+				openSms(newest.id);
+				markSmsRead();
+			}
+			return;
+		}
 		if (page == P.sms && !blank && smsOpen == null && now.length != before.length) loadSms();
 		if (page == P.sms && !blank && smsList.find(m => m.id == smsOpen)?.state == 'receiving') loadSms();
+		return;
+	}
+	// An open SMS page is already the user's active view. Refresh it without
+	// requiring a page switch or the optional wake-on-SMS notification setting.
+	if (viewingSms) {
+		await loadSms();
+		const newest = smsList.find(m => fresh.includes(m.id));
+		if (newest) {
+			openSms(newest.id);
+			markSmsRead();
+		}
 		return;
 	}
 	if (!st.sms.screen || locked) return;
