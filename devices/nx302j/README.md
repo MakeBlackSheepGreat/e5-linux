@@ -60,6 +60,9 @@ profile.json 的 verified 只表示单项证据。编译、部署、整机启动
 
 上游信息屏 `/api/qr` 依赖 `/usr/bin/qrencode`。`stage-runtime.py` 将该文件列为
 必需运行依赖，缺失时拒绝候选部署，避免热点页在运行时退化为二维码加载错误。
+上游 `/api/sms-read` 调用 `e5-sms-notify read`，因此 `/usr/bin/e5-sms-notify`
+必须指向 `/usr/libexec/e5-sms-notify`。`stage-runtime.py` 会自动把旧的 NX
+只读 `test` 包装器迁移为该上游软链接，并拒绝未知文件覆盖。
 
 已删除的 NX302J 私有兼容层：
 

@@ -27,7 +27,7 @@ MODULE_PATH = HERE / 'stage-runtime.py'
 ARTIFACT_ROOT = HERE.parents[2]
 DEFAULT_ARCHIVE = ARTIFACT_ROOT / 'artifacts/nx-display/native/native-ui.tgz'
 EXPECTED_MANIFEST_SHA256 = (
-    'df2efc7de1d1766e081f966361fd3d9f7bfd4578fa42b5b6f285ae6fba395626'
+    '65e6a00c256d3324d840b17aac6d1563a141b4d08a8b977bc8ffae0f1476e38c'
 )
 
 ROOT_LIBRARIES = (
@@ -233,6 +233,12 @@ def make_nx302j_root(root, *, profile='nx302j\n', legacy_share=False):
         put(root, rel, b'#!/bin/sh\nexit 0\n', 0o755)
     for rel in stage_runtime.REQUIRED_FILES:
         put(root, rel, b'# fixture\n', 0o644)
+    if SYMLINKS_SUPPORTED:
+        link = root / 'usr/bin/e5-sms-notify'
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(link):
+            link.unlink()
+        os.symlink(stage_runtime.SMS_NOTIFY_TARGET, link)
     put(root, 'lib/ld-musl-aarch64.so.1', make_elf(), 0o755)
     for library in ROOT_LIBRARIES:
         put(root, 'usr/lib/' + library, make_elf(), 0o644)
@@ -307,7 +313,7 @@ class ArchiveValidationTests(unittest.TestCase):
     def test_repository_artifact_is_valid_and_pinned(self):
         self.assertTrue(DEFAULT_ARCHIVE.is_file(), str(DEFAULT_ARCHIVE))
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)
-        self.assertEqual(len(package.files), 79)
+        self.assertEqual(len(package.files), 78)
         self.assertEqual(package.manifest_sha256, EXPECTED_MANIFEST_SHA256)
         self.assertEqual(package.archive, DEFAULT_ARCHIVE.resolve())
         self.assertEqual(
@@ -769,7 +775,7 @@ class StagingTests(unittest.TestCase):
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)
         first = stage_runtime.stage(root, DEFAULT_ARCHIVE)
 
-        self.assertEqual(first['payload_count'], 79)
+        self.assertEqual(first['payload_count'], 78)
         self.assertEqual(first['manifest_sha256'], EXPECTED_MANIFEST_SHA256)
         self.assertEqual(len(first['written']), first['payload_count'] + 2)
         self.assertEqual(first['unchanged'], [])
@@ -788,7 +794,7 @@ class StagingTests(unittest.TestCase):
             'opt/nx-e5/upstream/www/plugins/phone',
         ])
         self.assertEqual(first['links_created'], expected_links)
-        self.assertEqual(first['verified']['files'], 79)
+        self.assertEqual(first['verified']['files'], 78)
         self.assertEqual(
             first['boot_compat'],
             {'status': 'not_integrated', 'enabled': False},
@@ -842,7 +848,7 @@ class StagingTests(unittest.TestCase):
                 os.readlink(root / 'etc/rc.d' / link_name), target)
 
         verified = stage_runtime.verify(root, DEFAULT_ARCHIVE)
-        self.assertEqual(verified['files'], 79)
+        self.assertEqual(verified['files'], 78)
         self.assertEqual(verified['manifest_sha256'], EXPECTED_MANIFEST_SHA256)
         self.assertEqual(
             stage_runtime.verify(root)['manifest_sha256'],
@@ -1013,6 +1019,57 @@ class StagingTests(unittest.TestCase):
             self.assert_rejected_without_changes(
                 root, archive, 'not executable')
             cage.chmod(0o755)
+
+    def test_stage_migrates_legacy_sms_notify_wrapper(self):
+        self.assertTrue(SYMLINKS_SUPPORTED)
+        archive = write_archive(
+            self.archive_path('sms-notify'),
+            [('opt/nx-e5/upstream/a.txt', b'a')],
+        )
+        legacy = (
+            b'#!/bin/sh\n'
+            b'[ "$#" = 1 ] && [ "$1" = test ] || exit 2\n'
+            b'cfg() { uci -q get "e5-notify.sms.$1" || echo "$2"; }\n'
+            b'\n'
+            b'set -f\n'
+            b'ran=0\n'
+            b'if [ "$(cfg sound 1)" = 1 ]; then\n'
+            b'    /usr/libexec/e5-notification-sound sms || exit $?\n'
+            b'    ran=1\n'
+            b'fi\n'
+            b'if [ "$(cfg vibrate 1)" = 1 ]; then\n'
+            b'    e5-vibrate $(cfg pattern "250 150 250") || exit $?\n'
+            b'    ran=1\n'
+            b'fi\n'
+            b'[ "$ran" = 1 ]\n'
+        )
+        self.assertEqual(
+            hashlib.sha256(legacy).hexdigest(),
+            stage_runtime.LEGACY_SMS_NOTIFY_SHA256,
+        )
+        root = make_nx302j_root(self.root_path('sms-notify-legacy'))
+        link = root / 'usr/bin/e5-sms-notify'
+        link.unlink()
+        put(root, 'usr/bin/e5-sms-notify', legacy, 0o755)
+        stage_runtime.stage(root, archive)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), stage_runtime.SMS_NOTIFY_TARGET)
+        stage_runtime.verify(root, archive)
+        stage_runtime.stage(root, archive)
+        self.assertEqual(os.readlink(link), stage_runtime.SMS_NOTIFY_TARGET)
+
+    def test_stage_rejects_unknown_sms_notify_file(self):
+        self.assertTrue(SYMLINKS_SUPPORTED)
+        archive = write_archive(
+            self.archive_path('sms-notify-unknown'),
+            [('opt/nx-e5/upstream/a.txt', b'a')],
+        )
+        root = make_nx302j_root(self.root_path('sms-notify-unknown'))
+        link = root / 'usr/bin/e5-sms-notify'
+        link.unlink()
+        put(root, 'usr/bin/e5-sms-notify', b'#!/bin/sh\nexit 9\n', 0o755)
+        self.assert_rejected_without_changes(
+            root, archive, 'Unknown /usr/bin/e5-sms-notify')
 
     def test_stage_checks_elf_interpreter_and_transitive_libraries(self):
         self.assertTrue(SYMLINKS_SUPPORTED)

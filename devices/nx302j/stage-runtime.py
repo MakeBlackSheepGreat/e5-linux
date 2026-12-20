@@ -38,6 +38,11 @@ ROOT_MANIFEST = 'opt/nx-e5/native.sha256'
 SHARE_PATH = 'usr/share/e5-infoscreen'
 SHARE_TARGET = '/opt/nx-e5/upstream'
 UPSTREAM_PATH = 'opt/nx-e5/upstream'
+SMS_NOTIFY_LINK = 'usr/bin/e5-sms-notify'
+SMS_NOTIFY_TARGET = '/usr/libexec/e5-sms-notify'
+LEGACY_SMS_NOTIFY_SHA256 = (
+    '3328a31fdbb2db7ddb56071240af9b335d1fc09e08f96236caf3b683bfc8e536'
+)
 HTTP_ENABLE_FLAG = 'opt/nx-e5/upstream-http.enabled'
 LEGACY_SHARE_BACKUP = 'opt/nx-e5/legacy/usr-share-e5-infoscreen'
 PHONE_LINK = 'opt/nx-e5/upstream/www/plugins/phone'
@@ -55,6 +60,7 @@ UPSTREAM_E5_EXECUTABLES = (
     'usr/libexec/e5-sms',
     'usr/libexec/e5-sms-receive',
     'usr/libexec/e5-sms-send',
+    'usr/libexec/e5-sms-notify',
 )
 UPSTREAM_E5_FILES = (
     'usr/lib/e5/sms_pdu.py',
@@ -845,6 +851,29 @@ def _plan_symlink(root, rel, target, is_directory, create_dirs, created, kept):
     return True
 
 
+def _plan_sms_notify_link(root, create_dirs):
+    _check_parent_dirs(root, SMS_NOTIFY_LINK, create_dirs)
+    path = root.joinpath(*SMS_NOTIFY_LINK.split('/'))
+    if not os.path.lexists(path):
+        return ('create', None)
+    if os.path.islink(path):
+        actual = os.readlink(path)
+        if actual != SMS_NOTIFY_TARGET:
+            raise ValueError(
+                'Unexpected symlink target at /' + SMS_NOTIFY_LINK + ': ' + actual
+            )
+        return ('kept', None)
+    current = os.lstat(path)
+    if not stat.S_ISREG(current.st_mode):
+        raise ValueError('Unexpected /usr/bin/e5-sms-notify target')
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != LEGACY_SMS_NOTIFY_SHA256:
+        raise ValueError(
+            'Unknown /usr/bin/e5-sms-notify; refusing replacement: ' + digest
+        )
+    return ('replace', path)
+
+
 def _plan_share_link(root, create_dirs):
     _check_parent_dirs(root, SHARE_PATH, create_dirs)
     _check_directory_chain(root, UPSTREAM_PATH, create_dirs)
@@ -1128,6 +1157,7 @@ def _verify_root(root, package=None):
                          + HTTP_ENABLE_FLAG)
 
     _verify_symlink(root, SHARE_PATH, SHARE_TARGET)
+    _verify_symlink(root, SMS_NOTIFY_LINK, SMS_NOTIFY_TARGET)
     if os.path.lexists(root.joinpath(*LEGACY_GRAPHICS_LINK.split('/'))):
         raise ValueError('Legacy graphics autostart remains: /'
                          + LEGACY_GRAPHICS_LINK)
@@ -1237,6 +1267,9 @@ def stage(root, archive=DEFAULT_ARCHIVE):
         unchanged.append(HTTP_ENABLE_FLAG)
 
     share_action = _plan_share_link(root_path, create_dirs)
+    sms_notify_action, sms_notify_path = _plan_sms_notify_link(
+        root_path, create_dirs
+    )
     links_created = []
     links_kept = []
     if _builtin_app_present(root_path, package, 'phone'):
@@ -1284,6 +1317,12 @@ def stage(root, archive=DEFAULT_ARCHIVE):
             transaction.symlink(
                 root_path.joinpath(*SHARE_PATH.split('/')),
                 share_action[2], share_action[3])
+        if sms_notify_action == 'replace':
+            transaction.remove_file(sms_notify_path)
+        if sms_notify_action in ('create', 'replace'):
+            transaction.symlink(
+                root_path.joinpath(*SMS_NOTIFY_LINK.split('/')),
+                SMS_NOTIFY_TARGET, False)
         for rel, target, is_directory in links_created + rc_created:
             transaction.symlink(
                 root_path.joinpath(*rel.split('/')), target, is_directory)
