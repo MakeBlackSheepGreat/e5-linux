@@ -92,30 +92,24 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(result["available"])
         self.assertTrue(result["value"])
-        self.assertEqual(result["backend"], "mu300-charge")
+        self.assertEqual(result["backend"], "e5-charge")
         self.assertEqual(result["item"]["id"], MODULE.SETTING_ID)
         self.assertEqual(result["item"]["label"], "充电·插电自动启动")
-        self.assertEqual([call[1] for call in rpc.calls], ["get", "get"])
+        self.assertEqual([call[1] for call in rpc.calls], ["get"])
 
-    def test_read_falls_back_when_one_object_is_missing(self):
-        rpc = FakeRpc(missing=("mu300-charge",))
+    def test_only_e5_charge_is_queried(self):
+        rpc = FakeRpc(missing=("e5-charge",))
         result = self.make(rpc).read()
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["backend"], "e5-charge")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "screen_power_unavailable")
+        self.assertEqual([call[0] for call in rpc.calls], ["e5-charge"])
 
-    def test_conflicting_sources_never_authorize_a_write(self):
-        rpc = FakeRpc()
-        rpc.reports["e5-charge"]["power_on"] = True
-        result = self.make(rpc).read()
-        self.assertEqual(result["error"], "screen_power_source_conflict")
-        self.assertEqual([call[1] for call in rpc.calls], ["get", "get"])
-
-    def test_invalid_source_never_falls_back_to_valid_source(self):
+    def test_invalid_policy_never_authorizes_a_write(self):
         rpc = FakeRpc()
         rpc.reports["e5-charge"]["start"] = 0
         result = self.make(rpc).read()
         self.assertEqual(result["error"], "screen_power_policy_invalid")
-        self.assertEqual([call[1] for call in rpc.calls], ["get", "get"])
+        self.assertEqual([call[1] for call in rpc.calls], ["get"])
 
     def test_missing_boot_gate_is_readable_and_write_fails_closed(self):
         rpc = FakeRpc()
@@ -127,7 +121,7 @@ class AdapterTests(unittest.TestCase):
         write = control.write(True)
         self.assertFalse(write["ok"])
         self.assertEqual(write["error"], "screen_power_boot_gate_missing")
-        self.assertEqual([call[1] for call in rpc.calls], ["get", "get", "get", "get"])
+        self.assertEqual([call[1] for call in rpc.calls], ["get", "get"])
 
     def test_write_sends_full_snapshot_and_reads_back(self):
         rpc = FakeRpc()
@@ -138,13 +132,13 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(result["readback"]["nx_gate"])
         configure = [call for call in rpc.calls if call[1] == "configure"]
         self.assertEqual(configure, [(
-            "mu300-charge",
+            "e5-charge",
             "configure",
             {"enabled": 1, "start": 70, "stop": 80, "power_on": 1},
         )])
-        self.assertEqual(rpc.reports["mu300-charge"]["enabled"], True)
-        self.assertEqual(rpc.reports["mu300-charge"]["start"], 70)
-        self.assertEqual(rpc.reports["mu300-charge"]["stop"], 80)
+        self.assertEqual(rpc.reports["e5-charge"]["enabled"], True)
+        self.assertEqual(rpc.reports["e5-charge"]["start"], 70)
+        self.assertEqual(rpc.reports["e5-charge"]["stop"], 80)
 
     def test_same_value_is_a_noop(self):
         rpc = FakeRpc(reply(power_on=True))
@@ -184,8 +178,8 @@ class AdapterTests(unittest.TestCase):
         self.assertFalse(result["rollback"]["readback"]["power_on"])
         self.assertFalse(result["rollback"]["readback"]["nx_gate"])
         self.assertEqual(restored, [False])
-        self.assertEqual(rpc.reports["mu300-charge"]["start"], 70)
-        self.assertEqual(rpc.reports["mu300-charge"]["stop"], 80)
+        self.assertEqual(rpc.reports["e5-charge"]["start"], 70)
+        self.assertEqual(rpc.reports["e5-charge"]["stop"], 80)
 
     def test_transport_failure_rolls_back(self):
         def configure(report, payload, calls):
@@ -200,7 +194,7 @@ class AdapterTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "screen_power_write_failed")
         self.assertTrue(result["rollback"]["ok"])
-        self.assertFalse(rpc.reports["mu300-charge"]["power_on"])
+        self.assertFalse(rpc.reports["e5-charge"]["power_on"])
 
     def test_readback_mismatch_rolls_back(self):
         def configure(report, payload, calls):
@@ -215,7 +209,7 @@ class AdapterTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "screen_power_readback_mismatch")
         self.assertTrue(result["rollback"]["ok"])
-        self.assertFalse(rpc.reports["mu300-charge"]["power_on"])
+        self.assertFalse(rpc.reports["e5-charge"]["power_on"])
 
     def test_rollback_failure_is_reported_without_hiding_original_error(self):
         def configure(report, payload, calls):
@@ -267,7 +261,6 @@ class AdapterTests(unittest.TestCase):
         rpc = FakeRpc()
         adapter = self.make(rpc)
         for item_id in ("charge_auto_start", "power_on"):
-            rpc.reports["mu300-charge"]["power_on"] = False
             rpc.reports["e5-charge"]["power_on"] = False
             with self.subTest(item_id=item_id):
                 status, payload = MODULE.post_settings(
@@ -292,12 +285,12 @@ class UbusTransportTests(unittest.TestCase):
             )
 
         rpc = MODULE.UbusChargeRpc(ubus="/usr/bin/ubus", timeout=2, runner=runner)
-        result = rpc.call("mu300-charge", "get", {"unused": True})
+        result = rpc.call("e5-charge", "get", {"unused": True})
         self.assertTrue(result["ok"])
         command, options = calls[0]
         self.assertEqual(
             command,
-            ["/usr/bin/ubus", "-t", "2", "call", "mu300-charge", "get"],
+            ["/usr/bin/ubus", "-t", "2", "call", "e5-charge", "get"],
         )
         self.assertEqual(options["input"], b'{"unused":true}')
         self.assertEqual(options["timeout"], 2)
@@ -317,7 +310,7 @@ class UbusTransportTests(unittest.TestCase):
                     )
                 )
                 with self.assertRaises(MODULE.RpcCommandError):
-                    rpc.call("mu300-charge", "get", {})
+                    rpc.call("e5-charge", "get", {})
 
 
 if __name__ == "__main__":

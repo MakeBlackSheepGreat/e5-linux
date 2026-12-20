@@ -8,7 +8,8 @@
 ## 结论
 
 当前实机可以正常读取 BQ256xx、SC27xx FGU 和 `gpio-keys` 的
-`KEY_POWER`。`mu300-charge` 与 `e5-charge` 返回一致，配置为
+`KEY_POWER`。迁移目标以原生 `e5-charge` 为唯一策略，`mu300-charge` 仅作为
+对象名兼容别名。实机只读快照中的充电配置为
 `enabled=1,start=70,stop=80,power_on=0`，`nx_gate` 未设置。
 
 当前唯一让屏幕合同失败的运行时条件是
@@ -44,11 +45,11 @@ NX302J 保留上游的模式识别、充电在线检测、`KEY_POWER` 识别和 
 | 类型 | JSON boolean |
 | 可写前置 | `/etc/rc.d/S08nx-charge-mode` 是可执行文件或有效链接 |
 | 写入方式 | 读取 `enabled/start/stop/power_on` 后提交完整 `configure` |
-| 成功条件 | 双 RPC 回读目标 `power_on`，且 `nx_gate=true` |
+| 成功条件 | 从 `e5-charge.get` 回读目标 `power_on`，且 `nx_gate=true` |
 | 失败处理 | 恢复原阈值、原 `power_on` 和原 `nx_gate` |
 
 候选策略在门控存在且 `power_on` 发生变化时写入
-`mu300-charge.main.power_on` 和 `mu300-charge.main.nx_gate=1`。门控不存在
+`e5-charge.main.power_on` 和 `e5-charge.main.nx_gate=1`。门控不存在
 时返回 `charge_unavailable`，不保存假成功。
 
 ## 候选内容
@@ -56,24 +57,25 @@ NX302J 保留上游的模式识别、充电在线检测、`KEY_POWER` 识别和 
 | 目标路径 | 类型/模式 | SHA256 |
 |---|---|---|
 | `opt/nx-e5/nx-charge-mode.py` | `0755` | `951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0` |
-| `opt/nx-e5/nx-charge.uc` | `0644` | `27a3827cc9716fdec886e180454d3f654e28b8fb1ec44971ad4456341e4ccf3a` |
-| `etc/init.d/nx-charge-mode` | `0755` | `361dbe9017623d3d9d51d4dcefded7d197bdf8b2fdbb5a56fc0251f9820f2a56` |
+| `opt/nx-e5/nx-charge.uc` | `0644` | `a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c` |
+| `usr/libexec/e5-charge-core.uc` | `0644` | `d456b9913cf87c68ad97d0e83fa263fee301e92c2c7d222892e83975f76fa7c8` |
+| `etc/init.d/nx-charge-mode` | `0755` | `ef81ae67fb8c5cb9c68d1fedebf851aa8c87e01a46ef248e32cd8c8c5b136558` |
 | `etc/rc.d/S08nx-charge-mode` | 链接到 `../init.d/nx-charge-mode` | 链接 |
 
 生成器为 `build_candidate.py`，输出位于 `candidate/`。生成器固定上述输入
 摘要，上游源码变化后要求人工重新审查并更新固定值。
 
-`candidate/uci/mu300-charge.baseline` 是本轮只读实机配置快照。
-`candidate/uci/mu300-charge.activation` 只演示安装后的最小差异，实际安装器
-不会覆盖整份配置，只会添加或更新 `mu300-charge.main.nx_gate=1`，并保留
+`candidate/uci/e5-charge.baseline` 是本轮只读配置快照。
+`candidate/uci/e5-charge.activation` 只演示安装后的最小差异，实际安装器
+不会覆盖整份配置，只会添加或更新 `e5-charge.main.nx_gate=1`，并保留
 `enabled/start/stop/paused/full_once/power_on`。
 
 ## 事务安装与回滚
 
 `install_candidate.py` 只允许修改以下范围。
 
-- 四个候选目标文件。
-- `/etc/config/mu300-charge` 中的 `main.nx_gate` 一项。
+- 五个候选文件或链接（模式脚本、兼容 CLI、原生策略模块、门控 init 与 rc 链接）。
+- `/etc/config/e5-charge` 中的 `main.nx_gate` 一项。
 - `etc/nx-cx-screen/charge-boot-gate-*` 下的本次备份。
 
 安装流程先执行设备、启动参数、运行依赖、BQ256xx、FGU、`KEY_POWER` 和
@@ -101,9 +103,9 @@ python3 install_candidate.py --candidate candidate --root / \
 4. BQ256xx 的 `type` 必须为 `USB`，`online` 必须可读，SC27xx FGU 的
    `type` 必须为 `Battery`，容量必须可读。
 5. 至少一个输入设备声明 Linux bitmap 的 `KEY_POWER=116`。
-6. 当前 `mu300-charge` UCI 必须可通过策略校验，安装器保持所有既有选项。
+6. 当前 `e5-charge` UCI 必须可通过策略校验，安装器保持所有既有选项。
 7. 先运行 `--dry-run`，确认目标设备身份、待改路径和 UCI 差异。
-8. 部署后记录启动 ID、文件摘要、权限、链接目标、UCI 和双 RPC 回读。
+8. 部署后记录启动 ID、文件摘要、权限、链接目标、UCI 和 `e5-charge.get` 回读。
 9. 充电模式、长按 1.5 秒、25 秒上限、拔线、开机顺序和自动回退必须另开
    重启级窗口验收。
 
@@ -154,9 +156,9 @@ python -B -X utf8 -m unittest discover `
 |---|---:|
 | `charge-boot-gate` | 24/24 |
 | `charge-rpc` | 23/23 |
-| `screen-power-control` | 16/16 |
+| `screen-power-control` | 15/15 |
 | `screen-settings-contract` | 37/37 |
-| `tools/nx-display/test_nx_charger_boot.py` | 3/3 |
+| `tools/nx-display/test_nx_charger_boot.py` | 4/4 |
 | `tools/nx-display/test_nx_charge_main.py` | 12/12 |
 | `tools/nx-display/test_nx_charge_ui.py` | 9/9 |
 

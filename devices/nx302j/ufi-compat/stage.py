@@ -54,8 +54,8 @@ TEMPLATE_SHA256 = {
     "nx-ufi-bridge.uc": "9f2bfeb7147f19f79175fbd834ee23b3bf6ee49f33266f25b23464a58a39621d",
     "nx_ufi.py": "b88d644703449483c3d3cdcbb4d3c5546d796a6fad3b27c18d2c0bcd0edb9bbc",
     "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
-    "ufi-device.uc": "af4abc23e1647a4b169845a69669afdddf61b2fac98cc03f336935301a2cc7c3",
-    "nx_ufi_device.py": "b43b6a4e5264121978141603e0fc9f45df528a26f2b83eeefd6c68150e55284e",
+    "ufi-device.uc": "c66ac78b16e3f31b8489d832ea0c1a606ca98cdf9b9a9661b01e6ac902e4642d",
+    "nx_ufi_device.py": "9207e2f1981c222fbf0488c92cad802115dfaf5322285889d5748c5b1abe2737",
 }
 
 IMPORT_ANCHOR = "from ..uifields import UiFields, qr_placeholder_svg\n"

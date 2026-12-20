@@ -24,6 +24,7 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
     root = root.resolve()
     nx_upstream = _read(root / "tools/nx-display/nxupstream.py")
     nx_api = _read(root / "tools/nx-display/nx-api.uc")
+    nx_charge_ui = _read(root / "tools/nx-display/nx-charge-ui.uc")
     app_js = _read(root / "e5-linux/devices/common/infoscreen/base/app.js")
     mobile_js = _read(root / "e5-linux/devices/common/infoscreen/mobile.js")
     charge = (
@@ -53,7 +54,11 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
 
     charge_backend = _contains_all(
         charge,
-        ("exists(data, 'power_on')", "charge_readback_failed", "charge_busy"),
+        (
+            "e5-charge-core.uc",
+            "e5-charge.lock",
+            "charge_busy",
+        ),
     )
     # The audited charge code reads back UCI values but has no restore path
     # after store/apply/readback failure.
@@ -134,7 +139,8 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
     )
     usb_screen_bridge = "mu300dash" in nx_api and "usb_set" in nx_upstream
     charge_screen_bridge = (
-        "mu300-charge" in nx_api
+        "e5-charge" in nx_charge_ui
+        and "nx-charge-ui.uc" in nx_api
         and "power_on" in nx_upstream
         and "settings/charge" in nx_upstream
     )
@@ -169,7 +175,8 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
             "backend-normalized" if charge_backend else "missing",
             "transactional" if charge_has_restore else "not-proven",
             "charge-rpc accepts optional configure.power_on, validates it and reads UCI back; "
-            "the audited code has no rollback after store/readback failure and no screen route to this RPC",
+            "nx-api routes settings/charge through nx-charge-ui to the single e5-charge controller; "
+            "the audited backend has no rollback after store/readback failure",
         ),
         row(
             "system.default_boot",

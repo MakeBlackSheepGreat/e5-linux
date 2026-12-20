@@ -21,7 +21,7 @@ MAX_RESPONSE_BYTES = 512 * 1024
 
 _ROLES = frozenset(("auto", "device", "host"))
 _CURRENT_ROLES = frozenset(("auto", "device", "host", "none"))
-_CHARGE_SOURCES = frozenset(("mu300-charge", "e5-charge", "unavailable"))
+_CHARGE_SOURCES = frozenset(("e5-charge", "unavailable"))
 _SELINUX = frozenset(("Enforcing", "Permissive", "Disabled"))
 _BOOT_TARGETS = frozenset(("openwrt", "android", "unknown"))
 _BOOT_INTENTS = frozenset(("linux", "android", ""))
@@ -367,6 +367,12 @@ def _validate_snapshot(data: Any) -> Dict[str, Any]:
             raise _fail_format()
 
     sources = _require_dict(data.get("sources"))
+    if not isinstance(sources.get("e5-charge"), dict):
+        raise _fail_format()
+    if not isinstance(sources.get("mu300-charge"), dict):
+        raise _fail_format()
+    if sources["mu300-charge"] != sources["e5-charge"]:
+        raise _fail_format()
     for name in ("mu300-charge", "e5-charge", "usb-compat", "nx-boot",
                  "hotspot-owner", "selinux", "storage", "device"):
         source = _require_dict(sources.get(name))

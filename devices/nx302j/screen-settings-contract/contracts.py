@@ -88,7 +88,7 @@ CONTRACTS: dict[str, ControlContract] = {
         ),
         recovery_paths=("enabled", "start", "stop", "power_on", "nx_gate"),
         backend_owner="charge-rpc",
-        backend_operation="mu300-charge.configure {enabled,start,stop,power_on}",
+        backend_operation="e5-charge.configure {enabled,start,stop,power_on}",
     ),
     "system.default_boot": ControlContract(
         key="system.default_boot",

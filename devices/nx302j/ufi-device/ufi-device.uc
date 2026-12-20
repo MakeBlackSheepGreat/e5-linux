@@ -18,7 +18,6 @@ const HOTSPOT_SOURCE = 'nx-hotspot.snapshot';
 
 const ALLOWED_UBUS = {
 	'e5-charge': { get: true },
-	'mu300-charge': { get: true },
 	'mu300dash': { usb_get: true },
 	'nxboot': { status: true }
 };
@@ -353,18 +352,6 @@ function readChargeSource(object, errors) {
 	if (!normalized.valid)
 		addProblem(errors, object, normalized.record.error, normalized.record.detail);
 	return normalized;
-}
-
-function chargeCommonMismatch(left, right) {
-	let fields = ['available', 'capacity', 'current_ma', 'status', 'online',
-	              'stopped', 'enabled', 'power_on', 'start', 'stop', 'full_once'];
-	let mismatches = [];
-	for (let offset = 0; offset < length(fields); offset++) {
-		let field = fields[offset];
-		if (left[field] !== right[field])
-			push(mismatches, field);
-	}
-	return mismatches;
 }
 
 function normalizeUsbLink(raw) {
@@ -1435,27 +1422,16 @@ function buildSnapshot() {
 	let errors = [];
 	let sources = {};
 
-	let muCharge = readChargeSource('mu300-charge', errors);
 	let e5Charge = readChargeSource('e5-charge', errors);
-	sources['mu300-charge'] = muCharge.record;
 	sources['e5-charge'] = e5Charge.record;
+	// Keep the old source key as a record-only alias for older consumers.
+	sources['mu300-charge'] = e5Charge.record;
 
 	let charge = null;
-	if (muCharge.valid)
-		charge = muCharge.value;
-	else if (e5Charge.valid)
+	if (e5Charge.valid)
 		charge = e5Charge.value;
 	else
-		charge = unavailableCharge('charge_unavailable', '两个充电状态来源均不可用');
-
-	if (muCharge.valid && e5Charge.valid) {
-		let mismatches = chargeCommonMismatch(muCharge.value, e5Charge.value);
-		if (length(mismatches)) {
-			charge.source_conflict = true;
-			addProblem(errors, 'charge', 'charge_source_mismatch',
-			           'e5-charge 与 mu300-charge 状态不一致');
-		}
-	}
+		charge = unavailableCharge('charge_unavailable', 'e5-charge 状态来源不可用');
 	charge.limit = {
 		enabled:charge.enabled,
 		stopped:charge.stopped,

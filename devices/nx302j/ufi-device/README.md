@@ -171,7 +171,7 @@ Node 夹具也可手工执行 `ufi-device.uc`。场景 JSON 可设置 `root`、`
 
 `ufi-compat/stage.py` 的 `TEMPLATE_SHA256` 已同步以下 LF 归一化模板哈希，`stage._template` 对两份模板的只读核对均通过。本次没有修改该文件，后续若再改聚合器或适配器，必须由父级重新同步哈希，否则 staging 会以 `unknown template sha256` 拒绝：
 
-- `ufi-device.uc`：`af4abc23e1647a4b169845a69669afdddf61b2fac98cc03f336935301a2cc7c3`
+- `ufi-device.uc`：`c66ac78b16e3f31b8489d832ea0c1a606ca98cdf9b9a9661b01e6ac902e4642d`
 - `nx_ufi_device.py`：`b43b6a4e5264121978141603e0fc9f45df528a26f2b83eeefd6c68150e55284e`
 
 其余部署依赖：

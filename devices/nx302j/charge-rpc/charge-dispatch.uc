@@ -2,8 +2,8 @@
 'use strict';
 const fs = require('fs');
 const methods = /* METHODS */{};
-const POLICY = '/opt/nx-e5/nx-charge.uc';
-const LOCK = '/run/mu300-charge.lock';
+const CLI = '/usr/libexec/e5-charge-cli.uc';
+const LOCK = '/run/e5-charge.lock';
 
 function reply(value) { print(sprintf('%J\n', value)); }
 
@@ -49,11 +49,11 @@ function dispatch() {
     else if (action == 'pause') command = 'set paused 1';
     else if (action == 'resume') command = 'set paused 0';
     else die('charge_invalid');
-    // Reads never take the writer lock. Upstream e5 and mu300 both allow get
-    // while another process is applying a charge setting.
+    // Reads do not need the writer lock. The controller itself owns all
+    // policy and hardware transitions.
     let locked = action != 'get';
     let p = fs.popen((locked ? '/usr/bin/flock -n ' + LOCK + ' ' : '') +
-        '/usr/bin/ucode ' + POLICY + ' ' + command, 'r');
+        '/usr/bin/ucode ' + CLI + ' ' + command, 'r');
     if (!p) return {ok:false, error:'charge_unavailable'};
     let output = p.read('all'), code = p.close();
     if (!output)
@@ -67,8 +67,7 @@ function dispatch() {
 try {
     reply(dispatch());
 } catch (e) {
-    let message = '' + (e?.message || e || '');
+    let message = '' + (e?.message || e);
     let found = match(message, /^(charge_invalid|charge_threshold_order|charge_unavailable)$/);
-    let code = (found && found[0]) || 'charge_invalid';
-    reply({ok:false, error:code});
+    reply({ok:false, error:(found && found[0]) || 'charge_invalid'});
 }

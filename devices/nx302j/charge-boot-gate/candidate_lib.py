@@ -14,7 +14,7 @@ from typing import Any
 
 PROFILE = "nx302j"
 SCHEMA = "nx302j-charge-boot-gate-candidate-v1"
-UCI_PACKAGE = "mu300-charge"
+UCI_PACKAGE = "e5-charge"
 UCI_SECTION = "main"
 UCI_OPTION = "nx_gate"
 UCI_VALUE = "1"
@@ -24,6 +24,7 @@ REQUIRED_PATHS = frozenset(
         "etc/rc.d/S08nx-charge-mode",
         "opt/nx-e5/nx-charge-mode.py",
         "opt/nx-e5/nx-charge.uc",
+        "usr/libexec/e5-charge-core.uc",
     }
 )
 PRESERVED_OPTIONS = ("enabled", "start", "stop", "paused", "full_once", "power_on")
@@ -117,7 +118,7 @@ def parse_uci_main(text: str) -> dict[str, str]:
             group for group in match.groups()[1:] if group is not None
         )
         if key in options:
-            raise CandidateError(f"duplicate mu300-charge.main.{key}")
+            raise CandidateError(f"duplicate e5-charge.main.{key}")
         options[key] = value
     return options
 
@@ -125,12 +126,12 @@ def parse_uci_main(text: str) -> dict[str, str]:
 def validate_baseline_options(options: dict[str, str]) -> None:
     for key in ("enabled", "start", "stop", "power_on"):
         if key not in options:
-            raise CandidateError(f"mu300-charge.main.{key} is missing")
+            raise CandidateError(f"e5-charge.main.{key} is missing")
     for key in ("enabled", "paused", "full_once", "power_on", UCI_OPTION):
         if key in options and options[key] not in ("0", "1"):
-            raise CandidateError(f"mu300-charge.main.{key} is not 0 or 1")
+            raise CandidateError(f"e5-charge.main.{key} is not 0 or 1")
     if options["enabled"] not in ("0", "1"):
-        raise CandidateError("mu300-charge.main.enabled is not 0 or 1")
+        raise CandidateError("e5-charge.main.enabled is not 0 or 1")
     try:
         start = int(options["start"])
         stop = int(options["stop"])

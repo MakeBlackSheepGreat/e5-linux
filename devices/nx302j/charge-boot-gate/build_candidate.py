@@ -40,22 +40,21 @@ from candidate_lib import (  # noqa: E402
 
 PINNED = {
     "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
-    "init": "361dbe9017623d3d9d51d4dcefded7d197bdf8b2fdbb5a56fc0251f9820f2a56",
-    "raw_policy": "e80c14c129e3914cb28401e9076e1ca1f9920f8f4c6fd7c54b15bf4622189860",
-    "patched_policy": "27a3827cc9716fdec886e180454d3f654e28b8fb1ec44971ad4456341e4ccf3a",
-    "uci_baseline": "50f99c68cc8ffa8e0606e3ef75e0217c2b104b37c02b6b75beeac71e125f7921",
+    "init": "ef81ae67fb8c5cb9c68d1fedebf851aa8c87e01a46ef248e32cd8c8c5b136558",
+    "raw_policy": "d456b9913cf87c68ad97d0e83fa263fee301e92c2c7d222892e83975f76fa7c8",
+    "patched_policy": "d456b9913cf87c68ad97d0e83fa263fee301e92c2c7d222892e83975f76fa7c8",
+    "cli": "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
+    "uci_baseline": "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112",
 }
 
 OBSERVED_UCI = (
-    "\n"
     "config charge 'main'\n"
-    "\toption enabled '1'\n"
-    "\toption start '70'\n"
-    "\toption stop '80'\n"
-    "\toption paused '0'\n"
-    "\toption full_once '0'\n"
     "\toption power_on '0'\n"
-    "\n"
+    "\toption enabled '1'\n"
+    "\toption stop '80'\n"
+    "\toption start '70'\n"
+    "\toption full_once '0'\n"
+    "\toption paused '0'\n"
 )
 
 
@@ -97,14 +96,16 @@ def build(candidate_dir: Path) -> dict:
     init = (NATIVE_DIR / "nx-charge-mode.init").read_bytes()
     raw_policy = native["charge_policy"]()
     patched_policy = charge_rpc["render_policy"](raw_policy)
+    cli = native["charge_cli"]()
     inputs = {
         "gate": sha256_bytes(gate),
         "init": sha256_bytes(init),
         "raw_policy": sha256_bytes(raw_policy),
         "patched_policy": sha256_bytes(patched_policy),
+        "cli": sha256_bytes(cli),
         "uci_baseline": sha256_bytes(OBSERVED_UCI.encode("utf-8")),
     }
-    for name in ("gate", "init", "raw_policy", "patched_policy", "uci_baseline"):
+    for name in ("gate", "init", "raw_policy", "patched_policy", "cli", "uci_baseline"):
         if inputs[name] != PINNED[name]:
             raise ValueError(
                 f"pinned input changed for {name}: expected {PINNED[name]}, "
@@ -118,7 +119,8 @@ def build(candidate_dir: Path) -> dict:
     root.mkdir(parents=True)
     entries = [
         ("opt/nx-e5/nx-charge-mode.py", "file", gate, 0o755),
-        ("opt/nx-e5/nx-charge.uc", "file", patched_policy, 0o644),
+        ("opt/nx-e5/nx-charge.uc", "file", cli, 0o644),
+        ("usr/libexec/e5-charge-core.uc", "file", patched_policy, 0o644),
         ("etc/init.d/nx-charge-mode", "file", init, 0o755),
     ]
     files = []
@@ -151,8 +153,8 @@ def build(candidate_dir: Path) -> dict:
     activation_text = render_uci_activation(baseline_text, UCI_VALUE)
     uci_dir = candidate_dir / "uci"
     uci_dir.mkdir(parents=True)
-    (uci_dir / "mu300-charge.baseline").write_bytes(baseline_text.encode("utf-8"))
-    (uci_dir / "mu300-charge.activation").write_bytes(
+    (uci_dir / "e5-charge.baseline").write_bytes(baseline_text.encode("utf-8"))
+    (uci_dir / "e5-charge.activation").write_bytes(
         activation_text.encode("utf-8")
     )
     manifest = {
@@ -167,6 +169,10 @@ def build(candidate_dir: Path) -> dict:
                 "tools/nx-display/build_native_ui.py:charge_policy",
                 "e5-linux/devices/nx302j/charge-rpc/stage.py:render_policy",
             ],
+            "cli_adapter_from": [
+                "tools/nx-display/nx-charge-main.uc",
+                "e5-linux/devices/nx302j/charge-rpc/stage.py:_render_cli",
+            ],
             "sha256": inputs,
         },
         "files": files,
@@ -176,10 +182,10 @@ def build(candidate_dir: Path) -> dict:
             "option": UCI_OPTION,
             "value": UCI_VALUE,
             "observed_baseline": str(
-                Path("uci") / "mu300-charge.baseline"
+                Path("uci") / "e5-charge.baseline"
             ).replace("\\", "/"),
             "activation_preview": str(
-                Path("uci") / "mu300-charge.activation"
+                Path("uci") / "e5-charge.activation"
             ).replace("\\", "/"),
             "preserve": [
                 "enabled",

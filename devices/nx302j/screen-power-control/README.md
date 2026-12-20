@@ -1,8 +1,8 @@
 # NX302J 屏幕“充电·插电自动启动”后端适配
 
-本目录只提供屏幕设置项的后端增量，复用现有 `mu300-charge`、
-`e5-charge` RPC 与启动门控 `/etc/rc.d/S08nx-charge-mode`。本目录没有修改
-`tools/nx-display/`、`charge-rpc/`、主 staging、启动控制或设备文件。
+本目录只提供屏幕设置项的后端增量，复用原生 `e5-charge` RPC 与启动门控
+`/etc/rc.d/S08nx-charge-mode`。`mu300-charge` 仅作为外部对象名兼容别名，
+本模块默认只查询和写入 `e5-charge`。
 
 ## 合同
 
@@ -16,21 +16,20 @@
 | 标签 | `充电·插电自动启动` |
 | 语义 | 充电启动时跳过等待，直接进入正常系统 |
 
-读取时同时查询 `mu300-charge.get` 与 `e5-charge.get`。两个对象都存在时必须
-返回一致的充电阈值、`power_on` 和 `nx_gate`。单一对象缺失时可以继续使用
-另一个对象，两个对象冲突时停止，不执行写入。
+读取时只查询 `e5-charge.get`。模块要求返回合法的充电阈值、`power_on`、
+`nx_gate`、`supported` 和 `available`，字段缺失或类型错误时失败关闭。
 
 写入前重新读取 `enabled/start/stop/power_on`，再通过
-`mu300-charge.configure` 或 `e5-charge.configure` 原样提交当前阈值和目标
+`e5-charge.configure` 原样提交当前阈值和目标
 `power_on`。该字段沿用 `charge-rpc` 的规则：值发生变化时写入
 `power_on` 并认领 `nx_gate=1`。
 
-写入后通过两个 RPC 回读。任一项不一致时执行失败回滚：
+写入后通过 `e5-charge.get` 回读。任一项不一致时执行失败回滚：
 
 1. 以原 `enabled/start/stop/power_on` 再次调用同一 `configure`。
-2. 通过 `uci set mu300-charge.main.nx_gate=0|1` 和 `uci commit
-   mu300-charge` 恢复 `configure` 没有直接暴露的原启动门控归属。
-3. 再次双源回读，要求字段、目标值和 `nx_gate` 全部恢复。
+2. 通过 `uci set e5-charge.main.nx_gate=0|1` 和 `uci commit
+   e5-charge` 恢复 `configure` 没有直接暴露的原启动门控归属。
+3. 再次通过 `e5-charge.get` 回读，要求字段、目标值和 `nx_gate` 全部恢复。
 
 回滚结果单独放在 `rollback` 中。原始错误保留在顶层 `error`，回滚失败不会
 被覆盖。
@@ -47,9 +46,9 @@
 |---|---|
 | `screen_power_invalid` | POST 字段或布尔类型无效 |
 | `screen_power_unsupported` | 当前 RPC 策略不支持该板型 |
-| `screen_power_unavailable` | 两个充电 RPC 都不可用 |
+| `screen_power_unavailable` | `e5-charge` 不可用 |
 | `screen_power_boot_gate_missing` | 启动门控缺失，写入失败关闭 |
-| `screen_power_source_conflict` | `mu300-charge` 与 `e5-charge` 状态冲突 |
+| `screen_power_source_conflict` | 配置多个兼容对象时返回状态不一致（默认不启用） |
 | `screen_power_policy_invalid` | 阈值、布尔字段或状态类型不符合合同 |
 | `screen_power_write_failed` | RPC 异常或结果不是合法成功对象 |
 | `screen_power_readback_failed` | 写入后无法读取 |
@@ -124,14 +123,14 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/screen-power-c
 | `boot_id` | `26b05348-7e51-49d7-9f9a-f196e75a1a30` |
 | 内核 | `6.18.54-nx302j-lts3` |
 | `/etc/rc.d/S08nx-charge-mode` | 不存在 |
-| UCI `mu300-charge.main.power_on` | `0` |
-| UCI `mu300-charge.main.nx_gate` | 未设置 |
+| UCI `e5-charge.main.power_on` | `0` |
+| UCI `e5-charge.main.nx_gate` | 未设置 |
 | RPC `power_on` | `false` |
 | RPC `nx_gate` | `false` |
 | RPC 阈值 | `70/80` |
 | 电池 | `92%`，`Not charging`，`stopped=true`，原因 `limit` |
 
-`e5-charge.get` 与 `mu300-charge.get` 返回一致。该只读检查没有执行写入、
+`e5-charge.get` 与兼容对象 `mu300-charge.get` 返回一致。该只读检查没有执行写入、
 重启或服务重载。
 
 ## 剩余风险
@@ -147,4 +146,5 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/screen-power-c
 - `charge-rpc` 没有暴露清除 `nx_gate` 的 configure 字段，因此故障回滚使用
   受限 UCI 写入恢复归属。必须保留该写入的两步回读，不能把 `configure`
   成功响应当成完整持久化成功。
-- 本次没有生成候选包、修改 `build_native_ui.py`、部署、重载服务或提交。
+- 本次未部署、未重载设备服务、未提交代码；候选包与离线测试见
+  `charge-boot-gate/` 和 `charge-rpc/`。

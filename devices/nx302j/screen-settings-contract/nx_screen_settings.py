@@ -1168,7 +1168,7 @@ class ScreenSettingsAdapter:
         rpc = getattr(power, "rpc", None)
         if rpc is not None and hasattr(rpc, "call"):
             try:
-                value = rpc.call("mu300-charge", "get", {})
+                value = rpc.call("e5-charge", "get", {})
                 if isinstance(value, dict):
                     raw = value
             except Exception:

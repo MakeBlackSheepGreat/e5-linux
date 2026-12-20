@@ -230,11 +230,19 @@ DF_OUTPUT = (
 
 
 def default_scenario(root: Path, trace_file: Path | None = None):
+    e5 = make_e5_charge(
+        supported=True,
+        paused=False,
+        reason="limit",
+        pending=False,
+        nx_gate=True,
+        charge_type="N/A",
+    )
     scenario = {
         "root": root.as_posix(),
         "ubus": {
             "mu300-charge.get": {"stdout": make_charge()},
-            "e5-charge.get": {"stdout": make_e5_charge()},
+            "e5-charge.get": {"stdout": e5},
             "mu300dash.usb_get": {"stdout": make_usb()},
             "nxboot.status": {"stdout": make_boot()},
         },
@@ -311,7 +319,7 @@ class AggregatorTests(unittest.TestCase):
         self.assertEqual(battery["current_ma"], 123.456)
         self.assertEqual(battery["current_uA"], 123456)
         self.assertEqual(battery["voltage_uV"], 4300000)
-        self.assertEqual(battery["source"], "mu300-charge")
+        self.assertEqual(battery["source"], "e5-charge")
 
         self.assertEqual(data["device"]["thermal"]["max_c"], 42500)
         self.assertEqual(
@@ -354,7 +362,7 @@ class AggregatorTests(unittest.TestCase):
         self.assertEqual(data["device"]["uptime_seconds"], 12345)
 
         charge = data["charge"]
-        self.assertEqual(charge["source"], "mu300-charge")
+        self.assertEqual(charge["source"], "e5-charge")
         self.assertIs(charge["source_ok"], True)
         self.assertIs(charge["source_conflict"], False)
         self.assertIs(charge["available"], True)
@@ -461,8 +469,10 @@ class AggregatorTests(unittest.TestCase):
                 "WiFiModuleSwitch": "1",
             },
         )
-        self.assertIs(data["sources"]["mu300-charge"]["ok"], True)
         self.assertIs(data["sources"]["e5-charge"]["ok"], True)
+        self.assertEqual(
+            data["sources"]["mu300-charge"], data["sources"]["e5-charge"]
+        )
         self.assertIs(data["sources"]["usb-compat"]["ok"], True)
         self.assertIs(data["sources"]["nx-boot"]["ok"], True)
         self.assertIs(data["sources"]["hotspot-owner"]["ok"], True)
@@ -473,7 +483,6 @@ class AggregatorTests(unittest.TestCase):
         self.assertEqual(
             trace["commands"],
             [
-                "ubus -t 4 call mu300-charge get '{}'",
                 "ubus -t 4 call e5-charge get '{}'",
                 "ubus -t 4 call mu300dash usb_get '{}'",
                 "ubus -t 4 call nxboot status '{}'",
@@ -547,20 +556,9 @@ class AggregatorTests(unittest.TestCase):
         for label, mutation in cases.items():
             with self.subTest(label=label):
                 self.scenario = default_scenario(self.root)
-                mu = mutation.get("mu")
-                if mu is not None:
-                    self.scenario["ubus"]["mu300-charge.get"]["stdout"] = mu
-                    e5_mutation = {
-                        key: mu[key]
-                        for key in (
-                            "available", "capacity", "current_ma", "status",
-                            "online", "enabled", "start", "stop", "power_on",
-                            "full_once", "stopped",
-                        )
-                    }
-                    self.scenario["ubus"]["e5-charge.get"]["stdout"] = make_e5_charge(
-                        **e5_mutation
-                    )
+                charge = mutation.get("mu")
+                if charge is not None:
+                    self.scenario["ubus"]["e5-charge.get"]["stdout"] = charge
                 data, _trace = self.run_snapshot()
                 if label == "limit":
                     self.assertEqual(data["charge"]["limit"]["reason"], "limit")
@@ -585,37 +583,27 @@ class AggregatorTests(unittest.TestCase):
                     self.assertEqual(data["device"]["battery"]["source"], "sysfs-fallback")
                     self.assertEqual(data["ufi"]["fields"]["battery_value"], 93)
 
-    def test_charge_falls_back_to_e5_and_reports_mismatch_or_total_failure(self):
-        self.scenario["ubus"]["mu300-charge.get"] = {"exit": 7, "stdout": ""}
+    def test_charge_uses_only_e5_and_reports_failure(self):
+        self.scenario["ubus"]["e5-charge.get"] = {"exit": 7, "stdout": ""}
         data, _trace = self.run_snapshot()
-        self.assertEqual(data["charge"]["source"], "e5-charge")
-        self.assertIs(data["charge"]["source_ok"], True)
-        self.assertIs(data["sources"]["mu300-charge"]["ok"], False)
-        self.assertEqual(data["sources"]["mu300-charge"]["error"], "ubus_timeout")
+        self.assertEqual(data["charge"]["source"], "unavailable")
+        self.assertIs(data["charge"]["source_ok"], False)
+        self.assertIs(data["sources"]["e5-charge"]["ok"], False)
+        self.assertEqual(data["sources"]["e5-charge"]["error"], "ubus_timeout")
         self.assertIn(
-            {"source": "mu300-charge", "code": "ubus_timeout"},
+            {"source": "e5-charge", "code": "ubus_timeout"},
             [{"source": item["source"], "code": item["code"]} for item in data["errors"]],
         )
         self.assertIs(data["ok"], False)
 
         self.scenario = default_scenario(self.root)
-        self.scenario["ubus"]["e5-charge.get"]["stdout"]["stop"] = 85
-        data, _trace = self.run_snapshot()
-        self.assertEqual(data["charge"]["source"], "mu300-charge")
-        self.assertEqual(data["charge"]["stop"], 80)
-        self.assertIs(data["charge"]["source_conflict"], True)
-        self.assertIn("charge_source_mismatch", [item["code"] for item in data["errors"]])
-
-        self.scenario = default_scenario(self.root)
-        self.scenario["ubus"]["mu300-charge.get"] = {"exit": 1, "stdout": ""}
-        self.scenario["ubus"]["e5-charge.get"] = {"exit": 0, "stdout": "{bad"}
+        self.scenario["ubus"]["e5-charge.get"] = {"exit": 1, "stdout": ""}
         data, _trace = self.run_snapshot()
         self.assertEqual(data["charge"]["source"], "unavailable")
         self.assertIs(data["charge"]["source_ok"], False)
         self.assertIs(data["charge"]["available"], False)
         codes = [item["code"] for item in data["errors"]]
         self.assertIn("ubus_call_failed", codes)
-        self.assertIn("invalid_json", codes)
 
     def test_usb_host_capability_roles_and_minimal_legacy_schema(self):
         host = make_usb(
@@ -828,7 +816,6 @@ class AggregatorTests(unittest.TestCase):
                 "enabled", "start", "stop", "power_on", "full_once", "stopped",
             )
         }
-        self.scenario["ubus"]["mu300-charge.get"]["stdout"] = unavailable
         self.scenario["ubus"]["e5-charge.get"]["stdout"] = make_e5_charge(**common)
         data, _trace = self.run_snapshot()
         self.assertEqual(data["device"]["model"], "linux")
@@ -897,7 +884,6 @@ class AggregatorTests(unittest.TestCase):
                 "enabled", "start", "stop", "power_on", "full_once", "stopped",
             )
         }
-        self.scenario["ubus"]["mu300-charge.get"]["stdout"] = unavailable
         self.scenario["ubus"]["e5-charge.get"]["stdout"] = make_e5_charge(**common)
         write_file(self.root, "/sys/class/power_supply/sc27xx-fgu/status", "Charging\n")
         data, _trace = self.run_snapshot()
@@ -916,7 +902,6 @@ class AggregatorTests(unittest.TestCase):
 
         def fail_both_charge(override):
             def mutate(scenario):
-                scenario["ubus"]["mu300-charge.get"] = {"exit": 1, "stdout": ""}
                 scenario["ubus"]["e5-charge.get"] = {"exit": 1, "stdout": ""}
                 override(scenario["ubus"])
             return mutate
@@ -926,10 +911,10 @@ class AggregatorTests(unittest.TestCase):
                 "timeout",
                 fail_both_charge(
                     lambda ubus: ubus.__setitem__(
-                        "mu300-charge.get", {"exit": 7, "stdout": ""}
+                        "e5-charge.get", {"exit": 7, "stdout": ""}
                     )
                 ),
-                "mu300-charge",
+                "e5-charge",
                 "ubus_timeout",
                 "charge",
             ),
@@ -937,10 +922,10 @@ class AggregatorTests(unittest.TestCase):
                 "timeout-negative-exit",
                 fail_both_charge(
                     lambda ubus: ubus.__setitem__(
-                        "mu300-charge.get", {"exit": 249, "stdout": ""}
+                        "e5-charge.get", {"exit": 249, "stdout": ""}
                     )
                 ),
-                "mu300-charge",
+                "e5-charge",
                 "ubus_timeout",
                 "charge",
             ),
@@ -948,10 +933,10 @@ class AggregatorTests(unittest.TestCase):
                 "not-found-is-not-timeout",
                 fail_both_charge(
                     lambda ubus: ubus.__setitem__(
-                        "mu300-charge.get", {"exit": 4, "stdout": ""}
+                        "e5-charge.get", {"exit": 4, "stdout": ""}
                     )
                 ),
-                "mu300-charge",
+                "e5-charge",
                 "ubus_call_failed",
                 "charge",
             ),
@@ -1170,9 +1155,6 @@ class AggregatorTests(unittest.TestCase):
         )
 
     def test_charge_contract_validation_negative_current_and_fallback(self):
-        self.scenario["ubus"]["mu300-charge.get"]["stdout"] = make_charge(
-            current_ma=-9
-        )
         self.scenario["ubus"]["e5-charge.get"]["stdout"] = make_e5_charge(
             current_ma=-9
         )
@@ -1197,13 +1179,13 @@ class AggregatorTests(unittest.TestCase):
                 self.scenario = default_scenario(self.root)
                 raw = make_charge()
                 mutate(raw)
-                self.scenario["ubus"]["mu300-charge.get"]["stdout"] = raw
+                self.scenario["ubus"]["e5-charge.get"]["stdout"] = raw
                 data, _trace = self.run_snapshot()
-                self.assertEqual(data["charge"]["source"], "e5-charge")
-                self.assertIs(data["charge"]["source_ok"], True)
-                self.assertIs(data["sources"]["mu300-charge"]["ok"], False)
+                self.assertEqual(data["charge"]["source"], "unavailable")
+                self.assertIs(data["charge"]["source_ok"], False)
+                self.assertIs(data["sources"]["e5-charge"]["ok"], False)
                 self.assertEqual(
-                    data["sources"]["mu300-charge"]["error"],
+                    data["sources"]["e5-charge"]["error"],
                     "source_contract_invalid",
                 )
 
@@ -1212,7 +1194,6 @@ class AggregatorTests(unittest.TestCase):
         mu.pop("online")
         e5 = make_e5_charge()
         e5.pop("online")
-        self.scenario["ubus"]["mu300-charge.get"]["stdout"] = mu
         self.scenario["ubus"]["e5-charge.get"]["stdout"] = e5
         data, _trace = self.run_snapshot()
         self.assertEqual(data["charge"]["source"], "unavailable")
@@ -1446,6 +1427,10 @@ class PythonAdapterTests(unittest.TestCase):
             "ufi-selinux-mismatch": mutate(("ufi", "selinux", "selinux"), "Enforcing"),
             "charge-string-ok": mutate(("charge", "ok"), "yes"),
             "charge-source": mutate(("charge", "source"), "unknown"),
+            "charge-legacy-source": mutate(("charge", "source"), "mu300-charge"),
+            "charge-source-alias-mismatch": mutate(
+                ("sources", "mu300-charge", "ok"), False
+            ),
             "charge-limit-active": mutate(
                 ("charge", "limit", "active"), False
             ),

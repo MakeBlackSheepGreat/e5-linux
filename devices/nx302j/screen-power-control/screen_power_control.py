@@ -19,7 +19,7 @@ SETTING_ID = "charge_auto_start"
 SETTING_LABEL = "充电·插电自动启动"
 SETTING_NOTE = "关机后插电跳过充电动画，下次启动生效"
 DEFAULT_GATE = Path("/etc/rc.d/S08nx-charge-mode")
-DEFAULT_OBJECTS = ("mu300-charge", "e5-charge")
+DEFAULT_OBJECTS = ("e5-charge",)
 DEFAULT_UBUS = shutil.which("ubus") or "/bin/ubus"
 _INTEGER = re.compile(r"^[0-9]{1,3}$")
 _ERROR = re.compile(r"^(charge_[a-z_]+|screen_power_[a-z_]+)$")
@@ -123,7 +123,7 @@ class UciGateRestorer:
     def __init__(
         self,
         uci: str = "/sbin/uci",
-        package: str = "mu300-charge",
+        package: str = "e5-charge",
         section: str = "main",
         option: str = "nx_gate",
     ) -> None:

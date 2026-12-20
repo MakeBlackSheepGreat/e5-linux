@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Transactional installer and rollback tool for the NX302J charge boot gate.
 
-The installer is intentionally limited to the four gate/policy files and the
-single mu300-charge.main.nx_gate option. It never touches boot slots, misc,
-devices, services, or reboot state.
+The installer is intentionally limited to the candidate gate, native charge
+controller/CLI files and the single e5-charge.main.nx_gate option. It never
+touches boot slots, misc, devices, services, or reboot state.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ from candidate_lib import (  # noqa: E402
 )
 
 
-UCI_RELATIVE = "etc/config/mu300-charge"
+UCI_RELATIVE = "etc/config/e5-charge"
 SUPPLY_ROOT = "sys/class/power_supply"
 INPUT_ROOT = "sys/class/input"
 BOOTARGS_CANDIDATES = (
@@ -202,12 +202,12 @@ def preflight(root: Path) -> dict[str, Any]:
         raise InstallError("no KEY_POWER input device is present")
     uci_path = target_path(root, UCI_RELATIVE)
     if not uci_path.is_file() or uci_path.is_symlink():
-        raise InstallError("mu300-charge UCI file is unavailable")
+        raise InstallError("e5-charge UCI file is unavailable")
     original_uci = uci_path.read_bytes()
     try:
         original_text = original_uci.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise InstallError("mu300-charge UCI file is not UTF-8") from error
+        raise InstallError("e5-charge UCI file is not UTF-8") from error
     options = parse_uci_main(original_text)
     validate_baseline_options(options)
     desired_text = render_uci_activation(original_text, UCI_VALUE)
@@ -345,6 +345,19 @@ def rollback_from_backup(
                 mismatches.append(entry["path"])
         except BaseException as error:
             mismatches.append(f"{entry['path']}:{error}")
+    for relative in sorted(
+        manifest.get("created_dirs", []),
+        key=lambda item: len(PurePosixPath(item).parts),
+        reverse=True,
+    ):
+        directory = root.joinpath(*safe_relative(relative).parts)
+        if not os.path.lexists(directory):
+            continue
+        try:
+            directory.rmdir()
+            fsync_directory(directory.parent)
+        except BaseException as error:
+            errors.append(f"{relative}:{error}")
     ok = not errors and not mismatches
     result = {
         "attempted": True,
@@ -362,6 +375,7 @@ def _verify_transaction(
     root: Path,
     files: dict[str, dict[str, Any]],
     before_options: dict[str, str],
+    created_dirs: list[Path] | None = None,
 ) -> dict[str, Any]:
     problems = []
     readback = {}
@@ -464,11 +478,25 @@ def install_candidate(
         "manifest_sha256": sha256_file(candidate_dir / "manifest.json"),
         "entries": entries,
         "uci_options_before": state["uci_options_before"],
+        "created_dirs": [],
     }
+    created_dirs: list[Path] = []
+    for relative in changed_files:
+        if entries[relative]["existed"]:
+            continue
+        parent = target_path(root, relative).parent
+        while parent != root and not parent.exists():
+            if parent not in created_dirs:
+                created_dirs.append(parent)
+            parent = parent.parent
+    backup_manifest["created_dirs"] = [
+        directory.relative_to(root).as_posix() for directory in created_dirs
+    ]
     _write_backup_manifest(backup_dir, backup_manifest)
     order = [
         "opt/nx-e5/nx-charge-mode.py",
         "etc/init.d/nx-charge-mode",
+        "usr/libexec/e5-charge-core.uc",
         "opt/nx-e5/nx-charge.uc",
         "etc/rc.d/S08nx-charge-mode",
     ]

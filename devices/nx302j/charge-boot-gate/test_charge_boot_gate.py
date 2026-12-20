@@ -78,15 +78,15 @@ def make_root(temp_dir: Path, *, uci: bytes | None = None) -> Path:
     baseline = (
         uci
         if uci is not None
-        else (CANDIDATE / "uci" / "mu300-charge.baseline").read_bytes()
+        else (CANDIDATE / "uci" / "e5-charge.baseline").read_bytes()
     )
-    write_file(root, "etc/config/mu300-charge", baseline, 0o644)
+    write_file(root, "etc/config/e5-charge", baseline, 0o644)
     init_bytes = (CANDIDATE / "root/etc/init.d/nx-charge-mode").read_bytes()
     write_file(root, "etc/init.d/nx-charge-mode", init_bytes, 0o755)
     write_file(
         root,
         "opt/nx-e5/nx-charge.uc",
-        RAW_POLICY,
+        b"old policy\n",
         0o644,
     )
     write_file(root, "run/mu300/device", b"nx302j\n")
@@ -141,8 +141,14 @@ def run_candidate_policy(
     )
     scenario = {
         "source": (
-            CANDIDATE / "root/opt/nx-e5/nx-charge.uc"
-        ).read_text(encoding="utf-8"),
+            (CANDIDATE / "root/usr/libexec/e5-charge-core.uc").read_text(
+                encoding="utf-8"
+            )
+            + "\n"
+            + (CANDIDATE / "root/opt/nx-e5/nx-charge.uc").read_text(
+                encoding="utf-8"
+            )
+        ),
         "argv": argv,
         "files": (
             policy_harness["make_files"]() if files is None else files
@@ -152,8 +158,8 @@ def run_candidate_policy(
         "controlReplies": [],
         "accessPaths": access_paths or [],
         "env": {
-            "MU300_CHARGE_DEVICE": "nx302j",
-            "MU300_CHARGE_STATE": policy_harness["STATE"],
+            "E5_CHARGE_DEVICE": "nx302j",
+            "E5_CHARGE_STATE": policy_harness["STATE"],
         },
         "glob": [],
     }
@@ -191,19 +197,26 @@ class CandidateTests(unittest.TestCase):
             "../init.d/nx-charge-mode",
         )
         self.assertEqual(
-            (CANDIDATE / "uci/mu300-charge.baseline").read_bytes(),
+            (CANDIDATE / "uci/e5-charge.baseline").read_bytes(),
             build_candidate.OBSERVED_UCI.encode("utf-8"),
         )
         self.assertEqual(
-            candidate_lib.sha256_file(CANDIDATE / "uci/mu300-charge.baseline"),
+            candidate_lib.sha256_file(CANDIDATE / "uci/e5-charge.baseline"),
             manifest["inputs"]["sha256"]["uci_baseline"],
         )
+        core = (
+            CANDIDATE / "root/usr/libexec/e5-charge-core.uc"
+        ).read_text(encoding="utf-8")
+        cli = (
+            CANDIDATE / "root/opt/nx-e5/nx-charge.uc"
+        ).read_text(encoding="utf-8")
+        self.assertIn("/etc/rc.d/S08nx-charge-mode", core)
         self.assertIn(
-            "/etc/rc.d/S08nx-charge-mode",
-            (
-                CANDIDATE / "root/opt/nx-e5/nx-charge.uc"
-            ).read_text(encoding="utf-8"),
+            "import { controller } from '/usr/libexec/e5-charge-core.uc';",
+            cli,
         )
+        self.assertNotIn("export ", cli)
+        self.assertNotIn("function applyCharge(", cli)
 
     def test_rebuild_is_byte_identical_and_archive_contains_symlink(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -233,18 +246,14 @@ class CandidateTests(unittest.TestCase):
         )["files"](RAW_POLICY)
         e5_helper = old_files["usr/libexec/rpcd/e5-charge"][0]
         mu_helper = old_files["usr/libexec/rpcd/mu300-charge"][0]
-        self.assertEqual(
-            candidate_lib.sha256_bytes(e5_helper),
-            "9d7e3f57af15ccc639d122580444fa24f775a52f968d7d9b7ae31178f87b952f",
-        )
-        self.assertEqual(
-            candidate_lib.sha256_bytes(mu_helper),
-            "605c2ae05f888553747939e085d71dacc3eb9d64e0ab59e77a2f8d35ba38365b",
-        )
+        self.assertEqual(e5_helper, mu_helper)
+        self.assertIn(b"/usr/libexec/e5-charge-cli.uc", e5_helper)
+        self.assertNotIn(b"/opt/nx-e5/nx-charge.uc", e5_helper)
         for helper in (e5_helper, mu_helper):
             text = helper.decode("utf-8")
             self.assertIn(
-                "['enabled','start','stop','power_on']", text
+                '"configure":{"enabled":"","start":"","stop":"","power_on":""}',
+                text,
             )
 
 
@@ -338,11 +347,11 @@ class GateScriptTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("START=08", init)
         self.assertIn(
-            '[ "$(uci -q get mu300-charge.main.nx_gate)" = 1 ] || return 0',
+            '[ "$(uci -q get e5-charge.main.nx_gate)" = 1 ] || return 0',
             init,
         )
         self.assertIn(
-            '[ "$(uci -q get mu300-charge.main.power_on)" = 0 ] || return 0',
+            '[ "$(uci -q get e5-charge.main.power_on)" = 0 ] || return 0',
             init,
         )
         self.assertIn(
@@ -363,12 +372,12 @@ class GateScriptTests(unittest.TestCase):
 class UciTests(unittest.TestCase):
     def test_baseline_exact_bytes_and_activation_preserves_options(self):
         baseline = (
-            CANDIDATE / "uci/mu300-charge.baseline"
+            CANDIDATE / "uci/e5-charge.baseline"
         ).read_text(encoding="utf-8")
         activation = candidate_lib.render_uci_activation(baseline)
         self.assertEqual(
             activation.encode("utf-8"),
-            (CANDIDATE / "uci/mu300-charge.activation").read_bytes(),
+            (CANDIDATE / "uci/e5-charge.activation").read_bytes(),
         )
         before = candidate_lib.parse_uci_main(baseline)
         after = candidate_lib.parse_uci_main(activation)
@@ -377,7 +386,7 @@ class UciTests(unittest.TestCase):
             {key: value for key, value in before.items() if key != "nx_gate"},
             {key: value for key, value in after.items() if key != "nx_gate"},
         )
-        self.assertTrue(activation.endswith("\n\n"))
+        self.assertTrue(activation.endswith("\n"))
 
     def test_custom_values_are_preserved_when_nx_gate_absent_or_zero(self):
         custom = (
@@ -435,6 +444,7 @@ class InstallerTests(unittest.TestCase):
                 {
                     "opt/nx-e5/nx-charge-mode.py",
                     "opt/nx-e5/nx-charge.uc",
+                    "usr/libexec/e5-charge-core.uc",
                     "etc/rc.d/S08nx-charge-mode",
                 },
             )
@@ -458,11 +468,17 @@ class InstallerTests(unittest.TestCase):
             )
             self.assertEqual(
                 candidate_lib.sha256_file(root / "opt/nx-e5/nx-charge.uc"),
-                "27a3827cc9716fdec886e180454d3f654e28b8fb1ec44971ad4456341e4ccf3a",
+                "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
             )
             self.assertEqual(
-                (root / "etc/config/mu300-charge").read_bytes(),
-                (CANDIDATE / "uci/mu300-charge.activation").read_bytes(),
+                candidate_lib.sha256_file(
+                    root / "usr/libexec/e5-charge-core.uc"
+                ),
+                "d456b9913cf87c68ad97d0e83fa263fee301e92c2c7d222892e83975f76fa7c8",
+            )
+            self.assertEqual(
+                (root / "etc/config/e5-charge").read_bytes(),
+                (CANDIDATE / "uci/e5-charge.activation").read_bytes(),
             )
             manifest = json.loads((backup / "backup.json").read_text("utf-8"))
             entries = manifest["entries"]
@@ -474,11 +490,11 @@ class InstallerTests(unittest.TestCase):
             )
             self.assertEqual(
                 entries["opt/nx-e5/nx-charge.uc"]["sha256"],
-                "e80c14c129e3914cb28401e9076e1ca1f9920f8f4c6fd7c54b15bf4622189860",
+                "a003c871b61ce95638a7dcc0aa4a80794f94e2a055bdcd8d08ab9d54a99e0841",
             )
             self.assertEqual(
-                entries["etc/config/mu300-charge"]["sha256"],
-                "50f99c68cc8ffa8e0606e3ef75e0217c2b104b37c02b6b75beeac71e125f7921",
+                entries["etc/config/e5-charge"]["sha256"],
+                "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112",
             )
             rollback = install_candidate.rollback_from_backup(root, backup)
             self.assertTrue(rollback["ok"])
@@ -540,8 +556,9 @@ class InstallerTests(unittest.TestCase):
         stages = [
             ("after_write", "opt/nx-e5/nx-charge-mode.py"),
             ("after_write", "opt/nx-e5/nx-charge.uc"),
+            ("after_write", "usr/libexec/e5-charge-core.uc"),
             ("after_write", "etc/rc.d/S08nx-charge-mode"),
-            ("after_write", "etc/config/mu300-charge"),
+            ("after_write", "etc/config/e5-charge"),
             ("before_verify", None),
             ("after_verify", None),
         ]
@@ -600,7 +617,7 @@ class InstallerTests(unittest.TestCase):
                 "\toption nx_gate '0'\n"
                 "\n"
             ).encode()
-            (root / "etc/config/mu300-charge").write_bytes(old_uci)
+            (root / "etc/config/e5-charge").write_bytes(old_uci)
 
             def fault(stage, _relative):
                 if stage == "after_write" and _relative == install_candidate.UCI_RELATIVE:
@@ -651,7 +668,7 @@ class PolicyContractTests(unittest.TestCase):
     @unittest.skipUnless(NODE, "node is required for the ucode policy harness")
     def test_power_on_write_fails_closed_without_executable_gate(self):
         config = {
-            "mu300-charge": {
+            "e5-charge": {
                 "main": {
                     "enabled": "1",
                     "start": "70",
@@ -678,7 +695,7 @@ class PolicyContractTests(unittest.TestCase):
     def test_gate_present_toggle_true_false_persists_power_on_and_nx_gate(self):
         gate_path = "/etc/rc.d/S08nx-charge-mode"
         config = {
-            "mu300-charge": {
+            "e5-charge": {
                 "main": {
                     "enabled": "1",
                     "start": "70",
@@ -698,7 +715,7 @@ class PolicyContractTests(unittest.TestCase):
         self.assertIs(enabled["result"]["ok"], True)
         self.assertIs(enabled["result"]["power_on"], True)
         self.assertIs(enabled["result"]["nx_gate"], True)
-        main = enabled["config"]["mu300-charge"]["main"]
+        main = enabled["config"]["e5-charge"]["main"]
         self.assertEqual(
             (main["power_on"], main["nx_gate"], main["enabled"]), ("1", "1", "1")
         )
@@ -711,13 +728,13 @@ class PolicyContractTests(unittest.TestCase):
         self.assertIs(disabled["result"]["ok"], True)
         self.assertIs(disabled["result"]["power_on"], False)
         self.assertIs(disabled["result"]["nx_gate"], True)
-        main = disabled["config"]["mu300-charge"]["main"]
+        main = disabled["config"]["e5-charge"]["main"]
         self.assertEqual((main["power_on"], main["nx_gate"]), ("0", "1"))
 
     @unittest.skipUnless(NODE, "node is required for the ucode policy harness")
     def test_unchanged_power_on_does_not_claim_nx_gate(self):
         config = {
-            "mu300-charge": {
+            "e5-charge": {
                 "main": {
                     "enabled": "1",
                     "start": "70",
@@ -734,7 +751,7 @@ class PolicyContractTests(unittest.TestCase):
         )
         self.assertIs(run["result"]["ok"], True)
         self.assertEqual(
-            run["config"]["mu300-charge"]["main"]["nx_gate"], "0"
+            run["config"]["e5-charge"]["main"]["nx_gate"], "0"
         )
 
 
@@ -749,7 +766,7 @@ class ScreenPowerControlIntegrationTests(unittest.TestCase):
             class PolicyRpc:
                 def __init__(self, options, gate_path):
                     self.config = {
-                        "mu300-charge": {"main": dict(options)}
+                        "e5-charge": {"main": dict(options)}
                     }
                     self.gate_path = gate_path
 
@@ -781,7 +798,7 @@ class ScreenPowerControlIntegrationTests(unittest.TestCase):
                     return run["result"]
 
             baseline_options = candidate_lib.parse_uci_main(
-                (root / "etc/config/mu300-charge").read_text(encoding="utf-8")
+                (root / "etc/config/e5-charge").read_text(encoding="utf-8")
             )
             rpc = PolicyRpc(baseline_options, gate)
             control = SCREEN_MODULE.ScreenPowerControl(
@@ -803,12 +820,12 @@ class ScreenPowerControlIntegrationTests(unittest.TestCase):
                 CANDIDATE, root, backup_dir=base / "backup"
             )
             installed_options = candidate_lib.parse_uci_main(
-                (root / "etc/config/mu300-charge").read_text(encoding="utf-8")
+                (root / "etc/config/e5-charge").read_text(encoding="utf-8")
             )
             rpc = PolicyRpc(installed_options, gate)
 
             def restore_gate(value):
-                rpc.config["mu300-charge"]["main"]["nx_gate"] = (
+                rpc.config["e5-charge"]["main"]["nx_gate"] = (
                     "1" if value else "0"
                 )
 
@@ -832,7 +849,7 @@ class ScreenPowerControlIntegrationTests(unittest.TestCase):
             self.assertIs(enabled["changed"], True)
             self.assertIs(enabled["readback"]["power_on"], True)
             self.assertIs(enabled["readback"]["nx_gate"], True)
-            main = rpc.config["mu300-charge"]["main"]
+            main = rpc.config["e5-charge"]["main"]
             self.assertEqual((main["power_on"], main["nx_gate"]), ("1", "1"))
             self.assertEqual((main["start"], main["stop"]), ("70", "80"))
 
@@ -841,7 +858,7 @@ class ScreenPowerControlIntegrationTests(unittest.TestCase):
             self.assertIs(disabled["changed"], True)
             self.assertIs(disabled["readback"]["power_on"], False)
             self.assertIs(disabled["readback"]["nx_gate"], True)
-            main = rpc.config["mu300-charge"]["main"]
+            main = rpc.config["e5-charge"]["main"]
             self.assertEqual((main["power_on"], main["nx_gate"]), ("0", "1"))
 
 
@@ -873,9 +890,7 @@ class LiveEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(
             evidence["paths"]["/etc/config/mu300-charge"]["sha256"],
-            candidate_lib.sha256_file(
-                CANDIDATE / "uci/mu300-charge.baseline"
-            ),
+            "50f99c68cc8ffa8e0606e3ef75e0217c2b104b37c02b6b75beeac71e125f7921",
         )
         self.assertEqual(
             evidence["power_supply"]["bq256xx-charger"]["driver"],

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline evidence and compatibility tests for the NX302J charge RPC overlay."""
+"""Offline tests for the single native NX302J e5-charge backend."""
 import ast
 import hashlib
 import json
@@ -152,16 +152,6 @@ def upstream_e5_methods():
     raise AssertionError('upstream e5 METHODS not found')
 
 
-def upstream_mu300_methods():
-    source = (
-        E5_ROOT / 'devices/nx302j/vendor/mu300/rpcd/mu300-charge'
-    ).read_text(encoding='utf8')
-    match = re.search(r"echo '(\{.*\})'", source)
-    if not match:
-        raise AssertionError('upstream mu300 list response not found')
-    return json.loads(match.group(1))
-
-
 def run_helper(name, argv, stdin='', *, output='', code=0, popen_null=False):
     if not NODE:
         raise AssertionError('node is required for helper tests')
@@ -187,13 +177,14 @@ def run_helper(name, argv, stdin='', *, output='', code=0, popen_null=False):
 
 
 def run_policy(argv, policy, **kwargs):
+    runtime = policy + b'\n' + ITEMS[STAGE['CLI_PATH']][0]
     env = {
-        'MU300_CHARGE_DEVICE': 'nx302j',
-        'MU300_CHARGE_STATE': policy_harness.STATE,
+        'E5_CHARGE_DEVICE': 'nx302j',
+        'E5_CHARGE_STATE': policy_harness.STATE,
     }
     env.update(kwargs.pop('env', {}))
     scenario = {
-        'source': policy.decode('utf8'),
+        'source': runtime.decode('utf8'),
         'argv': argv,
         'files': policy_harness.make_files() if 'files' not in kwargs
         else kwargs.pop('files'),
@@ -222,39 +213,53 @@ def run_policy(argv, policy, **kwargs):
 
 
 class UpstreamContractTests(unittest.TestCase):
-    def test_acl_is_union_of_actual_upstream_charge_grants(self):
+    def test_single_native_backend_and_legacy_object_alias(self):
         acl = json.loads(ITEMS[STAGE['ACL_PATH']][0])['luci-app-nx-charge']
         self.assertEqual(acl['read']['ubus'], {
             'e5-charge': ['get'],
             'mu300-charge': ['get'],
         })
         self.assertEqual(acl['write']['ubus'], {
-            'e5-charge': ['configure', 'full_once'],
+            'e5-charge': ['configure', 'full_once', 'pause', 'resume'],
             'mu300-charge': ['configure', 'full_once', 'pause', 'resume'],
         })
-        e5_acl = json.loads((
-            E5_ROOT / 'openwrt/luci-app-t551m/root/usr/share/rpcd/acl.d/luci-app-mu300.json'
-        ).read_text(encoding='utf8'))['luci-app-mu300']
-        mu_acl = json.loads((
-            E5_ROOT / 'devices/nx302j/vendor/mu300/acl/luci-app-mu300.json'
-        ).read_text(encoding='utf8'))['luci-app-mu300']
-        expected_read = {}
-        expected_write = {}
-        for source, objects in (
-            (e5_acl, ('e5-charge',)),
-            (mu_acl, ('mu300-charge',)),
-        ):
-            for object_name in objects:
-                expected_read[object_name] = source['read']['ubus'][object_name]
-                expected_write[object_name] = source['write']['ubus'][object_name]
-        self.assertEqual(acl['read']['ubus'], expected_read)
-        self.assertEqual(acl['write']['ubus'], expected_write)
+        self.assertEqual(
+            ITEMS['usr/libexec/rpcd/e5-charge'],
+            ITEMS['usr/libexec/rpcd/mu300-charge'],
+        )
+        self.assertEqual(
+            ITEMS['usr/libexec/e5-charge-cli.uc'],
+            ITEMS['opt/nx-e5/nx-charge.uc'],
+        )
+        self.assertEqual(
+            ITEMS['usr/libexec/e5-charge-core.uc'][0],
+            RAW_POLICY,
+        )
+        policy = ITEMS['usr/libexec/e5-charge-core.uc'][0].decode('utf8')
+        self.assertIn("PKG = 'e5-charge'", policy)
+        self.assertIn("export function controller(", policy)
+        self.assertNotIn("PKG = 'mu300-charge'", policy)
+        self.assertNotIn("/etc/config/mu300-charge", policy)
+        cli = ITEMS['usr/libexec/e5-charge-cli.uc'][0].decode('utf8')
+        self.assertIn(
+            "import { controller } from '/usr/libexec/e5-charge-core.uc';",
+            cli,
+        )
+        self.assertNotIn("export ", cli)
+        self.assertNotIn("function applyCharge(", cli)
+        self.assertNotIn("PKG = 'e5-charge'", cli)
 
-    def test_rpc_method_lists_match_actual_upstream_objects(self):
+    def test_rpc_method_lists_are_one_alias_contract(self):
         e5_script = ITEMS['usr/libexec/rpcd/e5-charge'][0].decode('utf8')
         mu_script = ITEMS['usr/libexec/rpcd/mu300-charge'][0].decode('utf8')
-        self.assertEqual(methods_from_script(e5_script), upstream_e5_methods())
-        self.assertEqual(methods_from_script(mu_script), upstream_mu300_methods())
+        upstream = upstream_e5_methods()
+        self.assertEqual(set(upstream), {'get', 'configure', 'full_once'})
+        self.assertEqual(methods_from_script(e5_script), {
+            **upstream, 'pause': {}, 'resume': {},
+        })
+        self.assertEqual(methods_from_script(mu_script), {
+            **upstream, 'pause': {}, 'resume': {},
+        })
         self.assertEqual(methods_from_script(mu_script), {
             'get': {},
             'configure': {'enabled': '', 'start': '', 'stop': '', 'power_on': ''},
@@ -262,38 +267,53 @@ class UpstreamContractTests(unittest.TestCase):
             'pause': {},
             'resume': {},
         })
+        self.assertIn("const CLI = '/usr/libexec/e5-charge-cli.uc';", e5_script)
+        self.assertIn("const LOCK = '/run/e5-charge.lock';", e5_script)
+        self.assertNotIn('mu300-charge.lock', e5_script)
+        self.assertNotIn('nx-charge.uc', e5_script)
 
     def test_existing_targets_modes_and_web_view_are_preserved(self):
-        base = runpy.run_path(str(STAGE['BASE_STAGE']))['files'](RAW_POLICY)
-        self.assertEqual(set(ITEMS), {
+        self.assertTrue({
             'www/luci-static/resources/mu300/charge.js',
+            'usr/libexec/e5-charge-core.uc',
+            'usr/libexec/e5-charge-cli.uc',
+            'usr/libexec/e5-charge',
             'opt/nx-e5/nx-charge.uc',
+            'etc/init.d/e5-charge',
             'usr/share/rpcd/acl.d/luci-app-nx-charge.json',
             'usr/libexec/rpcd/e5-charge',
             'usr/libexec/rpcd/mu300-charge',
-        })
+        } <= set(ITEMS))
         for name, data in ITEMS.items():
-            expected_mode = 0o755 if name.startswith('usr/libexec/rpcd/') else 0o644
+            expected_mode = 0o755 if (
+                name.startswith('usr/libexec/rpcd/')
+                or name in ('usr/libexec/e5-charge', 'etc/init.d/e5-charge')
+            ) else 0o644
             self.assertEqual(data[1], expected_mode, name)
         view = 'www/luci-static/resources/mu300/charge.js'
-        self.assertEqual(ITEMS[view], base[view])
-        archive = WORKSPACE / 'artifacts/logs/c13v3-session6-1217/charge-cx-a.tgz'
-        if archive.is_file():
-            import tarfile
-            with tarfile.open(archive, 'r:gz') as tar:
-                deployed_view = tar.extractfile(view).read()
-            self.assertEqual(ITEMS[view][0], deployed_view)
+        view_text = ITEMS[view][0].decode('utf8')
+        self.assertIn("object:'e5-charge'", view_text)
+        self.assertNotIn("object:'mu300-charge'", view_text)
+        self.assertIn(
+            "'enabled','power_on','start','stop','save','once','pause'",
+            view_text,
+        )
+        self.assertIn("q('pause').onclick", view_text)
+        init = ITEMS['etc/init.d/e5-charge'][0].decode('utf8')
+        self.assertIn('procd_set_param command /usr/libexec/e5-charge', init)
+        wrapper = ITEMS['usr/libexec/e5-charge'][0].decode('utf8')
+        self.assertIn("from './e5-charge-core.uc'", wrapper)
 
-    def test_generation_is_deterministic_and_patch_is_explicit(self):
+    def test_generation_is_deterministic_without_second_policy(self):
         self.assertEqual(ITEMS, STAGE['files'](RAW_POLICY))
-        raw = RAW_POLICY.decode('utf8')
-        patched = ITEMS[STAGE['POLICY_PATH']][0].decode('utf8')
-        self.assertIn(STAGE['OLD_AVAILABILITY'], raw)
-        self.assertIn(STAGE['OLD_CONFIGURE'], raw)
-        self.assertNotIn(STAGE['OLD_AVAILABILITY'], patched)
-        self.assertNotIn(STAGE['OLD_CONFIGURE'], patched)
-        self.assertIn(STAGE['NEW_AVAILABILITY'], patched)
-        self.assertIn("values.nx_gate = 1;", patched)
+        self.assertIn(b"export function controller(", RAW_POLICY)
+        self.assertEqual(RAW_POLICY.count(b"function applyCharge("), 1)
+        self.assertNotIn(b"function apply(c)", RAW_POLICY)
+        self.assertNotIn(b"OLD_CONFIGURE", RAW_POLICY)
+        self.assertNotIn(b"if (length(ARGV)", RAW_POLICY)
+        cli = ITEMS['usr/libexec/e5-charge-cli.uc'][0]
+        self.assertNotIn(b"function applyCharge(", cli)
+        self.assertNotIn(b"function apply(c)", cli)
 
 
 class HelperCompatibilityTests(unittest.TestCase):
@@ -313,7 +333,7 @@ class HelperCompatibilityTests(unittest.TestCase):
                 json.dumps({'unused': True, 'slot': 1}),
                 output=json.dumps(backend),
             )
-            self.assertEqual(run['commands'], ['/usr/bin/ucode /opt/nx-e5/nx-charge.uc get'])
+            self.assertEqual(run['commands'], ['/usr/bin/ucode /usr/libexec/e5-charge-cli.uc get'])
             self.assertNotIn('flock', run['commands'][0])
             self.assertEqual(run['response'], backend)
             self.assertIsInstance(run['response']['ok'], bool)
@@ -333,8 +353,8 @@ class HelperCompatibilityTests(unittest.TestCase):
                 output=json.dumps(backend),
             )
             self.assertEqual(run['commands'], [
-                '/usr/bin/flock -n /run/mu300-charge.lock /usr/bin/ucode '
-                '/opt/nx-e5/nx-charge.uc configure 1 65 85 0'
+                '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
+                '/usr/libexec/e5-charge-cli.uc configure 1 65 85 0'
             ])
             self.assertEqual(run['response'], backend)
 
@@ -347,8 +367,8 @@ class HelperCompatibilityTests(unittest.TestCase):
                     output='{"ok":true}',
                 )
                 self.assertEqual(run['commands'], [
-                    '/usr/bin/flock -n /run/mu300-charge.lock /usr/bin/ucode '
-                    '/opt/nx-e5/nx-charge.uc configure 1 70 80'
+                    '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
+                    '/usr/libexec/e5-charge-cli.uc configure 1 70 80'
                 ])
 
     def test_write_actions_map_to_existing_policy_commands(self):
@@ -359,17 +379,12 @@ class HelperCompatibilityTests(unittest.TestCase):
         ]
         for action, command in cases:
             for name in ('e5-charge', 'mu300-charge'):
-                if name == 'e5-charge' and action in ('pause', 'resume'):
-                    run = run_helper(name, ['call', action], '{"extra":1}')
-                    self.assertEqual(run['response'], {'ok': False, 'error': 'charge_invalid'})
-                    self.assertEqual(run['commands'], [])
-                    continue
                 run = run_helper(
                     name, ['call', action], '{"extra":1}', output='{"ok":true}',
                 )
                 self.assertEqual(run['commands'], [
-                    '/usr/bin/flock -n /run/mu300-charge.lock /usr/bin/ucode '
-                    '/opt/nx-e5/nx-charge.uc ' + command
+                    '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
+                    '/usr/libexec/e5-charge-cli.uc ' + command
                 ])
 
     def test_invalid_params_never_spawn_policy(self):
@@ -427,21 +442,19 @@ class HelperCompatibilityTests(unittest.TestCase):
 
 class PolicyCompatibilityTests(unittest.TestCase):
     def setUp(self):
-        self.policy = ITEMS[STAGE['POLICY_PATH']][0]
+        self.policy = ITEMS[STAGE['CORE_PATH']][0]
 
-    def test_get_survives_unavailable_hardware_like_both_upstreams(self):
+    def test_get_returns_unavailable_snapshot_without_fake_readings(self):
         files = policy_harness.make_files()
         files.pop(policy_harness.CHG + '/charge_type')
-        raw = run_policy(['get'], RAW_POLICY, files=files)
-        self.assertEqual(raw['result'], {
-            'ok': False, 'error': 'charge_unavailable', 'saved': False,
-        })
         patched = run_policy(['get'], self.policy, files=files)
         state = patched['result']
         self.assertIs(state['ok'], True)
         self.assertIs(state['supported'], True)
         self.assertIs(state['available'], False)
         self.assertIsNone(state['capacity'])
+        self.assertIsNone(state['current_ma'])
+        self.assertEqual(state['status'], '')
         self.assertEqual(state['start'], 70)
         self.assertEqual(state['stop'], 80)
 
@@ -482,8 +495,8 @@ class PolicyCompatibilityTests(unittest.TestCase):
         ):
             run = run_policy(argv, self.policy, config=json.loads(json.dumps(config)))
             self.assertIs(run['result']['ok'], True)
-            self.assertEqual(run['config']['mu300-charge']['main']['power_on'], '0')
-            self.assertEqual(run['config']['mu300-charge']['main']['nx_gate'], '1')
+            self.assertEqual(run['config']['e5-charge']['main']['power_on'], '0')
+            self.assertEqual(run['config']['e5-charge']['main']['nx_gate'], '1')
 
     def test_configure_power_on_change_maps_to_nx_gate_when_available(self):
         run = run_policy(
@@ -495,7 +508,7 @@ class PolicyCompatibilityTests(unittest.TestCase):
         self.assertIs(state['ok'], True)
         self.assertIs(state['power_on'], True)
         self.assertIs(state['nx_gate'], True)
-        main = run['config']['mu300-charge']['main']
+        main = run['config']['e5-charge']['main']
         self.assertEqual((main['power_on'], main['nx_gate']), ('1', '1'))
 
     def test_configure_power_on_change_fails_closed_without_boot_gate(self):
@@ -531,7 +544,7 @@ class PolicyCompatibilityTests(unittest.TestCase):
             ['set', 'paused', '1'], self.policy, config=policy_harness.make_config(enabled=1)
         )
         self.assertIs(paused['result']['paused'], True)
-        self.assertEqual(paused['config']['mu300-charge']['main']['paused'], '1')
+        self.assertEqual(paused['config']['e5-charge']['main']['paused'], '1')
         resumed = run_policy(
             ['set', 'paused', '0'], self.policy,
             config=policy_harness.make_config(enabled=1, paused=1),
@@ -543,7 +556,7 @@ class PolicyCompatibilityTests(unittest.TestCase):
         )
         self.assertIs(once['result']['full_once'], True)
         self.assertIs(once['result']['paused'], False)
-        main = once['config']['mu300-charge']['main']
+        main = once['config']['e5-charge']['main']
         self.assertEqual((main['full_once'], main['paused']), ('1', '0'))
 
     def test_apply_failure_after_commit_keeps_saved_true(self):
@@ -562,7 +575,7 @@ class PolicyCompatibilityTests(unittest.TestCase):
         self.assertEqual(run['result'], {
             'ok': False, 'error': 'charge_apply_failed', 'saved': True,
         })
-        self.assertEqual(run['config']['mu300-charge']['main']['enabled'], '1')
+        self.assertEqual(run['config']['e5-charge']['main']['enabled'], '1')
         self.assertEqual(run['controlWrites'], ['N/A'])
 
     def test_helper_command_executes_against_patched_policy_end_to_end(self):
@@ -576,8 +589,8 @@ class PolicyCompatibilityTests(unittest.TestCase):
             output='{"ok":true}',
         )
         prefix = (
-            '/usr/bin/flock -n /run/mu300-charge.lock /usr/bin/ucode '
-            '/opt/nx-e5/nx-charge.uc '
+            '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
+            '/usr/libexec/e5-charge-cli.uc '
         )
         self.assertTrue(helper['commands'][0].startswith(prefix))
         argv = helper['commands'][0][len(prefix):].split()
@@ -585,7 +598,7 @@ class PolicyCompatibilityTests(unittest.TestCase):
         state = run['result']
         self.assertIs(state['ok'], True)
         self.assertEqual((state['start'], state['stop']), (65, 85))
-        main = run['config']['mu300-charge']['main']
+        main = run['config']['e5-charge']['main']
         self.assertEqual((main['start'], main['stop']), ('65', '85'))
 
     def test_policy_get_output_parses_through_rpc_helper(self):

@@ -25,7 +25,9 @@
 - 将后端不支持的项转换成 `type=info`、`available=false`、`readonly=true`，避免上游前端把不可用项渲染成可点击开关。
 - `system.android_switch` 旧入口只返回 `unsupported_setting`，避免与 `default_boot` 形成两条写入路径。
 
-`source_audit.py` 保留为原始 `tools/nx-display` 基线的历史缺口审计；当前集成状态看本表和 `runtime_adapter` 测试。
+`source_audit.py` 对当前 `tools/nx-display` 与充电路由做只读静态审计，确认
+`settings/charge` 经 `nx-charge-ui.uc` 进入单一 `e5-charge` 控制器；当前集成
+状态同时由本表和 `runtime_adapter` 测试核对。
 
 ## 集成与部署顺序
 
