@@ -75,8 +75,9 @@ result = control.write(True)
 status, payload = post_settings({"id": "charge_auto_start", "value": True}, control)
 ```
 
-`UbusChargeRpc` 使用固定 argv 和 JSON stdin，不经过 shell。`ScreenPowerControl`
-支持注入 RPC、门控检查函数和门控恢复函数，测试不需要访问真机。
+`UbusChargeRpc` 使用固定 argv，并将紧凑 JSON 作为 `ubus call` 的最后一个
+参数传入，不经过 shell。`ScreenPowerControl` 支持注入 RPC、门控检查函数和
+门控恢复函数，测试不需要访问真机。
 
 设备端也可直接执行只读检查：
 

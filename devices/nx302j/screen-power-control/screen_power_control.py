@@ -87,6 +87,7 @@ class UbusChargeRpc:
         method: str,
         payload: Mapping[str, Any],
     ) -> dict[str, Any]:
+        encoded = json.dumps(payload, separators=(",", ":"))
         command = [
             self.ubus,
             "-t",
@@ -94,11 +95,11 @@ class UbusChargeRpc:
             "call",
             object_name,
             method,
+            encoded,
         ]
         try:
             completed = self.runner(
                 command,
-                input=json.dumps(payload, separators=(",", ":")).encode(),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=self.timeout,

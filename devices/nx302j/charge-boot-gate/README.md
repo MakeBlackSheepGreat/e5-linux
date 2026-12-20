@@ -2,8 +2,9 @@
 
 日期：2026-12-18
 
-本目录只保存 NX302J 的候选、事务安装器、离线测试和只读实机证据。本轮没有
-写设备、重启、修改启动槽、写 `misc`、操作分区或调度重启。
+本目录保存 NX302J 的门控候选、事务安装器、离线测试和实机证据。2026-12-21
+已在真机写入门控文件、`S08nx-charge-mode` 与 UCI `nx_gate=1`，完成冷启动
+回读和 `power_on` 双向写入验收。
 
 ## 结论
 
@@ -11,13 +12,12 @@
 `KEY_POWER`。迁移目标以原生 `e5-charge` 为唯一 RPC 和策略对象。实机只读快照中的充电配置为
 `enabled=1,start=70,stop=80,power_on=0`，`nx_gate` 未设置。
 
-当前唯一让屏幕合同失败的运行时条件是
-`/etc/rc.d/S08nx-charge-mode` 不存在。部署的策略仍为原始
-`e80c14c1...`，它拒绝改变 `configure.power_on`。因此本轮必须同时交付门控
-链接、已审查的 `charge-rpc` 策略补丁和最小 UCI 激活步骤。
-
-本轮交付的状态是候选可用、合成根事务测试通过、实机只读前置条件满足。
-候选尚未写入设备，所以不能把 `charge.power_on` 描述成已在实机转为可写。
+2026-12-21 真机结果：`S08nx-charge-mode -> ../init.d/nx-charge-mode` 已安装；
+`e5-charge.main.nx_gate=1`、`power_on=0`；`e5-charge.get` 返回
+`available=true`、`capacity=100`、`status=Not charging`、`nx_gate=true`。
+屏幕 API `/api/settings/charge` 的 `power_on` 已可写，HTTP POST true/false
+均返回 200 并读回一致。部署同时修复了 `ubus call` JSON 参数传递与
+`charge-dispatch.uc` 将整数 `0` 误当空字符串的问题。
 
 ## 上游对照
 

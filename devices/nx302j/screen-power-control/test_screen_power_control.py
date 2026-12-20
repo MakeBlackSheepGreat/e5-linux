@@ -299,7 +299,7 @@ class AdapterTests(unittest.TestCase):
 
 
 class UbusTransportTests(unittest.TestCase):
-    def test_transport_uses_argv_json_stdin_and_timeout(self):
+    def test_transport_passes_json_argument_and_timeout(self):
         calls = []
 
         def runner(command, **kwargs):
@@ -317,9 +317,17 @@ class UbusTransportTests(unittest.TestCase):
         command, options = calls[0]
         self.assertEqual(
             command,
-            ["/usr/bin/ubus", "-t", "2", "call", "e5-charge", "get"],
+            [
+                "/usr/bin/ubus",
+                "-t",
+                "2",
+                "call",
+                "e5-charge",
+                "get",
+                '{"unused":true}',
+            ],
         )
-        self.assertEqual(options["input"], b'{"unused":true}')
+        self.assertNotIn("input", options)
         self.assertEqual(options["timeout"], 2)
         self.assertFalse(options["check"])
 

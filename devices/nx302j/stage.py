@@ -135,6 +135,33 @@ UPSTREAM_E5_FILES = {
         'rootfs/overlay/opt/e5/gadget-guard.sh', 0o755, None),
 }
 
+MODEM_NODE_PERMS_MARKER = '# NX302J modem loader nodes:'
+MODEM_NODE_PERMS_BLOCK = """# NX302J modem loader nodes: system:system 0660, matching stock Android.
+for node in /dev/modem /dev/pmsys /dev/chsys /dev/phycp /dev/cp_dump; do
+    [ ! -c "$node" ] || { chown 1000:1000 "$node"; chmod 0660 "$node"; }
+done
+"""
+
+
+def stage_modem_node_perms(root):
+    """Extend the shared Android node policy with the NX302J loader devices."""
+    root = Path(root)
+    path = root / 'opt/e5/node-perms.sh'
+    text = path.read_text(encoding='utf-8')
+    if MODEM_NODE_PERMS_MARKER in text:
+        return False
+    anchor = '\nexit 0\n'
+    if text.count(anchor) != 1:
+        raise ValueError('Unexpected node-perms.sh exit anchor')
+    path.write_text(
+        text.replace(anchor, '\n' + MODEM_NODE_PERMS_BLOCK + anchor),
+        encoding='utf-8',
+        newline='\n',
+    )
+    path.chmod(0o755)
+    return True
+
+
 UPSTREAM_E5_SERVICES = (
     'e5-vendor',
     'e5-hw',
@@ -1554,6 +1581,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         for path in (TOP / 'rootfs/overlay/opt/e5').iterdir():
             if path.is_file():
                 copy(planned_root, path, 'opt/e5/' + path.name)
+        stage_modem_node_perms(planned_root)
         # Shared UI staging expects an E5-compatible base tree.  NX supplies
         # that base with its board-owned startup service and applies the
         # shared UI with the generic m8 profile to remove donor band defaults.

@@ -357,6 +357,19 @@ class HelperCompatibilityTests(unittest.TestCase):
                 '/usr/libexec/e5-charge-cli.uc configure 1 70 80'
             ])
 
+    def test_numeric_zero_power_on_reaches_the_controller(self):
+        run = run_helper(
+            'e5-charge', ['call', 'configure'],
+            json.dumps({
+                'enabled': 1, 'start': 70, 'stop': 80, 'power_on': 0,
+            }),
+            output='{"ok":true,"power_on":false}',
+        )
+        self.assertEqual(run['commands'], [
+            '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
+            '/usr/libexec/e5-charge-cli.uc configure 1 70 80 0'
+        ])
+
     def test_write_actions_map_to_existing_policy_commands(self):
         cases = [
             ('full_once', 'set full_once 1'),

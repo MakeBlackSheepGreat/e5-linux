@@ -30,6 +30,17 @@ def normalized(text):
 
 
 class PrepareLtsAudioIntegration(unittest.TestCase):
+    def test_candidate_delivery_excludes_legacy_pcm_provider(self):
+        names = BUILD_KERNEL["delivery_module_names"]([
+            "drivers/snd-soc-sprd-card.ko",
+            "sound/soc/sprd/snd-soc-sprd-platform.ko",
+            "sound/soc/sprd/sprd-dmaengine-pcm.ko",
+        ])
+        self.assertEqual(names, [
+            "snd-soc-sprd-card.ko",
+            "sprd-dmaengine-pcm.ko",
+        ])
+
     def test_clean_build_uses_nx_display_contract(self):
         self.assertNotIn(
             'test_display_handoff.py',

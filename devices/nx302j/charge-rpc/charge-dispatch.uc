@@ -31,7 +31,11 @@ function configure(data) {
     let stop = bounded(data.stop, 50, 100);
     if (start >= stop) die('charge_threshold_order');
     let command = 'configure ' + enabled + ' ' + start + ' ' + stop;
-    if (exists(data, 'power_on') && data.power_on != null && data.power_on != '')
+    // Ucode compares the number 0 equal to the empty string.  Reject only
+    // an actually empty string so integer 0 reaches the native controller.
+    let power_on = data.power_on;
+    if (exists(data, 'power_on') && power_on != null &&
+        (type(power_on) != 'string' || power_on != ''))
         command += ' ' + bounded(data.power_on, 0, 1);
     return command;
 }

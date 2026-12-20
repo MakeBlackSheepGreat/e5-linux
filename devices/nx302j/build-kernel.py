@@ -24,6 +24,27 @@ COMMON_DISPLAY_VALIDATORS = (
     'test_power_probe.py',
 )
 
+# The NX302J initramfs root gate accepts exactly the 256 runtime modules and
+# rejects the legacy PCM platform provider.  The selected provider is
+# sprd-dmaengine-pcm.ko, so do not ship the conflicting module in the candidate.
+EXCLUDED_MODULES = frozenset({
+    'snd-soc-sprd-platform.ko',
+})
+
+
+def delivery_module_names(module_order, excluded=EXCLUDED_MODULES):
+    names = []
+    seen = set()
+    for line in module_order:
+        name = Path(line).with_suffix('.ko').name
+        if name in excluded:
+            continue
+        if name in seen:
+            raise ValueError('Colliding module basename: ' + name)
+        seen.add(name)
+        names.append(name)
+    return names
+
 
 def config(base, here=HERE):
     if 'CONFIG_SPRD_UMS9620_CLK=y' not in base or 'CONFIG_PINCTRL_SPRD_QOGIRN6PRO=y' not in base:
@@ -92,11 +113,15 @@ def main(*, profile='nx302j', here=HERE):
     subprocess.run(['python3', str(TOP / 'upstream/wrap-image.py'),
                     str(out / 'Image'), str(out / 'Image.lk')], check=True)
     modules = out / 'modules'; modules.mkdir(exist_ok=True); names = set()
-    for line in (build / 'modules.order').read_text().splitlines():
+    order_lines = (build / 'modules.order').read_text().splitlines()
+    delivered = set(delivery_module_names(order_lines))
+    for line in order_lines:
         source = (build / line).with_suffix('.ko')
-        if source.name in names:
-            raise ValueError('Colliding module basename: ' + source.name)
-        names.add(source.name); target = modules / source.name; shutil.copy2(source, target)
+        if source.name not in delivered:
+            continue
+        names.add(source.name)
+        target = modules / source.name
+        shutil.copy2(source, target)
         subprocess.run(['aarch64-linux-gnu-strip', '--strip-debug', str(target)], check=True)
     for stale in modules.glob('*.ko'):
         if stale.name not in names:
