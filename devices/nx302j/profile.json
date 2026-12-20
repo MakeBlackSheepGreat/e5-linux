@@ -14,7 +14,7 @@
   "stock_build_date": "2025-12-19",
   "active_slot_observed": "b",
   "linux_boot_partition": "boot_a",
-  "linux_root": "sda77:/openwrt",
+  "linux_root": "sda77:/",
   "kernel_release": "6.18.54-nx302j-lts3",
   "panel": "td4160",
   "display": [
@@ -37,13 +37,13 @@
     "bluetooth_hci": true,
     "display_drm": true,
     "touch_input": true,
-    "cellular_data": false,
-    "battery_charging": false
+    "cellular_data": true,
+    "battery_charging": true
   },
   "trial": {
-    "candidate": "candidate10",
-    "boot_head48_sha256": "5734d1e772a9ee4ace497afc2dccfa127070094d79ae2d0aa1532e7dac837c47",
-    "root": "sda77:/.nx302j-lts3/root",
+    "candidate": "candidate-256-bootconfig",
+    "boot_head48_sha256": "e3cf4e133eaa71d615c444ba384650261dc44f4c01e1a4c9f3bf0b64dc310972",
+    "root": "sda77:/",
     "android_control_restored": true,
     "timed_reboot_verified": false,
     "panfrost_gles_readback": true,
@@ -76,8 +76,9 @@
     "battery_charging": true
   },
   "notes": [
-    "2026-12-17 candidate10 已从独立试验根启动。verified 仅记录本次 6.18 实测，false 包括未验收。",
-    "Panfrost 离屏回读和蓝牙扫描通过。TD4160 已实拍锁屏，用户本轮实测手指触控正常；触摸冷启动仍待验证。180 秒自动重启待核实。"
+    "2026-12-21 candidate-256-bootconfig 已从 sda77 独立根启动并完成 boot_a 写入回读。verified 仅记录 6.18 实测，false 表示未验收。",
+    "ModemManager 已发现并接管模组，蜂窝 5G NR 的 IPv4/IPv6 与 DNS 通过；e5-charge 可用，电量/电压/电流与 70/80 限充回读一致。",
+    "Panfrost 离屏回读、屏幕恢复健康门禁和蓝牙 HCI 通过；稳定帧率、6 轮冷启动与 Android B 跨重启往返仍未验收。"
   ],
   "notes_7_2_8": [
     "TD4160 在 DSI-1 输出 720×1612，触摸设备为 omnivision_tcm_touch。",

@@ -1,0 +1,20 @@
+#!/bin/sh
+# One-time migration to NX302J's aligned 5 GHz hotspot default.
+[ -r /etc/config/wireless ] || exit 0
+[ ! -e /etc/e5/nx302j-wireless-aligned ] || exit 0
+
+changed=0
+ssid=$(uci -q get wireless.default_radio0.ssid)
+case "$ssid" in
+''|OpenWrt|E5-Linux|MU300-OpenWrt|Changxing60-OpenWrt)
+	uci set wireless.default_radio0.ssid='Xiaoniu-OpenWrt' && changed=1
+	;;
+esac
+if [ "$(uci -q get wireless.radio0.band)" = 5g ] &&
+   [ "$(uci -q get wireless.radio0.channel)" = 36 ]; then
+	uci set wireless.radio0.channel='149' && changed=1
+fi
+[ "$changed" = 0 ] || uci commit wireless || exit 1
+mkdir -p /etc/e5
+printf 'v1\n' > /etc/e5/nx302j-wireless-aligned
+exit 0

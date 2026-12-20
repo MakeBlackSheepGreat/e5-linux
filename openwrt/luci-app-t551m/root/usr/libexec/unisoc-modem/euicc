@@ -875,8 +875,8 @@ def main():
         print(dump({'start': {'job': 'String', 'slot': 'String', 'action': 'String', 'transport': 'String',
                'eid': 'String', 'iccid': 'String', 'nickname': 'String', 'activation': 'String',
                'confirmation': 'String', 'confirm': 'String', 'aid': 'String',
-               'sequences': 'Array', 'remove': 'Boolean', 'scan_se': 'Boolean'}, 'status': {'job': 'String'},
-               'current': {}, 'answer': {'job': 'String', 'accept': 'Boolean'}, 'cancel': {'job': 'String'}}))
+               'sequences': [], 'remove': False, 'scan_se': False}, 'status': {'job': 'String'},
+               'current': {}, 'answer': {'job': 'String', 'accept': False}, 'cancel': {'job': 'String'}}))
         return
     try:
         raw = sys.stdin.buffer.read(8193)

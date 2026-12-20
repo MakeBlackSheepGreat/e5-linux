@@ -221,6 +221,7 @@ function status() {''')
     api = replace(api, 'function ubus_call(obj, method, args) {',
                   (HERE / 'sim-pin.uc').read_text(encoding='utf-8') + '\nfunction ubus_call(obj, method, args) {')
     return {'www/app.js': app, 'api.uc': api, 'settings.uc': settings, 'www/index.html': index,
+            'VERSION': (HERE / 'base/VERSION').read_text(encoding='utf-8'),
             'xkb/rules/e5': (HERE / 'xkb/rules/e5').read_text(encoding='utf-8'),
             'xkb/symbols/e5': (HERE / 'xkb/symbols/e5').read_text(encoding='utf-8'),
             'updates.uc': (HERE / 'base/updates.uc').read_text(encoding='utf-8'),
@@ -251,6 +252,7 @@ def stage(root, profile=None):
     for source, name in [
                          ('base/session', 'usr/libexec/e5-infoscreen/session'),
                          ('base/update', 'usr/libexec/e5-infoscreen/update'),
+                         ('base/update-job', 'usr/libexec/e5-infoscreen/update-job'),
                          ('base/service', 'etc/init.d/e5-infoscreen'),
                          ('base/plugin', 'usr/libexec/e5-infoscreen/plugin'),
                          ('sim-service', 'etc/init.d/t551m-sim-status'),

@@ -229,12 +229,20 @@ class Identity(unittest.TestCase):
                 self.assertEqual(
                     (root / 'tmp/sysinfo/model').read_bytes(),
                     '努比亚小牛 NX302J\n'.encode('utf-8'))
+                self.assertEqual(
+                    (root / 'etc/e5/android-slot').read_bytes(), b'b\n')
+                self.assertEqual(
+                    (root / 'etc/e5/linux-slot').read_bytes(), b'a\n')
+                self.assertEqual(
+                    (root / 'etc/e5/modem-slot').read_bytes(), b'b\n')
 
                 for target, source in (
                     ('etc/init.d/e5-board-identity',
                      'openwrt/overlay/etc/init.d/e5-board-identity'),
                     ('etc/uci-defaults/97-e5-hostname',
                      'openwrt/overlay/etc/uci-defaults/97-e5-hostname'),
+                    ('etc/uci-defaults/98-e5-nx302j-wireless',
+                     'openwrt/overlay/etc/uci-defaults/98-e5-nx302j-wireless'),
                 ):
                     target_path = root / target
                     self.assertEqual(
@@ -379,6 +387,19 @@ class Identity(unittest.TestCase):
             self.assertEqual(
                 (root / 'etc/e5/device-hostname').read_text(encoding='utf-8'),
                 'Xiaoniu\n')
+            self.assertEqual(
+                (root / 'usr/share/e5-infoscreen/VERSION').read_text(
+                    encoding='ascii'),
+                '1.6.7\n')
+            self.assertTrue(
+                (root / 'usr/libexec/e5-infoscreen/update-job').is_file())
+            self.assertTrue((root / 'etc/e5/release.json').is_file())
+            self.assertTrue((root / 'usr/lib/unisoc-ota/engine.py').is_file())
+            self.assertTrue((root / 'usr/libexec/rpcd/unisoc-ota').is_file())
+            self.assertEqual(
+                report['release_align']['profile'],
+                'nx302j',
+            )
             board = json.loads((root / 'etc/board.json').read_text(encoding='utf-8'))
             self.assertEqual(board['model']['name'], '努比亚小牛 NX302J')
             self.assertIn(
@@ -465,6 +486,20 @@ class Identity(unittest.TestCase):
             self.assertEqual(
                 Path(os.readlink(boot_link)).as_posix(),
                 '../init.d/nx-boot-default',
+            )
+            self.assertEqual(report['boot_ready']['status'], 'integrated')
+            boot_ready = root / 'usr/libexec/nx302j/boot-ready'
+            self.assertTrue(boot_ready.is_file())
+            ready_text = boot_ready.read_text(encoding='utf-8')
+            self.assertIn('nx-next-boot --rearm', ready_text)
+            self.assertIn('/run/.trial-guard/health-ok', ready_text)
+            self.assertIn('pidof dropbear', ready_text)
+            self.assertNotIn('reboot', ready_text)
+            ready_link = root / 'etc/rc.d/S99nx-boot-ready'
+            self.assertTrue(ready_link.is_symlink())
+            self.assertEqual(
+                Path(os.readlink(ready_link)).as_posix(),
+                '../init.d/nx-boot-ready',
             )
             self.assertIn(AURORA_STAGE.resolve(), loaded)
             for service in (
@@ -1070,6 +1105,78 @@ class Identity(unittest.TestCase):
                 (root / 'etc/modules.d/42-changxing60-touch').read_text(),
                 'spi-sprd\naxs15205\n',
             )
+
+    def test_shared_nv_runtime_is_deterministic_and_repairs_retired_mu300_links(self):
+        module = load_stage()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            put(root, 'etc/profile.d/mu300.sh', 'export PATH=$PATH:/opt/mu300/bin\n')
+            put(
+                root,
+                'etc/profile.d/mu300-update.sh',
+                '[ -s /etc/mu300/user-packages/note ] && cat /etc/mu300/user-packages/note\n',
+            )
+            put(root, 'etc/init.d/nx302j-identity', 'legacy identity\n')
+            put(root, 'etc/rc.d/S11nx302j-identity', 'legacy link\n')
+            put(root, 'etc/init.d/nx-debug-window', 'legacy debug window\n')
+            put(root, 'etc/rc.d/S99nx-debug-window', 'legacy link\n')
+            symlink_ready = True
+            try:
+                link = root / 'usr/bin/od'
+                link.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink('/opt/mu300/bin/busybox', link)
+            except (OSError, NotImplementedError):
+                symlink_ready = False
+
+            removed = module['cleanup_legacy_mu300_runtime'](root)
+            self.assertEqual(
+                set(removed),
+                {
+                    'etc/profile.d/mu300.sh',
+                    'etc/profile.d/mu300-update.sh',
+                    'etc/init.d/nx302j-identity',
+                    'etc/rc.d/S11nx302j-identity',
+                    'etc/init.d/nx-debug-window',
+                    'etc/rc.d/S99nx-debug-window',
+                },
+            )
+            changed = module['stage_busybox_applets'](root)
+            self.assertIn('usr/bin/od', changed)
+            self.assertTrue(os.path.lexists(root / 'usr/bin/od'))
+            if symlink_ready:
+                self.assertTrue((root / 'usr/bin/od').is_symlink())
+                self.assertEqual(
+                    os.readlink(root / 'usr/bin/od').replace('\\', '/'),
+                    '/opt/e5/bin/busybox',
+                )
+
+            first = module['stage_shared_nv_runtime'](root)
+            self.assertIn('opt/e5/vendor-start.sh', first)
+            vendor = (root / 'opt/e5/vendor-start.sh').read_bytes()
+            self.assertNotIn(b'\r', vendor)
+            self.assertEqual(len(vendor), 6549)
+            self.assertEqual(
+                hashlib.sha256(vendor).hexdigest(),
+                '8975dc52c0c180d130f40089d98624ec269b0df3e26469fccff4290f614a39f2',
+            )
+            self.assertIn(b'nr_fixnv*|nr_runtimenv*', vendor)
+            self.assertIn(b'for p in nr_modem nr_phy;', vendor)
+            self.assertIn(
+                b'mount --bind /run/e5-bootconfig.android "$A/proc/bootconfig"',
+                vendor,
+            )
+            self.assertIn(b'touch /run/e5-vendor-prepared', vendor)
+            service = (root / 'etc/init.d/e5-vendor').read_text(encoding='utf-8')
+            self.assertIn('/opt/e5/t551m-nv-prepare || return 1', service)
+            self.assertIn('/run/e5-vendor-prepared', service)
+            self.assertIn('/opt/e5/t551m-nv-stop quiesce', service)
+            self.assertIn('/opt/e5/t551m-nv-stop detach', service)
+
+            state = content_snapshot(root)
+            second = module['stage_shared_nv_runtime'](root)
+            self.assertEqual(second, ())
+            self.assertEqual(content_snapshot(root), state)
 
 
 if __name__ == '__main__':

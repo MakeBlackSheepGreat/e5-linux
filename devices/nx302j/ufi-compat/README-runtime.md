@@ -240,15 +240,30 @@ switchWiFiChip
 
 setAccessPointInfo SSID
   hotspot.ufi_action(cursor(), form)
-  hotspot.update(cursor(), {"ssid": ...})
+  hotspot.set_access_point(cursor(), form)
 
 setAccessPointInfo 密码
   hotspot.ufi_action(cursor(), form)
-  hotspot.update(cursor(), {"password": ...})
+  hotspot.set_access_point(cursor(), form)
+
+setAccessPointInfo 安全/广播/客户端数/隔离
+  OPEN / WPA2PSK / WPA3PSK / WPA2PSKWPA3PSK
+  hidden / maxassoc / isolate
+
+SET_USB_NETWORK_PROTOCAL
+  ui_compat POST dispatch
+  nx_ufi.usb_network_action(form)
+  /usr/libexec/unisoc-modem/device-usb set-net <ncm|rndis|ecm> permanent 1
+  device-usb get 回读并校验，失败时恢复原值
 ```
 
-频段不匹配、认证方式切换、隐藏 SSID、客户端隔离、最大客户端数或索引修改会被拒绝。
+频段不匹配、索引修改、非法认证组合或超出 1–64 的客户端上限会被拒绝。
 标准 UCI 重载未确认时返回 HTTP 500 JSON 错误，不返回 `result=success`。
+当标准 UCI 条目没有 `maxassoc` 时，读侧保持 UFI 的默认值 `8`，写入后才生成该项。
+
+`GET /api/ui/fields` 对电池电量、充电状态、当前电压电流、USB 网络协议等字段统一
+投影自 `/usr/libexec/nx302j/ufi-device.uc`，避免与 `/api/baseDeviceInfo` 两套
+数据源不一致。USB 协议 `0/1/2` 分别对应 NCM、RNDIS、ECM。
 
 只读设备路由链如下：
 
@@ -271,7 +286,8 @@ UFI-TOOLS 三头鉴权。`/api/getOnlyRndisSwitch` 将
 网络模式投影为 `{"result":"false"}`。该响应结构仍需真实 APK 抓包确认。
 
 只读路由模块只注册 GET 路径，不包含 shell、安装、位置、热点写入、USB 写入或
-启动写入入口。Linux 侧没有 ADB 所有者，因此不注册 `adb_alive` 与
+启动写入入口。`/api/ui/action` 的 `SET_USB_NETWORK_PROTOCAL` 单点映射到现有
+`device-usb` 所有者；Linux 侧没有 ADB 所有者，因此不注册 `adb_alive` 与
 `adb_wifi_setting`。
 
 离线 HTTP 协议入口：
@@ -299,8 +315,9 @@ hostapd 关闭状态、SSID 修改、密码修改、密码脱敏，以及只读�
 `hotspot-compat/stage_ufi.py` 是 `ufi-compat/stage.py` 的兼容入口。两个入口都安装
 同一组文件，并只向 `usr/lib/ufi-tools/ufitools/api/ui_compat.py` 写入
 `NX302J_UFI_COMPAT_V1` 标记和固定哈希
-`9f90caa86e05ad8d515e8927b838d77d298130cd7e9d597d0d99815782b4232c`。
-上一版 `6503df63...` 会在写入前按已知哈希迁移到标准 UCI 注释。
+`9c7aa6267b4658a46f078c280b7c4702f764a6eed5700607cec0c479d5643455`。
+上一版 `9f90caa8...` 会迁移字段聚合与 USB 动作补丁，更早的 `6503df63...`
+会先迁移到标准 UCI 注释后再升级。
 
 旧版 `NX302J_HOTSPOT_UFI_OVERLAY_V1` 补丁只有在字节哈希精确等于
 `e6d64933831899dfbdd4ea44693504de7ec2e1e20e89b9f3aa1cbfa3031ad70a` 时才作为可迁移

@@ -29,7 +29,7 @@
 | OTA engine | 旧 engine 的 `PROTECTED` 缺少 `etc/e5-nv` | 正式 engine 保护 NV |
 | OTA 状态和启动 | `/etc/unisoc-ota`、`/etc/rc.d/S06unisoc-ota` 缺失 | 正式 runtime 会建立状态目录和启动恢复链接 |
 | OTA 身份读取 | `ubus call unisoc-ota status` 返回 `Missing release identity; use full installer once` | 正式 root 必须先有 `/etc/e5/release.json` |
-| 信息屏更新 | 有 `updates.uc`，缺 `VERSION`、`ADAPTATION`、`update`、`update-job`，UCI 没有 `update_url` | 当前状态只能安全降级，不能发起兼容更新检查 |
+| 信息屏更新 | 有 `updates.uc`，现已补入上游 1.6.7 `VERSION`、`update`、`update-job`；尚无 NX302J 专用 `update_url` | 更新入口可加载，检查时安全返回 `update_source_missing` |
 
 旧 rpc 的 `status` 并非严格无副作用。其 `dispatch()` 在返回身份错误前执行 `STATE.mkdir()`。审计时该调用创建了原本不存在的空 `/etc/unisoc-ota`，随后只在该目录确认为空时执行 `rmdir`，回读为 `RESTORED_ABSENT`。此后没有再次调用设备状态或写接口。
 
@@ -48,7 +48,7 @@
 | `etc/e5/image-form` | 已有值保留，缺失时写入 `standalone` |
 | `etc/e5/feature-port.json` | 保留已有扩展字段，写入真实 `release_ready` 和未实机验证状态 |
 | `etc/e5/device-model` | `努比亚小牛 NX302J` |
-| `etc/e5/device-hostname` | `nx302j` |
+| `etc/e5/device-hostname` | `Xiaoniu` |
 
 `profile.json` 当前为 `release_ready=false`。staging 不会把这个值伪造为已验收。
 
@@ -110,14 +110,14 @@ python -B -X utf8 -m unittest discover `
 相关回归也通过：
 
 - `screen-settings-contract` 37 项通过。
-- `nx302j/test_identity.py` 22 项通过。
+- `nx302j/test_identity.py` 23 项通过。
 - 上游安装器 `test_ota` 与 `test_ota_rpc` 共 89 项通过，Windows 环境按用例跳过 68 项依赖 Linux 权限、锁和 xattr 的设备级测试。
 
 ## 部署依赖
 
-- 先把本模块接在主 `nx302j/stage.py` 之后运行。本次按约束没有修改主 staging。
+- 主 `nx302j/stage.py` 已在构建链末尾调用本模块，并保留已有 `build_epoch` 使重复 staging 幂等。
 - 目标 root 必须来自完整、可回退的 NX302J 候选构建，并包含真实内核模块和 BusyBox。
-- 信息屏基础包必须提供有效的 `VERSION` 和 `update-job`。当前仓库和真机都没有这两个文件，保护层会保持只读降级。
+- 信息屏基础包现已包含来自上游 Enceka/infoscreen 1.6.7 的 `VERSION` 与 `update-job`，主 staging 会一并交付；当前真机已补部署并在设置页读回 `1.6.7`。
 - `/etc/config/e5-infoscreen` 必须由发布者显式配置 NX302J 专用 HTTPS `update_url`。仓库没有可冒用的正式更新源。
 - 更新 feed 必须声明 `adaptation=nx302j-mobile-v1`，更新包必须带同值 `ADAPTATION`。
 - 写入设备前仍需完成备份、逐项写入检查、独立候选回读和用户授权窗口。
@@ -126,7 +126,6 @@ python -B -X utf8 -m unittest discover `
 
 - 正式 boot.img、rootfs、安装器 ZIP/TAR、`files/RELEASE.json`、`files/device-profile.json` 和 `BUILD.json` 尚未由本模块组装。
 - 上游 HEAD 的 `openwrt/build-profile-tf.py` 和 `openwrt/bundle/finalize-package.py` 没有 NX302J 的正式 MODELS 登记。本地工作树只有前者的未提交部分改动。完整安装入口仍需在允许范围内完成并复核。
-- `e5-infoscreen` 的 `VERSION` 与 `update-job` 来源尚未纳入 NX302J 完整发行包。没有它们时只能显示更新组件缺失。
 - 正式 HTTPS 更新 feed、发布包、SHA256 清单和 `nx302j-mobile-v1` 适配包尚未制作。
 - `profile.json` 仍为 `release_ready=false`，`installation_hardware_verified=false`。安装、升级、OTA、失败恢复和跨重启回退均未实机验收。
-- 真机仍是旧 7 方法 OTA runtime，缺少 release 身份和 `S06unisoc-ota`。本次没有部署，也没有执行安装、更新或重启。
+- 真机已部署 14 方法 OTA runtime、release 身份和 `S06unisoc-ota`，但尚未执行真实安装、升级、OTA 回滚或跨重启恢复验收。

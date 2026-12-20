@@ -36,6 +36,7 @@ UPSTREAM_ROOT = HERE.parents[2]
 PROFILE = "nx302j"
 OPENWRT = "25.12.5"
 DEVICE_MODEL = "努比亚小牛 NX302J"
+DEVICE_HOSTNAME = "Xiaoniu"
 ADAPTATION = "nx302j-mobile-v1\n"
 UPDATES = "usr/share/e5-infoscreen/updates.uc"
 UPDATES_UPSTREAM = "usr/share/e5-infoscreen/updates.upstream.uc"
@@ -345,7 +346,7 @@ def _plan(
 
     regular: dict[str, tuple[bytes, int]] = {
         "etc/e5/device-model": ((DEVICE_MODEL + "\n").encode("utf-8"), 0o644),
-        "etc/e5/device-hostname": ((PROFILE + "\n").encode("ascii"), 0o644),
+        "etc/e5/device-hostname": ((DEVICE_HOSTNAME + "\n").encode("ascii"), 0o644),
         "etc/e5/image-form": ((form + "\n").encode("ascii"), 0o644),
         "etc/e5/image-version": ((release["image_version"] + "\n").encode("ascii"), 0o644),
         "etc/e5/release.json": (_json_bytes(release), 0o644),
@@ -414,6 +415,11 @@ def _atomic_write(path: Path, data: bytes, mode: int) -> None:
 
 
 def _set_symlink(path: Path, target: str) -> None:
+    if os.name == "nt":
+        if os.path.lexists(path):
+            path.unlink()
+        os.symlink(target, path)
+        return
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     if os.path.lexists(temporary):
         os.unlink(temporary)

@@ -263,6 +263,102 @@ class StandardBackendTests(unittest.TestCase):
         self.assertEqual(updated['uciState']['wireless']['default_radio0']['key'], FAKE_NEW_KEY)
         self.assertNotIn(FAKE_NEW_KEY, json.dumps(updated['result']))
 
+    def test_ufi_set_access_point_applies_security_hidden_and_client_options(self):
+        form = {
+            'action': 'setAccessPointInfo',
+            'SSID': 'NX302J-Fixture',
+            'AuthMode': 'WPA2PSK',
+            'EncrypType': 'CCMP',
+            'Password': base64.b64encode(FAKE_KEY.encode()).decode(),
+            'ApMaxStationNumber': 12,
+            'ApBroadcastDisabled': 1,
+            'ApIsolate': 1,
+            'ChipIndex': 1,
+            'AccessPointIndex': 0,
+        }
+        updated = run_ucode(STANDARD_UCI, scenario({'name': 'ufi_action'}, form=form))
+        self.assertEqual(updated['result'], {
+            'ok': True,
+            'result': 'success',
+            'applied': ['hidden', 'maxassoc', 'isolate'],
+        })
+        iface = updated['uciState']['wireless']['default_radio0']
+        self.assertEqual(iface['maxassoc'], '12')
+        self.assertEqual(iface['hidden'], '1')
+        self.assertEqual(iface['isolate'], '1')
+        self.assertEqual(iface['encryption'], 'psk2+ccmp')
+        self.assertEqual(iface['key'], FAKE_KEY)
+
+        opened = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'ufi_action'},
+            form={
+                'action': 'setAccessPointInfo',
+                'SSID': 'NX302J-Fixture',
+                'AuthMode': 'OPEN',
+                'EncrypType': 'NONE',
+                'ApMaxStationNumber': 8,
+                'ApBroadcastDisabled': 0,
+                'ApIsolate': 0,
+                'ChipIndex': 1,
+                'AccessPointIndex': 0,
+            },
+        ))
+        self.assertEqual(opened['result'], {
+            'ok': True, 'result': 'success', 'applied': ['encryption', 'key'],
+        })
+        self.assertEqual(
+            opened['uciState']['wireless']['default_radio0']['encryption'], 'none')
+        self.assertEqual(
+            opened['uciState']['wireless']['default_radio0']['key'], '')
+
+        sec = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'ufi_action'},
+            form={
+                'action': 'setAccessPointInfo',
+                'SSID': 'NX302J-Fixture',
+                'AuthMode': 'WPA2PSKWPA3PSK',
+                'EncrypType': 'CCMP',
+                'Password': base64.b64encode(FAKE_NEW_KEY.encode()).decode(),
+                'ApMaxStationNumber': 8,
+                'ApBroadcastDisabled': 0,
+                'ApIsolate': 0,
+                'ChipIndex': 1,
+                'AccessPointIndex': 0,
+            },
+        ))
+        self.assertEqual(sec['result'], {
+            'ok': True,
+            'result': 'success',
+            'applied': ['encryption', 'key'],
+        })
+        self.assertEqual(
+            sec['uciState']['wireless']['default_radio0']['encryption'], 'sae-mixed')
+        self.assertEqual(
+            sec['uciState']['wireless']['default_radio0']['key'], FAKE_NEW_KEY)
+
+    def test_ufi_fields_and_update_follow_optional_hostapd_settings(self):
+        state = uci_state(default_radio0={
+            'encryption': 'sae-mixed',
+            'hidden': '1',
+            'maxassoc': '12',
+            'isolate': '1',
+        })
+        fields = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'ufi_fields'},
+            uciState=state,
+        ))['result']['ResponseList'][0]
+        self.assertEqual(fields['AuthMode'], 'WPA2PSKWPA3PSK')
+        self.assertEqual(fields['ApMaxStationNumber'], '12')
+        self.assertEqual(fields['ApBroadcastDisabled'], '1')
+        self.assertEqual(fields['ApIsolate'], '1')
+
+        invalid = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'ufi_action'},
+            form={'action': 'setAccessPointInfo', 'ApMaxStationNumber': 65},
+        ))
+        self.assertEqual(invalid['result'], {'ok': False, 'error': '最大客户端数无效'})
+        self.assertEqual(invalid['systemCalls'], [])
+
     def test_repeated_calls_reuse_one_ubus_connection_and_release_on_error(self):
         reply = run_ucode(STANDARD_UCI, scenario({'name': 'snapshot'}))
         self.assertEqual(reply['ubus']['connects'], 1)

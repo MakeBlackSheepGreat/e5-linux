@@ -158,7 +158,7 @@ if [ -f "$base/reload.fail" ]; then rm "$base/reload.fail"; exit 1; fi
                                  self.app+'/root/usr/libexec/rpcd/unisoc-network-performance','list'],
                                 capture_output=True,text=True,check=True)
         methods = json.loads(result.stdout)
-        self.assertEqual(methods['apply_offload'],{'enabled':'Boolean'})
+        self.assertEqual(methods['apply_offload'],{'enabled':True})
         acl = json.loads((APP/'root/usr/share/rpcd/acl.d/unisoc-network-performance.json').read_text())['unisoc-network-performance']
         self.assertEqual(acl['read']['ubus']['unisoc-network-performance'],['get','get_offload'])
         self.assertEqual(acl['write']['ubus']['unisoc-network-performance'],['apply','apply_offload'])

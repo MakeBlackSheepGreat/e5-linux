@@ -9,7 +9,7 @@
 | `charge.power_on` | 条件可用 | 要求 `e5-charge.get` 报告 `supported=true`、`available=true`，且 `/etc/rc.d/S08nx-charge-mode` 可执行；缺门控返回 `screen_power_boot_gate_missing`，后端不可用返回 `screen_power_unavailable`，POST 必须取得完整 `power_on/nx_gate` 回读 |
 | `system.default_boot` | 可读写（离线合同） | `screen-boot-control` → `nx-next-boot default-openwrt/android-switch`，支持 `linux` 兼容别名，写后读回 |
 | `system.android_once` | 条件可用，可读写（离线合同） | 仅默认 OpenWrt 且无待执行请求时显示 `action`；否则降级 `info`；不自动返回、不安排重启 |
-| `system.update_check` | 当前只读 | 更新组件缺失，GET 返回 `update_component_missing` 的 `info`；不伪造更新源 |
+| `system.update_check` | 条件可用 | `VERSION`、`update`、`update-job` 已由共享 infoscreen 1.6.7 staging 提供；未配置 NX302J 专用 `update_url` 时仍安全返回 `update_source_missing`，不伪造更新源 |
 | `notify.test` | 条件可用 | `screen-notify-control` 门控通道、真实音频/振动硬件和服务；不可用时保持 `info`，成功不声明物理出声/体感 |
 | `usb.usb_role` | 可读写（离线合同，Host 需备用管理） | `screen-usb-role` 写 PMIC `usb_role_policy`，写后 GET 回读和失败回滚 |
 | `usb.usb_host_boot` | 可读写（离线合同，Host 需备用管理） | 持久 `role_auto`；仅在后端报告主机能力、持久状态和回滚时开放 |

@@ -1,11 +1,22 @@
 # 努比亚小牛 NX302J · P720S15
 
-2026-12-17 与畅行 60 共用 linux-lts-e5 6.18.54 基线。candidate10 已启动，candidate11 已完成离线构建。两个候选 release 相同，按 profile.json 的 trial.boot_head48_sha256 区分。全新安装、整机升级和卸载尚未验证。完整清单见主项目 docs/30-hardware/NX302J-6.18-candidate10实机与后续适配-20261217.md。
+2026-12-21 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
+当前真机运行 `candidate-256-bootconfig`，`boot_a` 前 48 MiB SHA256 为
+`e3cf4e133eaa71d615c444ba384650261dc44f4c01e1a4c9f3bf0b64dc310972`；
+Android B 保持原状。源码已收口到 `e5-linux@e12e6b0` 的公共实现，最新完整候选镜像、
+正式安装/升级/卸载与跨重启往返仍待整机验收。
 
 ## 设备验证范围
 
-- 原厂 MyOS13.0.21_NX302J_UNI，UMS9620，UFS 4096。Android 保留 B 槽。candidate10 从 sda77 的 /.nx302j-lts3/root 运行，/openwrt 保留旧根。Android 控制块已回读，180 秒自动重启未证实。
-- 6.18 已实测 NCM、Panfrost 离屏 GLES、Cage 和 WebKit 的 GPU 工作量及蓝牙扫描。TD4160 运行时替换触摸模块后应用固件为 2100091131，合成滑动已解锁，实体触点和冷启动待验。手动加载 WLAN 后 5 GHz 热点完成 WPA2 和 DHCP。音频仅 Loopback，蜂窝出口未通，电源类为空。
+- 原厂 MyOS13.0.21_NX302J_UNI，UMS9620，UFS 4096。Android 保留 B 槽，OpenWrt 从
+  `/dev/sda77` 的 `/` 运行。当前启动未出现 IRQ 54 unbalanced enable、hard lockup
+  或 NETDEV WATCHDOG；Linux A 仍不写成功位，由 `nx-boot-ready` 在屏幕健康或 SSH
+  管理通道成立后取消旧 c13 定时器并有界重新武装。
+- 6.18 已实测 ModemManager 接管模组，5G NR 蜂窝 IPv4/IPv6 与 DNS 可用；SC27xx FGU
+  与 BQ256xx 充电节点、70/80 限充和 RPC 回读可用；标准 UCI/wpad 热点默认
+  `Xiaoniu-OpenWrt`、5 GHz 信道 149、VHT80；`e5-sms` 收件箱可读；Panfrost、
+  Cage、Cog 与 WPE 打开 `renderD128`；UFI-TOOLS 2333 可访问。TD4160 触摸与
+  屏幕恢复门禁需继续做跨重启验收；真实通话音频、蓝牙耳机链路与稳定帧率另案量化。
 - 7.2.8 的 kbase、VirGL、nx-wlr、显示、触摸、单卡联网、热点及限充记录单独保留。当前版本不可沿用旧验收结果。
 - bq256xx 和 sc27xx-fgu 对应 5000 mAh 电池。严禁照搬其他机型充电参数和功放路由。
 - **禁止在线卸载 sprd_wlan_combo 或 wcn_bsp**。补丁依据、计数器测试和旧版诊断见[历史记录](history/20261122.md)，其中旧进度已失效。

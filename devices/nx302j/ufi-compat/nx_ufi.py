@@ -18,7 +18,9 @@ from typing import Any, Dict, Iterable, List, Optional
 MARKER = "NX302J_UFI_COMPAT_V1"
 UCODE_PATH = "/usr/bin/ucode"
 BRIDGE_PATH = "/usr/libexec/nx302j/ufi-hotspot.uc"
+DEVICE_USB_PATH = "/usr/libexec/unisoc-modem/device-usb"
 TIMEOUT_SECONDS = 75.0
+USB_TIMEOUT_SECONDS = 12.0
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
 
@@ -41,8 +43,25 @@ _AP_TEXT_FIELDS = (
     "QrImageUrl",
 )
 _AP_FIELDS = frozenset((*_AP_TEXT_FIELDS, "AccessPointIndex"))
-_AUTH_MODES = frozenset(("OPEN", "WPA2PSK"))
-_APPLIED_FIELDS = frozenset(("ssid", "key"))
+_AUTH_MODES = frozenset(("OPEN", "WPA2PSK", "WPA3PSK", "WPA2PSKWPA3PSK"))
+_APPLIED_FIELDS = frozenset((
+    "ssid", "encryption", "key", "hidden", "maxassoc", "isolate",
+))
+DEVICE_FIELDS = frozenset((
+    "battery_value",
+    "battery_vol_percent",
+    "battery_charging",
+    "battery_status",
+    "usb_network_protocal",
+    "current_now",
+    "voltage_now",
+))
+USB_NETWORK_MODES = {
+    "0": "ncm",
+    "1": "rndis",
+    "2": "ecm",
+    "auto": "ncm",
+}
 
 
 class NxUfiError(Exception):
@@ -226,4 +245,134 @@ def hotspot_action(form: Dict[str, Any]) -> Dict[str, Any]:
         return {"result": "success", "applied": list(applied)}
     if set(data) != {"result"}:
         raise NxUfiError("NX302J 热点操作响应格式无效")
+    return {"result": "success"}
+
+
+def _device_snapshot() -> Dict[str, Any]:
+    try:
+        try:
+            from . import nx_ufi_device as device_adapter
+        except ImportError:
+            import nx_ufi_device as device_adapter
+        return device_adapter.snapshot()
+    except Exception:
+        raise NxUfiError("NX302J 设备状态读取失败") from None
+
+
+def device_fields(names: Iterable[str]) -> Dict[str, Any]:
+    """Project battery and USB fields from the canonical NX302J snapshot."""
+    requested = []
+    for name in names:
+        if name not in DEVICE_FIELDS:
+            continue
+        if name not in requested:
+            requested.append(name)
+    if not requested:
+        return {}
+    try:
+        snapshot = _device_snapshot()
+    except NxUfiError:
+        raise
+    except Exception:
+        raise NxUfiError("NX302J 设备状态读取失败") from None
+    ufi = snapshot.get("ufi")
+    if not isinstance(ufi, dict):
+        raise NxUfiError("NX302J 设备状态读取失败")
+    fields = ufi.get("fields")
+    base = ufi.get("baseDeviceInfo")
+    if not isinstance(fields, dict) or not isinstance(base, dict):
+        raise NxUfiError("NX302J 设备状态读取失败")
+    result: Dict[str, Any] = {}
+    for name in requested:
+        if name in ("current_now", "voltage_now"):
+            value = base.get(name)
+            result[name] = value if value is not None else ""
+        else:
+            value = fields.get(name)
+            result[name] = value if value is not None else ""
+    return result
+
+
+def _usb_state() -> Dict[str, Any]:
+    try:
+        result = subprocess.run(
+            [DEVICE_USB_PATH, "get"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=USB_TIMEOUT_SECONDS,
+            check=False,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise NxUfiError("NX302J USB 状态读取失败") from None
+    if result.returncode != 0 or len(result.stdout) > MAX_RESPONSE_BYTES:
+        raise NxUfiError("NX302J USB 状态读取失败")
+    try:
+        data = json.loads(bytes(result.stdout).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise NxUfiError("NX302J USB 状态读取失败") from None
+    if not isinstance(data, dict) or data.get("ok") != 1:
+        raise NxUfiError("NX302J USB 状态读取失败")
+    return data
+
+
+def _usb_set_network(mode: str, scope: str, enabled: str) -> None:
+    try:
+        result = subprocess.run(
+            [DEVICE_USB_PATH, "set-net", mode, scope, enabled],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=USB_TIMEOUT_SECONDS,
+            check=False,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise NxUfiError("NX302J USB 网络模式写入失败") from None
+    if result.returncode != 0 or len(result.stdout) > MAX_RESPONSE_BYTES:
+        raise NxUfiError("NX302J USB 网络模式写入失败")
+    try:
+        reply = json.loads(bytes(result.stdout).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise NxUfiError("NX302J USB 网络模式写入失败") from None
+    if not isinstance(reply, dict) or reply.get("ok") != 1:
+        raise NxUfiError("NX302J USB 网络模式写入失败")
+
+
+def usb_network_action(form: Dict[str, Any]) -> Dict[str, Any]:
+    """Map UFI's 0/1/2 USB network selector onto device-usb's persisted policy."""
+    if not isinstance(form, dict):
+        raise NxUfiError("NX302J USB 网络模式参数无效")
+    raw = form.get("usb_network_protocal")
+    if type(raw) is int:
+        raw = str(raw)
+    if not isinstance(raw, str):
+        raise NxUfiError("NX302J USB 网络模式参数无效")
+    raw = raw.strip().lower()
+    mode = USB_NETWORK_MODES.get(raw)
+    if mode is None:
+        raise NxUfiError("NX302J USB 网络模式参数无效")
+
+    current = _usb_state()
+    supported = current.get("net_supported")
+    if not isinstance(supported, list) or mode not in supported:
+        raise NxUfiError("当前内核不支持所选 USB 网络协议")
+    old_mode = current.get("net_mode")
+    old_scope = current.get("net_scope")
+    old_auto = "1" if current.get("net_auto") == 1 else "0"
+    if not isinstance(old_mode, str) or not isinstance(old_scope, str):
+        raise NxUfiError("NX302J USB 状态读取失败")
+    _usb_set_network(mode, "permanent", "1")
+    readback = _usb_state()
+    if (
+        readback.get("net_mode") != mode
+        or readback.get("net_scope") != "permanent"
+        or readback.get("net_auto") != 1
+    ):
+        try:
+            _usb_set_network(old_mode, old_scope, old_auto)
+        except NxUfiError:
+            pass
+        raise NxUfiError("NX302J USB 网络模式回读失败")
     return {"result": "success"}

@@ -53,6 +53,4 @@ start_service() {
     procd_set_param stdout 1
     procd_set_param stderr 1
     procd_close_instance
-    /usr/libexec/nx-boot-compat/nx-next-boot --rearm 2>&1 |
-        logger -t nx-boot-default 2>/dev/null || true
 }

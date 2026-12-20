@@ -157,6 +157,29 @@ function chip_index(wifi) {
     return is_2g(wifi) ? '0' : '1';
 }
 
+function auth_mode_for(encryption, secured) {
+    if (!secured || encryption == 'none')
+        return 'OPEN';
+    if (encryption == 'sae' || encryption == 'sae+ccmp' || encryption == 'sae+ccmp+cmac')
+        return 'WPA3PSK';
+    if (encryption == 'sae-mixed' || encryption == 'psk2+sae' ||
+        encryption == 'sae-mixed+ccmp' || encryption == 'psk2+sae+ccmp')
+        return 'WPA2PSKWPA3PSK';
+    return 'WPA2PSK';
+}
+
+function encryption_for(auth) {
+    if (auth == 'OPEN')
+        return 'none';
+    if (auth == 'WPA2PSK' || auth == 'WPA2(AES)-PSK')
+        return 'psk2+ccmp';
+    if (auth == 'WPA3PSK')
+        return 'sae';
+    if (auth == 'WPA2PSKWPA3PSK')
+        return 'sae-mixed';
+    return null;
+}
+
 function current() {
     let cur = uci_cursor(), radio = cur?.get_all('wireless', RADIO);
     let iface = cur?.get_all('wireless', SECTION);
@@ -167,6 +190,9 @@ function current() {
     let secured = (iface.encryption != null && iface.encryption != 'none') || length(key) > 0;
     let encryption = type(iface.encryption) == 'string' && length(iface.encryption)
         ? iface.encryption : (secured ? 'psk2' : 'none');
+    let max_clients = integer(iface.maxassoc);
+    if (max_clients == null || max_clients < 1 || max_clients > 64)
+        max_clients = 8;
     let disabled = radio.disabled == '1' || iface.disabled == '1';
     let runtime = bus_call('network.wireless', 'status', {});
     let rstate = runtime?.[RADIO];
@@ -197,7 +223,10 @@ function current() {
         ssid: ssid,
         secured: secured,
         encryption: encryption,
+        auth_mode: auth_mode_for(encryption, secured),
         hidden: iface.hidden == '1',
+        max_clients: max_clients,
+        isolated: iface.isolate == '1',
         up: up,
         channel: channel ?? null,
         band: band ?? null,
@@ -345,9 +374,9 @@ export function snapshot(c) {
         secured: wifi.secured,
         hidden: wifi.hidden,
         encryption: wifi.encryption,
-        auth_mode: wifi.secured ? 'WPA2PSK' : 'OPEN',
-        max_clients: 8,
-        isolated: false,
+        auth_mode: wifi.auth_mode,
+        max_clients: wifi.max_clients,
+        isolated: wifi.isolated,
         channel: wifi.channel,
         band: wifi.band,
         htmode: wifi.htmode,
@@ -475,58 +504,59 @@ export function ufi_fields(c) {
             ChipIndex: chip_index(state),
             SSID: state.ssid,
             Password: encode_base64(key ?? ''),
-            AuthMode: state.secured ? 'WPA2PSK' : 'OPEN',
+            AuthMode: state.auth_mode,
             ApMaxStationNumber: '' + state.max_clients,
             ApBroadcastDisabled: state.hidden ? '1' : '0',
-            ApIsolate: '0',
+            ApIsolate: state.isolated ? '1' : '0',
             QrImageUrl: '/linux/placeholder.svg'
         }]
     };
 };
 
-function apply_setting(id, value) {
-    if (id != 'ssid' && id != 'key') return false;
-    let cur = uci_cursor();
-    if (!cur) return false;
-    try {
-        cur.set('wireless', SECTION, id, value);
-        if (!cur.commit('wireless')) return false;
-        return system('wifi reload >/dev/null 2>&1') == 0;
-    } catch (error) {
-        return false;
-    }
-}
-
 function apply_changes(state, changes) {
-    let ssid_change = exists(changes, 'ssid') && changes.ssid != state.ssid;
-    let password_change = false;
-    if (exists(changes, 'password') && provided(changes.password)) {
-        if (!state.secured)
-            return { ok: false, error: '开放热点不接受密码' };
-        if (!printable_password(changes.password))
-            return { ok: false, error: '热点密码格式无效' };
-        let key = read_key();
-        password_change = key === null || changes.password != key;
-    }
-
+    let cur = uci_cursor();
+    if (!cur)
+        return { ok: false, error: '热点配置写入不可用' };
+    let order = ['ssid', 'encryption', 'key', 'hidden', 'maxassoc', 'isolate'];
+    let before = {};
     let applied = [];
-    let renamed = false;
-    if (ssid_change) {
-        if (!apply_setting('ssid', changes.ssid))
-            return { ok: false, error: '热点名称更新失败' };
-        renamed = true;
-        push(applied, 'ssid');
+    for (let i = 0; i < length(order); i++) {
+        let name = order[i];
+        if (!exists(changes, name))
+            continue;
+        let current_value = cur.get('wireless', SECTION, name);
+        let old = current_value == null ? '' : '' + current_value;
+        let desired = '' + changes[name];
+        if (old == desired)
+            continue;
+        before[name] = old;
+        cur.set('wireless', SECTION, name, desired);
+        push(applied, name);
     }
-    if (password_change) {
-        if (!apply_setting('key', changes.password)) {
-            if (renamed && !apply_setting('ssid', state.ssid))
-                return { ok: false, error: '热点密码更新失败，名称回退未确认' };
-            return { ok: false, error: '热点密码更新失败' };
+    if (!length(applied))
+        return { ok: true, applied: [], unchanged: true };
+    try {
+        if (!cur.commit('wireless')) {
+            try { cur.revert('wireless'); } catch (error) {}
+            return { ok: false, error: '热点配置保存失败' };
         }
-        push(applied, 'key');
     }
-    return length(applied) ? { ok: true, applied: applied } :
-        { ok: true, applied: [], unchanged: true };
+    catch (error) {
+        try { cur.revert('wireless'); } catch (revert_error) {}
+        return { ok: false, error: '热点配置保存失败' };
+    }
+    if (system('wifi reload >/dev/null 2>&1') == 0)
+        return { ok: true, applied: applied };
+    let restore = uci_cursor();
+    if (restore) {
+        for (let name in before)
+            restore.set('wireless', SECTION, name, before[name]);
+        try {
+            restore.commit('wireless');
+            system('wifi reload >/dev/null 2>&1');
+        } catch (error) {}
+    }
+    return { ok: false, error: '热点重载失败' };
 };
 
 // Common raw-text update contract for LuCI and other local callers. Password
@@ -546,7 +576,17 @@ export function update(c, changes) {
     let state = snapshot(c);
     if (!state.available)
         return { ok: false, error: 'No hotspot configured' };
-    return apply_changes(state, changes);
+    let uci_changes = {};
+    if (exists(changes, 'ssid'))
+        uci_changes.ssid = changes.ssid;
+    if (exists(changes, 'password') && provided(changes.password)) {
+        if (!state.secured)
+            return { ok: false, error: '开放热点不接受密码' };
+        if (!printable_password(changes.password))
+            return { ok: false, error: '热点密码格式无效' };
+        uci_changes.key = changes.password;
+    }
+    return apply_changes(state, uci_changes);
 };
 
 function set_access_point(c, form) {
@@ -561,42 +601,60 @@ function set_access_point(c, form) {
     if (exists(form, 'SSID')) {
         if (!valid_ssid(form.SSID))
             return { ok: false, error: '热点名称无效' };
-        changes.ssid = form.SSID;
+        if (form.SSID != state.ssid)
+            changes.ssid = form.SSID;
     }
 
+    let target_auth = state.auth_mode;
     if (exists(form, 'AuthMode') && provided(form.AuthMode)) {
         let mode = form.AuthMode;
-        if (type(mode) != 'string')
+        if (type(mode) != 'string' || encryption_for(mode) == null)
             return { ok: false, error: '热点认证方式无效' };
-        let requested_secured = null;
-        if (mode == 'OPEN')
-            requested_secured = false;
-        else if (mode == 'WPA2PSK' || mode == 'WPA2(AES)-PSK')
-            requested_secured = true;
-        if (requested_secured == null || requested_secured != state.secured)
-            return { ok: false, error: '热点认证方式切换不受支持' };
+        target_auth = mode;
     }
 
     if (exists(form, 'EncrypType') && provided(form.EncrypType)) {
         let enc = form.EncrypType;
-        if (type(enc) != 'string' || (state.secured ? enc != 'CCMP' : enc != 'NONE'))
+        if (type(enc) != 'string' || (target_auth == 'OPEN'
+                ? enc != 'NONE'
+                : (enc != 'CCMP' && enc != 'AES')))
             return { ok: false, error: '热点加密方式不受支持' };
     }
+    let target_encryption = encryption_for(target_auth);
+    if (target_encryption == null)
+        return { ok: false, error: '热点认证方式无效' };
+    if (target_encryption != state.encryption)
+        changes.encryption = target_encryption;
 
+    let password = null;
     if (exists(form, 'Password') && form.Password != null && form.Password != '') {
         let encoded = form.Password;
         if (type(encoded) != 'string')
             return { ok: false, error: '热点密码格式无效' };
-        let password = decode_base64(encoded);
+        password = decode_base64(encoded);
         if (!printable_password(password))
             return { ok: false, error: '热点密码格式无效' };
-        changes.password = password;
+    }
+    let current_key = read_key();
+    if (target_auth == 'OPEN') {
+        if (current_key != null && current_key != '')
+            changes.key = '';
+    }
+    else {
+        if (password != null) {
+            if (password != current_key)
+                changes.key = password;
+        }
+        else if (!state.secured || !printable_password(current_key ?? ''))
+            return { ok: false, error: '热点密码格式无效' };
     }
 
     if (exists(form, 'ApMaxStationNumber') && provided(form.ApMaxStationNumber)) {
         let maximum = integer(form.ApMaxStationNumber);
-        if (maximum == null || maximum != state.max_clients)
-            return { ok: false, error: '最大客户端数不支持修改' };
+        if (maximum == null || maximum < 1 || maximum > 64)
+            return { ok: false, error: '最大客户端数无效' };
+        if (maximum != state.max_clients)
+            changes.maxassoc = '' + maximum;
     }
 
     if (exists(form, 'ApBroadcastDisabled') && provided(form.ApBroadcastDisabled)) {
@@ -604,13 +662,15 @@ function set_access_point(c, form) {
         if (broadcast_disabled == null || (broadcast_disabled != 0 && broadcast_disabled != 1))
             return { ok: false, error: '广播状态无效' };
         if ((broadcast_disabled == 1) != state.hidden)
-            return { ok: false, error: '隐藏 SSID 不支持修改' };
+            changes.hidden = broadcast_disabled == 1 ? '1' : '0';
     }
 
     if (exists(form, 'ApIsolate') && provided(form.ApIsolate)) {
         let isolate = integer(form.ApIsolate);
-        if (isolate == null || isolate != 0)
-            return { ok: false, error: '客户端隔离不支持修改' };
+        if (isolate == null || (isolate != 0 && isolate != 1))
+            return { ok: false, error: '客户端隔离设置无效' };
+        if ((isolate == 1) != state.isolated)
+            changes.isolate = isolate == 1 ? '1' : '0';
     }
 
     if (exists(form, 'ChipIndex') && provided(form.ChipIndex)) {

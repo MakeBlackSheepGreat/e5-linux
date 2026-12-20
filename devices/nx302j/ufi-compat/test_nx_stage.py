@@ -116,7 +116,9 @@ class NxStageUfiTests(unittest.TestCase):
             raise AssertionError("unexpected runpy path: " + str(path))
 
         replacements = {
+            "stage_modem_node_perms": lambda target: False,
             "stage_identity": lambda target: calls.append("identity"),
+            "stage_upstream_services": lambda target: {},
             "stage_battery_history": lambda target: None,
             "stage_screen": lambda target: None,
             "stage_luci_screen": lambda target: {},
@@ -125,12 +127,14 @@ class NxStageUfiTests(unittest.TestCase):
             "stage_touch": lambda target: None,
             "stage_aurora": lambda target: {"root": str(target)},
             "stage_boot_compat": lambda target: {},
+            "stage_boot_ready": lambda target: {},
             "stage_nv_compat": lambda target: {},
             "stage_charge_rpc": lambda target: {},
             "stage_charge_boot_gate": lambda target: {},
             "_stage_ufi_overlay": lambda target: calls.append("ufi") or {
                 "status": "hotspot_only",
             },
+            "stage_release_align": lambda target: {},
         }
 
         with tempfile.TemporaryDirectory() as directory:

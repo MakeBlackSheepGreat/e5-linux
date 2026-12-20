@@ -50,7 +50,10 @@ DEVICE_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py"
 PROFILE = "etc/e5/device-profile"
 
 UPSTREAM_UI_SHA256 = "5dcd4f92c77111e7155fc87dbd7657ec3fcc61dafb963ec96876d2769a0c77d5"
-PATCHED_UI_SHA256 = "9f90caa86e05ad8d515e8927b838d77d298130cd7e9d597d0d99815782b4232c"
+PATCHED_UI_SHA256 = "9c7aa6267b4658a46f078c280b7c4702f764a6eed5700607cec0c479d5643455"
+PREVIOUS_DEVICE_FIELDS_UI_SHA256 = (
+    "9f90caa86e05ad8d515e8927b838d77d298130cd7e9d597d0d99815782b4232c"
+)
 PREVIOUS_PATCHED_UI_SHA256 = "6503df63b7bcd427a7a35dc6bea93c4e064f76162213eccc0ce00963a6f78ee1"
 LEGACY_PATCHED_UI_SHA256 = "e6d64933831899dfbdd4ea44693504de7ec2e1e20e89b9f3aa1cbfa3031ad70a"
 LEGACY_FILES_SHA256 = {
@@ -71,7 +74,7 @@ REQUIRED_UPSTREAM_SHA256 = {
 }
 TEMPLATE_SHA256 = {
     "nx-ufi-bridge.uc": "51e9e984a05567a360fdab5cc125497fa17d8abdfdbf9ef074dd857c4e6a7da7",
-    "nx_ufi.py": "a05919156d22811ccf662f4cbfa15c9bf32c55313b57214cb8bfa885df082651",
+    "nx_ufi.py": "dd0cfc3bef3a8a042354010ff996f010ea187a653bbf2a64c79bbbd4e708c12e",
     "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
     "ufi-device.uc": "93099a5c0e5a2a09b0b0b646f5c01136bdf63f99afd75f028125f36e6a46a930",
     "nx_ufi_device.py": "cdb2e0659b6440545eb4031b629267fbe6b200bd5ee91054b99cfcb5591dfe69",
@@ -97,6 +100,52 @@ FIELDS_ANCHOR = """        payload: Dict[str, Any] = {}
 """
 FIELDS_PATCH = """        payload: Dict[str, Any] = {}
         hotspot_names = [name for name in names if name in _nx_ufi.HOTSPOT_QUERIES]
+        device_names = [name for name in names if name in _nx_ufi.DEVICE_FIELDS]
+        hotspot_values: Dict[str, Any] = {}
+        if hotspot_names:
+            try:
+                hotspot_values = _nx_ufi.hotspot_fields(hotspot_names)
+            except _nx_ufi.NxUfiError as exc:
+                raise ApiError(str(exc), 500) from None
+        device_values: Dict[str, Any] = {}
+        if device_names:
+            try:
+                device_values = _nx_ufi.device_fields(device_names)
+            except _nx_ufi.NxUfiError as exc:
+                raise ApiError(str(exc), 500) from None
+        for name in names:
+            if not name:
+                continue
+            if name in _nx_ufi.HOTSPOT_QUERIES:
+                payload.update(hotspot_values)
+            elif name in _nx_ufi.DEVICE_FIELDS:
+                payload[name] = device_values[name]
+            elif name == "queryDeviceAccessControlList":
+"""
+
+ACTION_ANCHOR = """        try:
+            result = _dispatch(app, control, action, form)
+        except system_control.ControlError as exc:
+            raise ApiError(str(exc))
+"""
+ACTION_PATCH = """        if action in _nx_ufi.HOTSPOT_ACTIONS:
+            try:
+                return json_response(_nx_ufi.hotspot_action(form))
+            except _nx_ufi.NxUfiError as exc:
+                raise ApiError(str(exc), 500) from None
+        if action == "SET_USB_NETWORK_PROTOCAL":
+            try:
+                return json_response(_nx_ufi.usb_network_action(form))
+            except _nx_ufi.NxUfiError as exc:
+                raise ApiError(str(exc), 500) from None
+        try:
+            result = _dispatch(app, control, action, form)
+        except system_control.ControlError as exc:
+            raise ApiError(str(exc))
+"""
+
+PREVIOUS_FIELDS_PATCH = """        payload: Dict[str, Any] = {}
+        hotspot_names = [name for name in names if name in _nx_ufi.HOTSPOT_QUERIES]
         hotspot_values: Dict[str, Any] = {}
         if hotspot_names:
             try:
@@ -111,12 +160,7 @@ FIELDS_PATCH = """        payload: Dict[str, Any] = {}
             elif name == "queryDeviceAccessControlList":
 """
 
-ACTION_ANCHOR = """        try:
-            result = _dispatch(app, control, action, form)
-        except system_control.ControlError as exc:
-            raise ApiError(str(exc))
-"""
-ACTION_PATCH = """        if action in _nx_ufi.HOTSPOT_ACTIONS:
+PREVIOUS_ACTION_PATCH = """        if action in _nx_ufi.HOTSPOT_ACTIONS:
             try:
                 return json_response(_nx_ufi.hotspot_action(form))
             except _nx_ufi.NxUfiError as exc:
@@ -258,26 +302,48 @@ def _migrate_legacy_ui_compat(text: str) -> str:
     return text
 
 
+def _migrate_device_fields_ui_compat(text: str) -> str:
+    text = _replace_once(
+        text,
+        PREVIOUS_FIELDS_PATCH,
+        FIELDS_PATCH,
+        "previous ui_compat.py fields",
+    )
+    text = _replace_once(
+        text,
+        PREVIOUS_ACTION_PATCH,
+        ACTION_PATCH,
+        "previous ui_compat.py actions",
+    )
+    if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
+        raise ValueError("migrated ui_compat.py hash mismatch")
+    return text
+
+
 def patch_ui_compat(raw: bytes) -> bytes:
     text = _normalized(raw, "ui_compat.py")
     digest = _sha256(text.encode("utf-8"))
     if MARKER in text or LEGACY_MARKER in text:
         if text.count(MARKER) == 1 and LEGACY_MARKER not in text:
             if digest != PATCHED_UI_SHA256:
-                if digest != PREVIOUS_PATCHED_UI_SHA256:
+                if digest == PREVIOUS_DEVICE_FIELDS_UI_SHA256:
+                    text = _migrate_device_fields_ui_compat(text)
+                elif digest == PREVIOUS_PATCHED_UI_SHA256:
+                    old_comment = (
+                        "# NX302J_UFI_COMPAT_V1: discover the standalone hostapd owner."
+                    )
+                    new_comment = (
+                        "# NX302J_UFI_COMPAT_V1: route hotspot fields/actions "
+                        "through standard UCI hotspot."
+                    )
+                    if text.count(old_comment) != 1:
+                        raise ValueError("unknown patched ui_compat.py content")
+                    text = text.replace(old_comment, new_comment, 1)
+                    if _sha256(text.encode("utf-8")) != PREVIOUS_DEVICE_FIELDS_UI_SHA256:
+                        raise ValueError("migrated ui_compat.py hash mismatch")
+                    text = _migrate_device_fields_ui_compat(text)
+                else:
                     raise ValueError("unknown patched ui_compat.py content")
-                old_comment = (
-                    "# NX302J_UFI_COMPAT_V1: discover the standalone hostapd owner."
-                )
-                new_comment = (
-                    "# NX302J_UFI_COMPAT_V1: route hotspot fields/actions "
-                    "through standard UCI hotspot."
-                )
-                if text.count(old_comment) != 1:
-                    raise ValueError("unknown patched ui_compat.py content")
-                text = text.replace(old_comment, new_comment, 1)
-                if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
-                    raise ValueError("migrated ui_compat.py hash mismatch")
             return text.encode("utf-8")
         if text.count(LEGACY_MARKER) == 1 and MARKER not in text:
             if digest != LEGACY_PATCHED_UI_SHA256:

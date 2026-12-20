@@ -584,6 +584,33 @@ class RuntimeTransactionTests(unittest.TestCase):
         self.assertNotEqual(plain.returncode, 0)
         self.assertIn("warning: unexpected_control", plain.stdout)
 
+    def test_status_and_next_survive_broken_path_od(self) -> None:
+        fixture = self.fixture
+        fixture.seed(ANDROID_LEGACY_BLOCK, intent="linux")
+        fixture.install_tool_shim("od", "#!/bin/sh\nexit 127\n")
+        busybox = fixture.fake_bin / "e5-busybox"
+        fixture.install_tool_shim(
+            "e5-busybox",
+            "#!/bin/sh\n"
+            '[ "${1:-}" = od ] || exit 127\n'
+            "shift\n"
+            'exec /usr/bin/od "$@"\n',
+        )
+
+        result = fixture.run(
+            "status",
+            "--json",
+            NX_BOOT_BUSYBOX=shell_path(busybox),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = json.loads(result.stdout)
+        self.assertEqual(state["control_hex"], ANDROID_LEGACY_HEX)
+        self.assertEqual(state["warning"], "legacy_android_a_success_bit")
+
+        next_boot = fixture.run("next", NX_BOOT_BUSYBOX=shell_path(busybox))
+        self.assertEqual(next_boot.returncode, 0, next_boot.stderr)
+        self.assertEqual(next_boot.stdout.strip(), "android")
+
     def test_status_cli_defaults_and_rejects_extra_arguments(self) -> None:
         fixture = self.fixture
         fixture.seed(LINUX_BLOCK, intent="linux")
@@ -3465,8 +3492,8 @@ class StageIntegrationTests(unittest.TestCase):
             self.assertIn('export NX_BOOT_MISC="$target"', service)
             self.assertIn("status --json", service)
             self.assertIn("/usr/libexec/nx-boot-compat/boot-default.uc", service)
-            self.assertIn("/usr/libexec/nx-boot-compat/nx-next-boot --rearm",
-                          service)
+            self.assertNotIn("/usr/libexec/nx-boot-compat/nx-next-boot --rearm",
+                             service)
             self.assertIn("procd_open_instance auto-default", service)
             self.assertNotIn("--auto-default", service)
             self.assertNotIn("successful=1", service)
@@ -3483,7 +3510,7 @@ class StageIntegrationTests(unittest.TestCase):
         generated = module["BOOT_DEFAULT_SERVICE"].replace("\r\n", "\n")
         source = SERVICE_FILE.read_text(encoding="utf-8").replace("\r\n", "\n")
         self.assertEqual(source, generated)
-        self.assertIn("--rearm", source)
+        self.assertNotIn("--rearm", source)
         self.assertNotIn("/run/stay", source)
         self.assertNotIn(".trial-guard", source)
 

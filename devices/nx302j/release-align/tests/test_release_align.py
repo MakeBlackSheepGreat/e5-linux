@@ -162,7 +162,7 @@ class ReleaseMetadataTests(Fixture):
         )
         self.assertEqual(
             (self.root / "etc/e5/device-hostname").read_text(encoding="ascii"),
-            "nx302j\n",
+            "Xiaoniu\n",
         )
         self.assertEqual(
             (self.root / "etc/e5/image-form").read_text(encoding="ascii"),

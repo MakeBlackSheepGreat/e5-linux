@@ -27,7 +27,7 @@ MODULE_PATH = HERE / 'stage-runtime.py'
 ARTIFACT_ROOT = HERE.parents[2]
 DEFAULT_ARCHIVE = ARTIFACT_ROOT / 'artifacts/nx-display/native/native-ui.tgz'
 EXPECTED_MANIFEST_SHA256 = (
-    '42716abb616accfa28b6a9d42b08eaa98f0035255aefa74f810584476fbffec1'
+    'df2efc7de1d1766e081f966361fd3d9f7bfd4578fa42b5b6f285ae6fba395626'
 )
 
 ROOT_LIBRARIES = (
@@ -307,7 +307,7 @@ class ArchiveValidationTests(unittest.TestCase):
     def test_repository_artifact_is_valid_and_pinned(self):
         self.assertTrue(DEFAULT_ARCHIVE.is_file(), str(DEFAULT_ARCHIVE))
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)
-        self.assertEqual(len(package.files), 76)
+        self.assertEqual(len(package.files), 79)
         self.assertEqual(package.manifest_sha256, EXPECTED_MANIFEST_SHA256)
         self.assertEqual(package.archive, DEFAULT_ARCHIVE.resolve())
         self.assertEqual(
@@ -324,8 +324,11 @@ class ArchiveValidationTests(unittest.TestCase):
             'opt/nx-e5/nx-keys',
             'opt/nx-e5/sml-voltage-check',
             'opt/nx-e5/upstream/builtin/phone/manifest.json',
+            'opt/nx-e5/upstream/VERSION',
             'opt/nx-e5/upstream/www/app.js',
             'usr/libexec/e5-infoscreen/plugin',
+            'usr/libexec/e5-infoscreen/update',
+            'usr/libexec/e5-infoscreen/update-job',
         }
         self.assertTrue(
             expected_paths.issubset({item.path for item in package.files}))
@@ -639,6 +642,8 @@ class ArchiveValidationTests(unittest.TestCase):
             'usr/libexec/e5-screen-output',
             'usr/libexec/e5-infoscreen/output-power',
             'usr/libexec/e5-infoscreen/plugin',
+            'usr/libexec/e5-infoscreen/update',
+            'usr/libexec/e5-infoscreen/update-job',
             'usr/libexec/unisoc-modem/cpu-control',
         )
         for rel in allowed:
@@ -764,7 +769,7 @@ class StagingTests(unittest.TestCase):
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)
         first = stage_runtime.stage(root, DEFAULT_ARCHIVE)
 
-        self.assertEqual(first['payload_count'], 76)
+        self.assertEqual(first['payload_count'], 79)
         self.assertEqual(first['manifest_sha256'], EXPECTED_MANIFEST_SHA256)
         self.assertEqual(len(first['written']), first['payload_count'] + 2)
         self.assertEqual(first['unchanged'], [])
@@ -783,7 +788,7 @@ class StagingTests(unittest.TestCase):
             'opt/nx-e5/upstream/www/plugins/phone',
         ])
         self.assertEqual(first['links_created'], expected_links)
-        self.assertEqual(first['verified']['files'], 76)
+        self.assertEqual(first['verified']['files'], 79)
         self.assertEqual(
             first['boot_compat'],
             {'status': 'not_integrated', 'enabled': False},
@@ -837,7 +842,7 @@ class StagingTests(unittest.TestCase):
                 os.readlink(root / 'etc/rc.d' / link_name), target)
 
         verified = stage_runtime.verify(root, DEFAULT_ARCHIVE)
-        self.assertEqual(verified['files'], 76)
+        self.assertEqual(verified['files'], 79)
         self.assertEqual(verified['manifest_sha256'], EXPECTED_MANIFEST_SHA256)
         self.assertEqual(
             stage_runtime.verify(root)['manifest_sha256'],

@@ -148,7 +148,7 @@ HUP、INT、TERM 由独立 trap 转为非零退出，再由 EXIT trap 在删除�
 python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/boot-compat -p "test_*.py" -v
 ```
 
-测试只操作系统临时目录中的普通文件。覆盖内容包括固定模板 CRC 和 SHA256、A/B 角色、页内其余字节保持、4096 字节 `dd` 审计、锁竞争、分区写失败、回读失败、默认意图临时文件位于目标目录、跨文件系统旧实现拒绝、`fsync`/`sync -f` 可用方案与严格失败传播、候选文件或父目录同步失败时保留旧意图和旧页、坏 CRC/截断/零长度控制文件、损坏或不可清理的一次性标记、损坏与非普通 intent、只读状态无目录副作用、失败保留原目标、rename 后校验失败原子恢复、页写入/意图 rename/一次性标记/提交后信号注入、成功后回读、一次性 Android 标记失败、失败后的恢复、`--rearm` 门控、60 秒自动默认门控、历史 A 成功位警告、rpcd 固定允许列表、LuCI 菜单/ACL/视图契约、禁止重启和真实分区路径，以及与 `nxbootpolicy.py` 的策略一致性。
+测试只操作系统临时目录中的普通文件。覆盖内容包括固定模板 CRC 和 SHA256、A/B 角色、页内其余字节保持、4096 字节 `dd` 审计、PATH 中 `od` 失效时回退完整 BusyBox、锁竞争、分区写失败、回读失败、默认意图临时文件位于目标目录、跨文件系统旧实现拒绝、`fsync`/`sync -f` 可用方案与严格失败传播、候选文件或父目录同步失败时保留旧意图和旧页、坏 CRC/截断/零长度控制文件、损坏或不可清理的一次性标记、损坏与非普通 intent、只读状态无目录副作用、失败保留原目标、rename 后校验失败原子恢复、页写入/意图 rename/一次性标记/提交后信号注入、成功后回读、一次性 Android 标记失败、失败后的恢复、`--rearm` 门控、60 秒自动默认门控、历史 A 成功位警告、rpcd 固定允许列表、LuCI 菜单/ACL/视图契约、禁止重启和真实分区路径，以及与 `nxbootpolicy.py` 的策略一致性。
 
 Node 夹具会执行 `nxboot.uc` 的 `list`、`status` 与 `act` 分支，模拟 `fs.popen`、布尔 JSON、混合 stderr、非零退出、缺失 helper、固定控制记录和越权字段；另一夹具执行 `boot-default.uc` 的实际门禁、截止时间计算、单次 `--auto-default` 调用和失败不重试。LuCI 夹具直接执行 `switch.js` 的 `statusProblem()`、`writeAllowed()`、`actionProblem()` 和初始渲染，验证加载态不误报合同异常、普通状态可操作、Android 单次待处理时仅禁用重复单次请求、合同异常时禁用全部写操作。
 
@@ -158,21 +158,25 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 
 ## staging 状态与离线部署清单
 
-`stage-runtime.py` 已列出同一组固定输入和 `etc/init.d/nx-boot-default`。本轮没有通过 staging、SSH 或设备命令部署这些修改。构建前必须由 `stage.py` 所有者同步 `BOOT_COMPAT_FILES` 中 `nx-next-boot` 与 `boot-default.uc` 的固定哈希；`BOOT_DEFAULT_SERVICE` 已与服务源文件一致。
+`stage-runtime.py` 已列出同一组固定输入；主 `stage.py` 会同步 `BOOT_COMPAT_FILES` 中的固定哈希并生成 `etc/init.d/nx-boot-default`。本轮已把更新后的 helper、`nxboot` RPC 与 LuCI 页面部署到真机并通过 `ubus call nxboot` 完成 `default_openwrt`、`android_once`、取消恢复与回读；整机镜像仍待下一次完整候选构建。
+
+`nx-next-boot` 的十六进制读取优先调用 PATH 中的 `od`，缺失或执行失败时回退到 `NX_BOOT_BUSYBOX`（默认 `/opt/e5/bin/busybox`）、`/bin/busybox` 与 `/usr/bin/busybox` 的 `od` applet。该回退用于兼容旧根退役 `/opt/mu300` 后遗留的 `/usr/bin/od` 断链；完整 E5 根仍由 `stage.py` 修复 applet 链接到 `/opt/e5/bin/busybox`。
 
 部署前必须在主机侧核对以下 LF 归一化 SHA256 和模式。`S99nx-boot-default` 是相对符号链接，旧拒绝 stub 不再部署。
 
 | 目标路径 | 模式 | SHA256 / 链接目标 |
 |---|---:|---|
-| `usr/libexec/nx-boot-compat/nx-next-boot` | `0755` | `6ab02375614690680be2e44bd7f5b68f2d45937562daf14ce585895f683dc088` |
+| `usr/libexec/nx-boot-compat/nx-next-boot` | `0755` | `5c3077407dcb4f00f2d32dec24d9089e7031587100389e681724722b3e2bd638` |
 | `usr/libexec/nx-boot-compat/nxboot.uc` | `0644` | `a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a` |
 | `usr/libexec/nx-boot-compat/boot-default.uc` | `0644` | `03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5` |
 | `usr/libexec/rpcd/nxboot` | `0755` | `c2990eef2c28449d404cba056bd0a489866d1a5f3ec9e59124a302f491007432` |
 | `usr/share/luci/menu.d/luci-app-nxboot.json` | `0644` | `28b588e412498080816a6bb278cb792fe74798396626ffe7a7228697e653956e` |
 | `usr/share/rpcd/acl.d/luci-app-nxboot.json` | `0644` | `e6426a1abaf1e94b1d82fd4a106c1abd95247161168b895c7ec7fdd4693040a5` |
 | `www/luci-static/resources/view/nxboot/switch.js` | `0644` | `7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353` |
-| `etc/init.d/nx-boot-default` | `0755` | `635a43f4913e333ea36e409ef9570a193c2ef7fd5cfb00405bb6268805a0eef8` |
+| `etc/init.d/nx-boot-default` | `0755` | `92a10b9d0f7aa811489ac8bac5ed1b64c06ad286059e71835c8e3a0194d3cb12` |
 | `etc/rc.d/S99nx-boot-default` | 相对链接 | `../init.d/nx-boot-default` |
+
+`nx-boot-default` 只负责自动默认提升；单独安装的 `nx-boot-ready`（`S99nx-boot-ready`）负责在屏幕健康或独立 SSH 管理通道成立后写入 `/run/stay`、取消旧 c13 180 秒定时器并调用 `nx-next-boot --rearm`。两者都不标记 Linux A 成功，也不自动重启。
 
 离线部署步骤需要单独授权后执行。先备份将被替换的现有文件并记录设备侧 SHA256，再只读确认 GPT、`misc` 首 4096 字节页、默认控制块、Android B 和当前 boot ID。文件核对通过后安装上表条目，重载 rpcd，并让 LuCI/uhttpd 重新读取菜单、ACL 和静态视图。部署过程不得修改 `/run/stay`、`/run/.trial-guard/*`、`boot_b`、Linux A 成功位或槽位属性，也不得自动重启。
 

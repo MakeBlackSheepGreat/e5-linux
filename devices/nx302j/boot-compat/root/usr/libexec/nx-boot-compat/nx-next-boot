@@ -23,6 +23,7 @@ FAILSAFE=${NX_BOOT_FAILSAFE:-/tmp/.failsafe}
 PROFILE_FILE=${NX_BOOT_PROFILE_FILE:-/etc/e5/device-profile}
 SLOT_FILE=${NX_BOOT_SLOT_FILE:-/etc/e5/linux-slot}
 ONCE_MARKER=${NX_BOOT_ONCE_MARKER:-$RUNTIME_DIR/android-once}
+BUSYBOX=${NX_BOOT_BUSYBOX:-/opt/e5/bin/busybox}
 WORK=
 INTENT_CANDIDATE=
 INTENT_BACKUP=
@@ -147,7 +148,23 @@ emit_template() {
 }
 
 file_hex() {
-    od -An -tx1 -v "$1" 2>/dev/null | tr -d ' \n\r'
+    _nx_file=$1
+    _nx_hex=
+    # The shared E5 rootfs ships od in the full BusyBox.  Fall back to it when
+    # PATH still contains a dangling applet link left by retired MU300 paths.
+    if command -v od >/dev/null 2>&1; then
+        _nx_hex=$(od -An -tx1 -v "$_nx_file" 2>/dev/null | tr -d ' \n\r' || true)
+    fi
+    if [ -z "$_nx_hex" ]; then
+        for _nx_tool in "$BUSYBOX" /bin/busybox /usr/bin/busybox; do
+            [ -n "$_nx_tool" ] || continue
+            [ -x "$_nx_tool" ] || continue
+            _nx_hex=$("$_nx_tool" od -An -tx1 -v "$_nx_file" 2>/dev/null | tr -d ' \n\r' || true)
+            [ -n "$_nx_hex" ] && break
+        done
+    fi
+    [ -n "$_nx_hex" ] || return 1
+    printf '%s\n' "$_nx_hex"
 }
 
 validate_template() {
@@ -206,7 +223,9 @@ page_with_template() {
     cp "$old_page" "$new_page" || return 1
     dd if="$template" of="$new_page" bs=1 seek=2048 count=32 conv=notrunc 2>/dev/null || return 1
     [ "$(wc -c < "$new_page" 2>/dev/null)" = 4096 ] || return 1
-    [ "$(page_control_hex "$new_page" "$work/final-block")" = "$(file_hex "$template")" ] || return 1
+    _nx_new_block=$(page_control_hex "$new_page" "$work/final-block") || return 1
+    _nx_template_hex=$(file_hex "$template") || return 1
+    [ "$_nx_new_block" = "$_nx_template_hex" ] || return 1
 }
 
 write_page_and_verify() {

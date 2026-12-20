@@ -58,6 +58,8 @@ def device_snapshot_fixture(protocol="0"):
                 "model": "NX302J",
                 "battery": "93",
                 "cpu_temp": 42500,
+                "current_now": -12000,
+                "voltage_now": 4090000,
             },
             "usb_status": {
                 "maxSpeed": 480,
@@ -185,6 +187,87 @@ class AdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(nx_ufi.NxUfiError, "^NX302J 热点状态读取失败$"):
                 nx_ufi.hotspot_fields()
 
+    def test_device_fields_unify_battery_and_usb_network_projection(self):
+        snapshot = device_snapshot_fixture("1")
+        with mock.patch.object(nx_ufi, "_device_snapshot", return_value=snapshot):
+            result = nx_ufi.device_fields([
+                "battery_value",
+                "battery_charging",
+                "battery_status",
+                "usb_network_protocal",
+                "current_now",
+                "voltage_now",
+            ])
+        self.assertEqual(result, {
+            "battery_value": 93,
+            "battery_charging": "0",
+            "battery_status": "Not charging",
+            "usb_network_protocal": "1",
+            "current_now": -12000,
+            "voltage_now": 4090000,
+        })
+        with mock.patch.object(
+            nx_ufi, "_device_snapshot", side_effect=RuntimeError("raw path")
+        ):
+            with self.assertRaisesRegex(nx_ufi.NxUfiError, "设备状态读取失败"):
+                nx_ufi.device_fields(["battery_value"])
+
+    def test_usb_network_action_persists_and_reads_back_device_mode(self):
+        initial = {
+            "ok": 1,
+            "net_mode": "ncm",
+            "net_scope": "permanent",
+            "net_auto": 0,
+            "net_supported": ["ncm", "ecm", "rndis"],
+        }
+        accepted = {"ok": 1, "reboot_required": 1}
+        readback = dict(initial, net_mode="rndis", net_auto=1)
+        with mock.patch.object(
+            nx_ufi.subprocess,
+            "run",
+            side_effect=(completed(initial), completed(accepted), completed(readback)),
+        ) as run:
+            result = nx_ufi.usb_network_action({"usb_network_protocal": "1"})
+        self.assertEqual(result, {"result": "success"})
+        self.assertEqual(
+            run.call_args_list[1].args[0],
+            [nx_ufi.DEVICE_USB_PATH, "set-net", "rndis", "permanent", "1"],
+        )
+
+        with mock.patch.object(
+            nx_ufi.subprocess, "run", return_value=completed(initial)
+        ):
+            with self.assertRaisesRegex(nx_ufi.NxUfiError, "参数无效"):
+                nx_ufi.usb_network_action({"usb_network_protocal": "9"})
+
+    def test_usb_network_action_rolls_back_on_readback_mismatch(self):
+        initial = {
+            "ok": 1,
+            "net_mode": "ncm",
+            "net_scope": "permanent",
+            "net_auto": 0,
+            "net_supported": ["ncm", "ecm", "rndis"],
+        }
+        accepted = {"ok": 1, "reboot_required": 1}
+        mismatched = dict(initial, net_mode="ncm", net_auto=1)
+        with mock.patch.object(
+            nx_ufi.subprocess,
+            "run",
+            side_effect=(
+                completed(initial),
+                completed(accepted),
+                completed(mismatched),
+                completed(accepted),
+            ),
+        ) as run:
+            with self.assertRaisesRegex(nx_ufi.NxUfiError, "回读失败"):
+                nx_ufi.usb_network_action({"usb_network_protocal": "2"})
+        self.assertEqual(len(run.call_args_list), 4)
+        self.assertEqual(
+            run.call_args_list[3].args[0],
+            [nx_ufi.DEVICE_USB_PATH, "set-net", "ncm", "permanent", "0"],
+        )
+
     def test_invalid_and_oversized_bridge_output_is_rejected(self):
         invalid_outputs = (
             b"",
@@ -220,7 +303,7 @@ class AdapterTests(unittest.TestCase):
                 "AccessPointSwitchStatus": "0",
             }),
             "unsupported-auth": lambda point, _data: point.update({
-                "AuthMode": "WPA3PSK",
+                "AuthMode": "WEP",
             }),
             "open-with-password": lambda point, _data: point.update({
                 "AuthMode": "OPEN",
@@ -371,18 +454,32 @@ class PatchTests(unittest.TestCase):
         self.assertIn("_nx_ufi_device_routes.register(router)", text)
         self.assertEqual(stage.patch_ui_compat(patched), patched)
 
-    def test_previous_patched_ui_migrates_to_standard_hotspot_comment(self):
+    def test_previous_patched_ui_migrates_device_fields_and_usb_action(self):
         upstream = (UFI / "api/ui_compat.py").read_bytes()
         patched = stage.patch_ui_compat(upstream)
+        previous_fields = patched.replace(
+            stage.FIELDS_PATCH.encode(), stage.PREVIOUS_FIELDS_PATCH.encode(), 1)
+        previous = previous_fields.replace(
+            stage.ACTION_PATCH.encode(), stage.PREVIOUS_ACTION_PATCH.encode(), 1)
+        self.assertEqual(stage._sha256(previous), stage.PREVIOUS_DEVICE_FIELDS_UI_SHA256)
+        self.assertEqual(stage.patch_ui_compat(previous), patched)
+
+    def test_older_patched_ui_migrates_to_current_contract(self):
+        upstream = (UFI / "api/ui_compat.py").read_bytes()
+        patched = stage.patch_ui_compat(upstream)
+        previous_fields = patched.replace(
+            stage.FIELDS_PATCH.encode(), stage.PREVIOUS_FIELDS_PATCH.encode(), 1)
+        previous_action = previous_fields.replace(
+            stage.ACTION_PATCH.encode(), stage.PREVIOUS_ACTION_PATCH.encode(), 1)
         current = (
             b"# NX302J_UFI_COMPAT_V1: route hotspot fields/actions "
             b"through standard UCI hotspot."
         )
-        previous = (
+        older_comment = (
             b"# NX302J_UFI_COMPAT_V1: discover the standalone hostapd owner."
         )
-        self.assertEqual(patched.count(current), 1)
-        old = patched.replace(current, previous, 1)
+        self.assertEqual(previous_action.count(current), 1)
+        old = previous_action.replace(current, older_comment, 1)
         digest = stage._sha256(old)
         self.assertEqual(digest, stage.PREVIOUS_PATCHED_UI_SHA256)
         self.assertEqual(stage.patch_ui_compat(old), patched)

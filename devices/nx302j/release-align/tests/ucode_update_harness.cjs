@@ -3,7 +3,10 @@
 const fs = require('fs');
 
 const request = JSON.parse(fs.readFileSync(0, 'utf8'));
-const source = request.source;
+const source = String(request.source).replace(
+    /^const fs = require\(['"]fs['"]\);\s*$/m,
+    '',
+);
 const scenario = request.scenario || {};
 const files = scenario.files || {};
 const dirs = new Set(scenario.dirs || []);

@@ -51,6 +51,28 @@ CHARGE_POLICY_BUILDER = WORKSPACE / 'tools' / 'nx-display' / 'build_native_ui.py
 UFI_TOOLS_PACKAGE = Path('usr/lib/ufi-tools/ufitools')
 UFI_LEGACY_CONFIG = Path('var/lib/ufi-tools/config.json')
 
+# OpenWrt's base BusyBox omits these applets.  The full static BusyBox staged
+# by the shared E5 rootfs provides them, so keep the same applet links as
+# openwrt/build-rootfs.sh and repair links left over from retired MU300 paths.
+BUSYBOX_APPLETS = (
+    'mountpoint', 'timeout', 'setsid', 'flock', 'seq', 'stat', 'chroot',
+    'od', 'losetup', 'telnetd', 'cut', 'tr', 'basename', 'dirname', 'find',
+    'xargs', 'head', 'tail', 'wc', 'sort', 'uniq', 'awk', 'readlink',
+    'unzip',
+)
+LEGACY_MU300_PROFILE_FILES = (
+    'etc/profile.d/mu300.sh',
+    'etc/profile.d/mu300-update.sh',
+    'etc/init.d/nx302j-identity',
+    'etc/rc.d/S11nx302j-identity',
+    'etc/init.d/nx-debug-window',
+    'etc/rc.d/S99nx-debug-window',
+    'usr/libexec/unisoc-modem/wifi-ciphers',
+    'usr/share/rpcd/acl.d/mu300-wifi-ciphers.json',
+    'usr/share/rpcd/acl.d/luci-app-nx-charge.json',
+    'usr/share/rpcd/acl.d/luci-app-nx-wifi-sleep.json',
+)
+
 # Source paths are relative to e5-linux/.  The third item is an optional
 # marker that protects an already staged M8/NV-safe variant from replacement.
 UPSTREAM_E5_FILES = {
@@ -176,11 +198,15 @@ LEGACY_HOSTNAMES = {'openwrt', 'm300', 'u30air', 'nx302j'}
 IDENTITY_HOOKS = (
     ('etc/init.d/e5-board-identity', 'openwrt/overlay/etc/init.d/e5-board-identity'),
     ('etc/uci-defaults/97-e5-hostname', 'openwrt/overlay/etc/uci-defaults/97-e5-hostname'),
+    (
+        'etc/uci-defaults/98-e5-nx302j-wireless',
+        'openwrt/overlay/etc/uci-defaults/98-e5-nx302j-wireless',
+    ),
 )
 
 BOOT_COMPAT_FILES = {
     'usr/libexec/nx-boot-compat/nx-next-boot': (
-        '6ab02375614690680be2e44bd7f5b68f2d45937562daf14ce585895f683dc088',
+        '5c3077407dcb4f00f2d32dec24d9089e7031587100389e681724722b3e2bd638',
         0o755,
     ),
     'usr/libexec/nx-boot-compat/nxboot.uc': (
@@ -264,12 +290,82 @@ start_service() {
     procd_set_param stdout 1
     procd_set_param stderr 1
     procd_close_instance
-    /usr/libexec/nx-boot-compat/nx-next-boot --rearm 2>&1 |
-        logger -t nx-boot-default 2>/dev/null || true
 }
 """
 
 BOOT_DEFAULT_RC_LINK = 'etc/rc.d/S99nx-boot-default'
+
+BOOT_READY_PROGRAM = """#!/bin/sh
+# Consume the screen-health marker or an independent SSH management channel
+# before retiring a legacy c13 180-second guard.  Fresh E5 initramfs images do
+# not create that guard and re-arm the bounded Linux slot immediately.
+set -u
+CONF=/etc/e5linux/default-boot
+MARKER=/run/.trial-guard/health-ok
+GUARD=/run/.trial-guard/run
+
+case "$(cat "$CONF" 2>/dev/null)" in
+    linux|openwrt) ;;
+    *) exit 0 ;;
+esac
+
+if [ ! -e "$GUARD" ]; then
+    /usr/libexec/nx-boot-compat/nx-next-boot --rearm >/dev/null 2>&1 || true
+    exit 0
+fi
+
+i=0
+while [ "$i" -lt 75 ]; do
+    boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) || boot_id=
+    ready=0
+    if [ -n "$boot_id" ] && grep -qF "boot=$boot_id" "$MARKER" 2>/dev/null; then
+        ready=1
+    fi
+    if [ "$(cat /sys/class/net/usb0/operstate 2>/dev/null)" = up ] &&
+       pidof dropbear >/dev/null 2>&1; then
+        ready=1
+    fi
+    if [ "$ready" = 1 ]; then
+        : > /run/stay || exit 1
+        sync
+        for process in /proc/[0-9]*; do
+            pid=${process#/proc/}
+            [ "$pid" = "$$" ] && continue
+            command=$(cat "$process/cmdline" 2>/dev/null | tr '\\0' ' ' || true)
+            case "$command" in
+                *".trial-guard/run"*|*".trial-guard/busybox sleep"*)
+                    kill -TERM "$pid" 2>/dev/null || true
+                    ;;
+            esac
+        done
+        /usr/libexec/nx-boot-compat/nx-next-boot --rearm >/dev/null 2>&1 || true
+        exit 0
+    fi
+    i=$((i + 1))
+    sleep 2
+done
+logger -t nx-boot-ready 'userspace health incomplete; trial guard retained' \
+    2>/dev/null || true
+exit 1
+"""
+
+BOOT_READY_SERVICE = """#!/bin/sh /etc/rc.common
+# One-shot userspace liveness gate for the bounded NX302J trial boot.
+START=99
+USE_PROCD=1
+
+start_service() {
+    procd_open_instance boot-ready
+    procd_set_param command /bin/sh /usr/libexec/nx302j/boot-ready
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+"""
+
+BOOT_READY_PROGRAM_PATH = 'usr/libexec/nx302j/boot-ready'
+BOOT_READY_SERVICE_PATH = 'etc/init.d/nx-boot-ready'
+BOOT_READY_RC_LINK = 'etc/rc.d/S99nx-boot-ready'
 
 # Legacy service-manager links owned by earlier NX302J staging.  Only exact
 # path/target pairs are removed before screen-recovery installs its sole
@@ -456,6 +552,12 @@ def stage_identity(root):
 
     _write_if_changed(root / 'etc/e5/device-model', IDENTITY_MODEL + '\n', 0o644)
     _write_if_changed(root / 'etc/e5/device-hostname', IDENTITY_HOSTNAME + '\n', 0o644)
+    # NX302J keeps Android in slot B and boots Linux from slot A.  The modem
+    # loader must use Android B's firmware/NV; leaving this as A was observed
+    # to load slot-A firmware and leave the NR SIPC channel offline.
+    _write_if_changed(root / 'etc/e5/android-slot', 'b\n', 0o644)
+    _write_if_changed(root / 'etc/e5/linux-slot', 'a\n', 0o644)
+    _write_if_changed(root / 'etc/e5/modem-slot', 'b\n', 0o644)
     if board_data is not None:
         _write_if_changed(board_path, board_data, _mode_for(board_path))
     if system_data is not None:
@@ -590,6 +692,44 @@ def stage_boot_compat(root):
         'misc_source': '/run/e5linux/misc-dev',
         'rc_link': BOOT_DEFAULT_RC_LINK,
         'changed': changed,
+    }
+
+
+def stage_boot_ready(root):
+    """Install the bounded userspace liveness gate for boot slot re-arming."""
+    root = Path(root)
+    if (root / 'etc/e5/device-profile').read_text().strip() != 'nx302j':
+        raise ValueError('Boot readiness profile belongs to another board')
+    changed = []
+    for relative, data, mode in (
+        (BOOT_READY_PROGRAM_PATH, BOOT_READY_PROGRAM, 0o755),
+        (BOOT_READY_SERVICE_PATH, BOOT_READY_SERVICE, 0o755),
+    ):
+        destination = root / relative
+        if destination.is_symlink():
+            raise ValueError('Unexpected NX302J boot readiness symlink: ' + relative)
+        if destination.exists() and not destination.is_file():
+            raise ValueError('NX302J boot readiness target is not a file: '
+                             + relative)
+        if _write_if_changed(
+            destination,
+            data.encode('utf-8').replace(b'\r\n', b'\n'),
+            mode,
+        ):
+            changed.append(relative)
+    if _ensure_link(
+        root,
+        BOOT_READY_RC_LINK,
+        '../init.d/nx-boot-ready',
+        replace=False,
+    ):
+        changed.append(BOOT_READY_RC_LINK)
+    return {
+        'status': 'integrated',
+        'enabled': True,
+        'program': BOOT_READY_PROGRAM_PATH,
+        'rc_link': BOOT_READY_RC_LINK,
+        'changed': tuple(changed),
     }
 
 
@@ -788,6 +928,24 @@ def _stage_ufi_overlay(root):
     }
 
 
+def stage_release_align(root):
+    """Install the shared OTA runtime and guarded screen update entry."""
+    root = Path(root).resolve()
+    epoch = None
+    release_file = root / 'etc/e5/release.json'
+    if release_file.is_file() and not release_file.is_symlink():
+        try:
+            current = json.loads(release_file.read_text(encoding='utf-8'))
+        except (OSError, UnicodeError, ValueError):
+            current = None
+        if isinstance(current, dict):
+            value = current.get('build_epoch')
+            if type(value) is int and value > 0:
+                epoch = value
+    implementation = runpy.run_path(str(HERE / 'release-align' / 'stage.py'))
+    return implementation['stage'](root, epoch=epoch)
+
+
 def stage_luci_screen(root):
     """Install the complete C13-managed LuCI screen controls."""
     installer = runpy.run_path(str(LUCI_SCREEN_STAGE))
@@ -933,6 +1091,125 @@ def _ensure_link(root, relative, target, *, replace=False):
     return True
 
 
+def _remove_planned_path(root, relative):
+    root = Path(root).resolve()
+    path = _safe_target(root, relative, output=False)
+    if not os.path.lexists(path):
+        return False
+    if path.is_dir() and not path.is_symlink():
+        raise ValueError('Refusing to remove directory: ' + relative)
+    path.unlink()
+    return True
+
+
+def stage_busybox_applets(root):
+    """Repair retired MU300 applet links and install the shared BusyBox applets."""
+    root = Path(root).resolve()
+    changed = []
+    for directory in ('bin', 'sbin', 'usr/bin', 'usr/sbin'):
+        parent = root / directory
+        if not parent.is_dir():
+            continue
+        for path in sorted(parent.iterdir()):
+            if not path.is_symlink():
+                continue
+            try:
+                target = os.readlink(path).replace('\\', '/')
+            except OSError:
+                continue
+            if target.startswith('/opt/mu300/') or '/opt/mu300/' in target:
+                path.unlink()
+                changed.append(path.relative_to(root).as_posix())
+    for name in BUSYBOX_APPLETS:
+        relative = 'usr/bin/' + name
+        path = root / relative
+        if path.is_symlink():
+            target = os.readlink(path).replace('\\', '/')
+            if target == '/opt/e5/bin/busybox':
+                continue
+            if target.startswith('/opt/mu300/') or '/opt/mu300/' in target:
+                path.unlink()
+            else:
+                continue
+        elif path.exists():
+            continue
+        if _ensure_link(root, relative, '/opt/e5/bin/busybox', replace=False):
+            changed.append(relative)
+    return tuple(sorted(set(changed)))
+
+
+def cleanup_legacy_mu300_runtime(root):
+    """Remove stale MU300 profile hooks from upgraded NX302J roots."""
+    changed = []
+    for relative in LEGACY_MU300_PROFILE_FILES:
+        if _remove_planned_path(root, relative):
+            changed.append(relative)
+    return tuple(changed)
+
+
+def _file_state(path):
+    path = Path(path)
+    if not os.path.lexists(path):
+        return None
+    if path.is_symlink():
+        return ('link', os.readlink(path))
+    if path.is_file():
+        return ('file', path.read_bytes())
+    return ('dir',)
+
+
+def stage_shared_nv_runtime(root):
+    """Apply the shared E5 NV/boot handshake from pristine upstream inputs.
+
+    devices/e5/stage.py:stage_nv() transforms the raw vendor script and service
+    in place.  Reset both inputs from tracked e12e6b0 sources first so repeated
+    staging is deterministic and never appends duplicate patch blocks.
+    """
+    root = Path(root).resolve()
+    raw_inputs = (
+        ('etc/init.d/e5-vendor',
+         TOP / 'openwrt/overlay/etc/init.d/e5-vendor', 0o755),
+        ('opt/e5/vendor-start.sh',
+         TOP / 'rootfs/overlay/opt/e5/vendor-start.sh', 0o755),
+    )
+    report = {
+        'etc/init.d/e5-vendor',
+        'opt/e5/vendor-start.sh',
+        'opt/e5/t551m-nv-prepare',
+        'opt/e5/t551m-nv-verify',
+        'opt/e5/t551m-nv-stop',
+        'usr/lib/e5/block_storage.py',
+        'usr/lib/e5/storage.sh',
+    }
+    before = {
+        relative: _file_state(root / relative)
+        for relative in report
+    }
+    for relative, source, mode in raw_inputs:
+        if source.is_symlink() or not source.is_file():
+            raise ValueError('Missing upstream E5 runtime source: ' + relative)
+        _write_planned_file(
+            root,
+            relative,
+            source.read_bytes().replace(b'\r\n', b'\n'),
+            mode,
+        )
+    shared = runpy.run_path(str(HERE.parent / 'e5' / 'stage.py'))
+    shared['stage_nv'](root)
+    for relative in report:
+        path = root / relative
+        if path.is_file() and not path.is_symlink():
+            data = path.read_bytes()
+            normalized = data.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+            if normalized != data:
+                path.write_bytes(normalized)
+                path.chmod(0o755 if relative.startswith(('etc/init.d/', 'opt/e5/t551m-')) else 0o644)
+    return tuple(sorted(
+        relative for relative in report
+        if _file_state(root / relative) != before[relative]
+    ))
+
+
 def _stage_upstream_file(root, target, source_relative, mode, preserve_marker=None):
     source = TOP / source_relative
     if source.is_symlink() or not source.is_file():
@@ -1059,11 +1336,14 @@ def stage_upstream_services(root):
             raise ValueError('Upstream service profile belongs to another board')
 
     changed = []
+    changed.extend(cleanup_legacy_mu300_runtime(root))
+    changed.extend(stage_busybox_applets(root))
     for target, (source, mode, preserve_marker) in UPSTREAM_E5_FILES.items():
         if _stage_upstream_file(
             root, target, source, mode, preserve_marker=preserve_marker
         ):
             changed.append(target)
+    changed.extend(stage_shared_nv_runtime(root))
     # NX302J-specific runtime behavior stays in the board overlay only where
     # the shared upstream implementation cannot be used unchanged.
     for target, source in (
@@ -1603,6 +1883,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
             for source, name in (
                 ('base/session', 'usr/libexec/e5-infoscreen/session'),
                 ('base/update', 'usr/libexec/e5-infoscreen/update'),
+                ('base/update-job', 'usr/libexec/e5-infoscreen/update-job'),
                 ('base/service', 'etc/init.d/e5-infoscreen'),
                 ('base/plugin', 'usr/libexec/e5-infoscreen/plugin'),
                 ('sim-service', 'etc/init.d/t551m-sim-status'),
@@ -1693,10 +1974,12 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         runpy.run_path(str(UFS_STAGE))['stage'](planned_root)
         aurora = stage_aurora(planned_root)
         boot_compat = stage_boot_compat(planned_root)
+        boot_ready = stage_boot_ready(planned_root)
         nv_compat = stage_nv_compat(planned_root)
         charge_rpc = stage_charge_rpc(planned_root)
         charge_boot_gate = stage_charge_boot_gate(planned_root)
         ufi_overlay = _stage_ufi_overlay(planned_root)
+        release_align = stage_release_align(planned_root)
         if audio:
             runpy.run_path(str(HERE / 'audio-stage.py'))['stage_audio'](
                 planned_root
@@ -1720,6 +2003,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         'upstream_services': upstream_services,
         'aurora': aurora,
         'boot_compat': boot_compat,
+        'boot_ready': boot_ready,
         'screen_controls': screen_controls,
         'screen_recovery': screen_recovery,
         'nv_compat': nv_compat,
@@ -1727,6 +2011,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         'charge_boot_gate': charge_boot_gate,
         'luci_screen': luci_screen,
         'ufi_overlay': ufi_overlay,
+        'release_align': release_align,
     }
     report = _rewrite_report_paths(report, planned_root, real_root)
     return _filter_report_changes(report, plan['changed'])

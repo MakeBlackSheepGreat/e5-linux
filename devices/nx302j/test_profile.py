@@ -68,7 +68,8 @@ class Profile(unittest.TestCase):
         p = profile()
         self.assertEqual({k for k, ok in p['verified'].items() if ok},
                          {'storage_ufs_4096', 'kernel_boots', 'usb_gadget_ncm', 'bluetooth_hci', 'display_drm',
-                          'wifi_ap_beacon', 'wifi_ap_wpa2_handshake', 'touch_input'})
+                          'wifi_ap_beacon', 'wifi_ap_wpa2_handshake', 'touch_input',
+                          'cellular_data', 'battery_charging'})
         self.assertTrue(p['trial']['cage_webkit_verified'])
         self.assertFalse(p['trial']['stable_fps_verified'])
         self.assertTrue(p['trial']['wifi_manual_load'])
