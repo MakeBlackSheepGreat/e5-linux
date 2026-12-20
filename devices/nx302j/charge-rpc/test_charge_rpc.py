@@ -154,7 +154,7 @@ def upstream_e5_methods():
 
 def upstream_mu300_methods():
     source = (
-        WORKSPACE / 'mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300-charge'
+        E5_ROOT / 'devices/nx302j/vendor/mu300/rpcd/mu300-charge'
     ).read_text(encoding='utf8')
     match = re.search(r"echo '(\{.*\})'", source)
     if not match:
@@ -236,7 +236,7 @@ class UpstreamContractTests(unittest.TestCase):
             E5_ROOT / 'openwrt/luci-app-t551m/root/usr/share/rpcd/acl.d/luci-app-mu300.json'
         ).read_text(encoding='utf8'))['luci-app-mu300']
         mu_acl = json.loads((
-            WORKSPACE / 'mu300-linux/openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json'
+            E5_ROOT / 'devices/nx302j/vendor/mu300/acl/luci-app-mu300.json'
         ).read_text(encoding='utf8'))['luci-app-mu300']
         expected_read = {}
         expected_write = {}

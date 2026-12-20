@@ -1,0 +1,102 @@
+{
+  "luci-app-mu300": {
+    "description": "MU300 \u63a7\u5236\u4e2d\u5fc3\uff1a\u72b6\u6001\u770b\u677f\u3001\u7f51\u7edc\u9501\u5b9a\u3001AT \u7ec8\u7aef\u4e0e\u77ed\u4fe1",
+    "read": {
+      "ubus": {
+        "mu300rates": [
+          "rates"
+        ],
+        "mu300dash": [
+          "apn_get",
+          "sysinfo",
+          "status",
+          "rates",
+          "cells",
+          "signal",
+          "at_history",
+          "lock_get",
+          "lock_status",
+          "sms_list",
+          "sms_show",
+          "forward_get",
+          "forward_status",
+          "traffic_get",
+          "traffic_policy_get",
+          "wifi_sleep_get",
+          "traffic_export",
+          "usb_get",
+          "usb_net_list",
+          "cpu_get",
+          "cpu_voltage_get",
+          "sim_get",
+          "data_sim_get",
+          "data_sim_status",
+          "sim_radio_get",
+          "sim_radio_status",
+          "v50_sim_get",
+          "ttl_get",
+          "button_get"
+        ],
+        "mu300-charge": [
+          "get"
+        ],
+        "mu300status": [
+          "status",
+          "cells",
+          "sysinfo",
+          "sms_head"
+        ],
+        "mu300.modem": [
+          "signal"
+        ],
+        "unisoc-network-performance": [
+          "get"
+        ],
+        "unisoc-roaming": [
+          "get"
+        ],
+        "unisoc-nfc": [
+          "get"
+        ],
+        "unisoc-battery-history": [
+          "history"
+        ]
+      },
+      "uci": {
+        "unisoc_modem": [
+          "*"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "uci": [
+          "commit"
+        ],
+        "mu300dash": [
+          "*"
+        ],
+        "mu300-charge": [
+          "configure",
+          "full_once",
+          "pause",
+          "resume"
+        ],
+        "unisoc-network-performance": [
+          "apply"
+        ],
+        "unisoc-roaming": [
+          "set"
+        ],
+        "unisoc-nfc": [
+          "set"
+        ]
+      },
+      "uci": {
+        "unisoc_modem": [
+          "*"
+        ]
+      }
+    }
+  }
+}

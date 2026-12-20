@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "purpose": "Pinned NX302J compatibility inputs retained after retiring the local mu300-linux checkout",
+  "source_repository": "https://github.com/MakeBlackSheepGreat/mu300-linux",
+  "source_upstream": "https://github.com/kanoqwq/mu300-linux",
+  "source_commit": "0463ec832b7f4b2baa11e82f9ffcdc575867f701",
+  "source_branch": "nx302j",
+  "created": "2026-12-20",
+  "files": [
+    {
+      "path": "acl/luci-app-mu300.json",
+      "sha256": "65c00112ecd1af61d840dc39bfadc5a46f50a2dbb536721ee1737958bbacc076",
+      "size": 2061
+    },
+    {
+      "path": "bin/mu300-at",
+      "sha256": "b639d36e9ab6dbcc4e528dbad8eb14af01f48a3fefbc009bf1b02acd995b7381",
+      "size": 10258
+    },
+    {
+      "path": "patches/0004-nvmem-sc27xx-efuse-add-UMP9620.patch",
+      "sha256": "fb76b10b0b9b6a00d69086a4dc26abdeadcd3e75f19879491525fd3e0f52cad9",
+      "size": 3877
+    },
+    {
+      "path": "patches/0005-iio-sc27xx-adc-add-UMP9620.patch",
+      "sha256": "8890b17f5897dc8b054eed0445f7c03ef7049cd7b24f669f66c23871f29e84f0",
+      "size": 7935
+    },
+    {
+      "path": "patches/0006-power-sc27xx-fuel-gauge-add-UMP9620.patch",
+      "sha256": "ae7ff4d4b2ed50f80965978b323404110bd7264ebd961dfb8b5ffa289082710a",
+      "size": 8349
+    },
+    {
+      "path": "patches/0009-power-bq256xx-drive-the-U30-Air-charger.patch",
+      "sha256": "349815187196608f871b9de0d3e3a63a6afdf2f0b57f080e8d9c5f7900be272a",
+      "size": 14737
+    },
+    {
+      "path": "patches/0010-power-sc27xx-fuel-gauge-status-from-bq256xx.patch",
+      "sha256": "dcbe5eef57c72984748bebd0a411d168e4736e5221c090301cdc33971dff588b",
+      "size": 798
+    },
+    {
+      "path": "patches/0029-power-bq256xx-notify-charge-switch.patch",
+      "sha256": "86cfda783d585526e1a8396acacaaac14276b25b38afea5b9bd771db1f3a89cc",
+      "size": 845
+    },
+    {
+      "path": "README.md",
+      "sha256": "46358ee266b6b2368fa921e556325f8c43b21273cee3d13403384cb98c9f542d",
+      "size": 922
+    },
+    {
+      "path": "rpcd/mu300-charge",
+      "sha256": "6f80a76772097ed4f19b791a16d0e9719bbf347f62ecf525dcfa05f9050ec56f",
+      "size": 297
+    },
+    {
+      "path": "rpcd/mu300dash",
+      "sha256": "a75879fc10cc6c65e66085835e6ae23df23b1fac259287cb94bc8a10a6be0b4c",
+      "size": 27222
+    },
+    {
+      "path": "unisoc-modem/charge.uc",
+      "sha256": "c621bd65e9d3b81f20f3f263ac8814364d69d3de1e4ac78a9649966e776b7a62",
+      "size": 6100
+    },
+    {
+      "path": "unisoc-modem/device-usb",
+      "sha256": "8e8387715466f49e52352e8d9c417836d997574a94836649d8e61a3a2849b8e8",
+      "size": 33055
+    },
+    {
+      "path": "unisoc-modem/hotspot.uc",
+      "sha256": "9c9824fd4b9a80bf27b02df5c850b0de550a826feba1ae2e57cc54b26fcc7eb6",
+      "size": 3731
+    }
+  ]
+}

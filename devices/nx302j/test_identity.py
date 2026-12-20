@@ -382,16 +382,6 @@ class Identity(unittest.TestCase):
             self.assertEqual(
                 report['boot_compat']['service_mode'],
                 'auto_default_and_rearm')
-            self.assertEqual(
-                report['usb_compat'],
-                {
-                    'status': 'integrated',
-                    'changed': (
-                        'usr/libexec/rpcd/mu300dash',
-                        'usr/libexec/unisoc-modem/usb-compat.uc',
-                    ),
-                },
-            )
             self.assertTrue(
                 (root / 'usr/libexec/nx-boot-compat/nx-next-boot').is_file())
             self.assertTrue((root / 'usr/libexec/rpcd/nxboot').is_file())

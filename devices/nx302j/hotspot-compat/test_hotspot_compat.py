@@ -21,8 +21,8 @@ RPC = HERE / 'hotspot-rpc.uc'
 
 E5_UPSTREAM = E5_ROOT / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
 MU300_UPSTREAM = (
-    WORKSPACE
-    / 'mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/hotspot.uc'
+    E5_ROOT
+    / 'devices/nx302j/vendor/mu300/unisoc-modem/hotspot.uc'
 )
 COMPAT = HERE / 'hotspot.uc'
 NX_OWNER = WORKSPACE / 'tools/nx-display/nx-hotspot.uc'

@@ -114,13 +114,9 @@ class NxStageUfiTests(unittest.TestCase):
             "stage_touch": lambda target: None,
             "stage_aurora": lambda target: {"root": str(target)},
             "stage_boot_compat": lambda target: {},
-            "stage_dash_compat": lambda target: {},
-            "stage_usb_compat": lambda target: calls.append("usb") or {},
-            "stage_panel_pin": lambda target: {},
             "stage_nv_compat": lambda target: {},
             "stage_sms_compat": lambda target: {},
             "stage_charge_rpc": lambda target: {},
-            "stage_cpu_compat": lambda target: {},
             "_stage_ufi_overlay": lambda target: calls.append("ufi") or {
                 "status": "hotspot_only",
             },
@@ -136,7 +132,6 @@ class NxStageUfiTests(unittest.TestCase):
                 report = stage.stage(Path(directory), audio=True)
 
         self.assertEqual(report["ufi_overlay"]["status"], "hotspot_only")
-        self.assertLess(calls.index("usb"), calls.index("ufi"))
         self.assertLess(calls.index("ufi"), calls.index("audio"))
 
     def test_default_build_without_runtime_source_stays_hotspot_only(self):

@@ -26,8 +26,8 @@ WORKSPACE = HERE.parents[3]
 GENERATOR = HERE / 'generate.py'
 HELPER_TEMPLATE = HERE / 'usb-compat.uc'
 MU300_DASH_SOURCE = (
-    WORKSPACE
-    / 'mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash'
+    E5_ROOT
+    / 'devices/nx302j/vendor/mu300/rpcd/mu300dash'
 )
 E5_DASH_SOURCE = (
     E5_ROOT

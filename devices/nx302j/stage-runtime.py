@@ -112,6 +112,10 @@ SERVICE_LINKS = {
         ('S99nx-voltage', '../init.d/nx-voltage'),
         ('K89nx-voltage', '../init.d/nx-voltage'),
     ),
+    'etc/init.d/nx-screen-sync': (
+        ('S98nx-screen-sync', '../init.d/nx-screen-sync'),
+        ('K10nx-screen-sync', '../init.d/nx-screen-sync'),
+    ),
 }
 
 LEGACY_GRAPHICS_LINK = 'etc/rc.d/S99nx-e5'

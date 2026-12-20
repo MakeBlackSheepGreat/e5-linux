@@ -20,7 +20,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[2]
-DEFAULT_PATCH_DIR = REPOSITORY / 'mu300-linux' / 'upstream' / 'patches'
+DEFAULT_PATCH_DIR = HERE / 'vendor' / 'mu300' / 'patches'
 
 BQ = 'drivers/power/supply/bq256xx_charger.c'
 FGU = 'drivers/power/supply/sc27xx_fuel_gauge.c'

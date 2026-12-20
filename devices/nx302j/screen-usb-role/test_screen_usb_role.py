@@ -22,11 +22,11 @@ GENERATOR = HERE / 'generate.py'
 USB_COMPAT_GENERATOR = HERE.parent / 'usb-compat' / 'generate.py'
 MU300_DASH = (
     WORKSPACE
-    / 'mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash'
+    / 'e5-linux/devices/nx302j/vendor/mu300/rpcd/mu300dash'
 )
 DEVICE_USB = (
     WORKSPACE
-    / 'mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/device-usb'
+    / 'e5-linux/devices/nx302j/vendor/mu300/unisoc-modem/device-usb'
 )
 SH = shutil.which('sh')
 if not SH and os.name == 'nt':

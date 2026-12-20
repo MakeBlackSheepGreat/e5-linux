@@ -28,12 +28,12 @@ import stage as rpc  # noqa: E402
 
 
 LEGACY_DASH = (
-    REPO
-    / "mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash"
+    E5_ROOT
+    / "devices/nx302j/vendor/mu300/rpcd/mu300dash"
 )
 LEGACY_ACL = (
-    REPO
-    / "mu300-linux/openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json"
+    E5_ROOT
+    / "devices/nx302j/vendor/mu300/acl/luci-app-mu300.json"
 )
 V1_ARCHIVE = (
     REPO / "artifacts/logs/c13v3-session6-1217/dash-card-a.tgz"
@@ -1013,10 +1013,6 @@ class UpstreamComparisonTests(unittest.TestCase):
             "usr/libexec/unisoc-modem/sim-pin": (
                 HERE.parent / "panel-pin/payload/usr/libexec/unisoc-modem/sim-pin"
             ),
-            "usr/libexec/unisoc-modem/nx-sim-pin.uc": (
-                HERE.parent
-                / "panel-pin/payload/usr/libexec/unisoc-modem/nx-sim-pin.uc"
-            ),
         }
         for payload_name, source in pairs.items():
             with self.subTest(payload=payload_name):
@@ -1025,6 +1021,12 @@ class UpstreamComparisonTests(unittest.TestCase):
                     payload.read_bytes(),
                     normalize_lf(source.read_bytes()),
                 )
+
+        modem_pin = (
+            HERE / "payload/usr/libexec/unisoc-modem/nx-sim-pin.uc"
+        ).read_text(encoding="utf-8")
+        self.assertIn("/opt/nx-e5/nx-mm-control.py", modem_pin)
+        self.assertIn("function atModemManager", modem_pin)
 
         vendored = {
             "vendor/dash_patch.py": HERE.parent / "dash-compat/patch-mu300dash.py",

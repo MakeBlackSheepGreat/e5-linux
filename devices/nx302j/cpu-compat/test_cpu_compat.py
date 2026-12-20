@@ -440,8 +440,8 @@ class CpuCompatTest(unittest.TestCase):
             self.assertNotIn("etc/e5-cpu", folded)
             self.assertNotIn("unisoc-modem", folded)
         existing_acl = (
-            WORKSPACE
-            / "mu300-linux/openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json"
+            E5_ROOT
+            / "devices/nx302j/vendor/mu300/acl/luci-app-mu300.json"
         ).read_bytes()
         with_acl = stage.files(existing_acl)
         self.assertEqual(
@@ -481,8 +481,8 @@ class CpuCompatTest(unittest.TestCase):
 
     def test_acl_merge_preserves_fields_is_idempotent_and_rejects_widening(self):
         original_path = (
-            WORKSPACE
-            / "mu300-linux/openwrt/luci-app-mu300/root/usr/share/rpcd/acl.d/luci-app-mu300.json"
+            E5_ROOT
+            / "devices/nx302j/vendor/mu300/acl/luci-app-mu300.json"
         )
         original = original_path.read_bytes()
         merged = stage.merge_existing_acl(original)

@@ -74,6 +74,7 @@ REQUESTED_MODULES = (
 
 REQUIRED_CONFIG = {
     'CONFIG_SND': 'y',
+    'CONFIG_SND_DYNAMIC_MINORS': 'y',
     'CONFIG_SND_TIMER': 'y',
     'CONFIG_SND_PCM': 'y',
     'CONFIG_SND_COMPRESS_OFFLOAD': 'y',
@@ -1192,6 +1193,29 @@ def build_service(ordered):
         '        exit 1\n'
         '    }\n'
         '    if [ -n "${1:-}" ]; then\n        room=', 'AGDSP reserved memory')
+    text = _replace_once(
+        text,
+        '    if [ -f /run/e5-audio-dsp.started ] && dsp_running; then\n'
+        '        echo "the DSP is already running"; do_profiles "$prof_mode"; set_routes; exit 0\n'
+        '    fi\n',
+        '    if [ -f /run/e5-audio-dsp.started ] && dsp_running && dsp_alive; then\n'
+        '        echo "the DSP is already running"; do_profiles "$prof_mode"; set_routes; exit 0\n'
+        '    fi\n',
+        'e5-audio-dsp stale startup marker')
+    text = _replace_once(
+        text,
+        '            0) echo "wrote $FW ($(wc -c < "$FW") bytes); the power domain comes up on demand"\n'
+        '               dsp_alive && echo "and the DSP answered a command on the first try" ||\n'
+        '                   echo "but the core is not answering -- see dmesg for \'failed to get command\'" ;;\n',
+        '            0) echo "wrote $FW ($(wc -c < "$FW") bytes); the power domain comes up on demand"\n'
+        '               if dsp_alive; then\n'
+        '                   do_profiles "$prof_mode"\n'
+        '                   echo "and the DSP answered a command on the first try"\n'
+        '               else\n'
+        '                   echo "but the core is not answering -- see dmesg for \'failed to get command\'"\n'
+        '                   exit 1\n'
+        '               fi ;;\n',
+        'NX302J DSP profile retry')
     if 'mmcblk0p26' in text or 'snd-soc-sprd-pdm-r2p0' in text:
         raise ValueError('Adapted service still contains E5-only audio assumptions')
     return text

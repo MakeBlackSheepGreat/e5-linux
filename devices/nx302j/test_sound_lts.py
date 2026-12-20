@@ -34,6 +34,44 @@ RELEASE = '6.18.54-nx302j-lts3'
 MODULES_TAR = CANDIDATE / 'modules.tar'
 CANDIDATE_CONFIG = CANDIDATE / 'config'
 
+
+def corrected_candidate():
+    """Clone candidate8 metadata with the required dynamic-minor config."""
+    temporary = Path(tempfile.mkdtemp(prefix='nx302j-audio-candidate-'))
+    target = temporary / 'candidate8'
+    target.mkdir()
+    config_text = CANDIDATE_CONFIG.read_text(encoding='utf-8').replace(
+        '# CONFIG_SND_DYNAMIC_MINORS is not set',
+        'CONFIG_SND_DYNAMIC_MINORS=y',
+    )
+    config_bytes = config_text.encode('utf-8')
+    (target / 'config').write_bytes(config_bytes)
+    for path in CANDIDATE.iterdir():
+        if not path.is_file() or path.name in {
+                'config', 'container-support.json', 'SHA256SUMS'}:
+            continue
+        try:
+            os.link(path, target / path.name)
+        except OSError:
+            shutil.copy2(path, target / path.name)
+    if (CANDIDATE / 'modules').is_dir():
+        target_modules = target / 'modules'
+        shutil.copytree(CANDIDATE / 'modules', target_modules)
+    support = json.loads((CANDIDATE / 'container-support.json').read_text(
+        encoding='utf-8'))
+    support['sha256']['config'] = hashlib.sha256(config_bytes).hexdigest()
+    (target / 'container-support.json').write_text(
+        json.dumps(support, indent=2) + '\n', encoding='utf-8')
+    sums = []
+    for line in (CANDIDATE / 'SHA256SUMS').read_text(
+            encoding='utf-8').splitlines():
+        fields = line.split(maxsplit=1)
+        if len(fields) == 2 and fields[1].strip() == 'config':
+            line = support['sha256']['config'] + '  config'
+        sums.append(line)
+    (target / 'SHA256SUMS').write_text('\n'.join(sums) + '\n', encoding='utf-8')
+    return temporary, target
+
 INPUT_PATHS = {
     'route': Path('lib/firmware/nx302j-audio_route.xml'),
     'pga': Path('lib/firmware/nx302j-audio_pga.xml'),
@@ -167,7 +205,9 @@ class SoundLts(unittest.TestCase):
         cls.records = SOUND['read_modules'](MODULES_TAR, release=RELEASE)
         cls.records, cls.ordered, cls.release = SOUND['resolve_modules'](
             MODULES_TAR, release=RELEASE)
-        cls.config_text = CANDIDATE_CONFIG.read_text(encoding='utf-8')
+        cls.candidate_tmp, cls.candidate = corrected_candidate()
+        cls.addClassCleanup(shutil.rmtree, cls.candidate_tmp, True)
+        cls.config_text = (cls.candidate / 'config').read_text(encoding='utf-8')
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='nx302j-sound-case-')
@@ -179,8 +219,8 @@ class SoundLts(unittest.TestCase):
 
     def stage(self, root, **kwargs):
         return SOUND['stage_sound'](
-            root, MODULES_TAR, release=RELEASE,
-            candidate_config=CANDIDATE_CONFIG, **kwargs)
+            root, self.candidate / 'modules.tar', release=RELEASE,
+            candidate_config=self.candidate / 'config', **kwargs)
 
     def test_aw87xxx_linkage_is_required_even_with_matching_aliases(self):
         for key, symbol in [('codec_ump9620', b'aw87xxx_add_codec_controls'),
@@ -430,7 +470,11 @@ class SoundLts(unittest.TestCase):
 
         self.assertEqual(
             SOUND['validate_config'](self.config_text),
-            {'required': 34, 'disabled': 1})
+            {'required': 35, 'disabled': 1})
+        with self.assertRaisesRegex(ValueError, 'CONFIG_SND_DYNAMIC_MINORS=y'):
+            SOUND['validate_config'](self.config_text.replace(
+                'CONFIG_SND_DYNAMIC_MINORS=y',
+                '# CONFIG_SND_DYNAMIC_MINORS is not set'))
         with self.assertRaisesRegex(ValueError, 'CONFIG_SND_SOC_UNISOC_CARD=m'):
             SOUND['validate_config'](self.config_text.replace(
                 'CONFIG_SND_SOC_UNISOC_CARD=m', 'CONFIG_SND_SOC_UNISOC_CARD=n'))
@@ -756,8 +800,8 @@ class SoundLts(unittest.TestCase):
     def test_cli_check_and_atomic_failure(self):
         checked = subprocess.run(
             [sys.executable, '-B', '-X', 'utf8', str(MODULE_PATH), 'check',
-             '--modules', str(MODULES_TAR), '--release', RELEASE,
-             '--config', str(CANDIDATE_CONFIG), '--calibration', str(CALIBRATION)],
+             '--modules', str(self.candidate / 'modules.tar'), '--release', RELEASE,
+             '--config', str(self.candidate / 'config'), '--calibration', str(CALIBRATION)],
             cwd=str(HERE), capture_output=True, text=True, encoding='utf-8',
             check=False)
         self.assertEqual(checked.returncode, 0, checked.stderr)
@@ -774,7 +818,7 @@ class SoundLts(unittest.TestCase):
             before = snapshot(root)
             failed = subprocess.run(
                 [sys.executable, '-B', '-X', 'utf8', str(MODULE_PATH), 'stage',
-                 '--root', str(root), '--modules', str(MODULES_TAR),
+                 '--root', str(root), '--modules', str(self.candidate / 'modules.tar'),
                  '--release', RELEASE],
                 cwd=str(HERE), capture_output=True, text=True, encoding='utf-8',
                 check=False)

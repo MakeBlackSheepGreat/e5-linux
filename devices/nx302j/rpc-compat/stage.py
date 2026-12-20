@@ -87,7 +87,7 @@ PAYLOAD_FILES: dict[PurePosixPath, tuple[int, str]] = {
     ),
     PurePosixPath("usr/libexec/unisoc-modem/nx-sim-pin.uc"): (
         0o644,
-        "38f51dc624e91e1d5e04bfd99949aa5981822331297b3e333fc4aa647334afb2",
+        "ac28199addb80461f70e997eabe802cd1d616c6d8ef498d305069efd8dce341f",
     ),
 }
 

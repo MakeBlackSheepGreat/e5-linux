@@ -24,10 +24,11 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 MODULE_PATH = HERE / 'patch-mu300dash.py'
 HARNESS = HERE / 'ucode_logic_harness.cjs'
+E5_ROOT = HERE.parents[2]
 WORKSPACE = HERE.parents[3]
 OLD_SOURCE = (
-    WORKSPACE
-    / 'mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash'
+    E5_ROOT
+    / 'devices/nx302j/vendor/mu300/rpcd/mu300dash'
 )
 V1_ARCHIVE = (
     WORKSPACE

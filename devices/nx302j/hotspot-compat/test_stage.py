@@ -22,12 +22,8 @@ E5_ROOT = HERE.parents[2]
 WORKSPACE = HERE.parents[3]
 E5_UPSTREAM = E5_ROOT / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
 MU300_UPSTREAM = (
-    WORKSPACE
-    / 'mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/hotspot.uc'
-)
-U30PRO_UPSTREAM = (
-    WORKSPACE
-    / 'reference/mu300-u30pro/openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/hotspot.uc'
+    E5_ROOT
+    / 'devices/nx302j/vendor/mu300/unisoc-modem/hotspot.uc'
 )
 COMMON_API_UPSTREAM = E5_ROOT / 'devices/common/infoscreen/base/api.uc'
 E5_DASH_UPSTREAM = E5_ROOT / 'openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc'
@@ -119,11 +115,10 @@ class UpstreamRecognition(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'e5 dash.uc hotspot marker has unknown content'):
             stage.patch_e5_dash(dash)
 
-    def test_pinned_e5_mu300_and_live_u30pro_sources_are_accepted_and_patched(self):
+    def test_pinned_e5_and_vendored_mu300_sources_are_accepted_and_patched(self):
         expected = {
             E5_UPSTREAM: stage.UPSTREAM_HOTSPOT_SHA256,
             MU300_UPSTREAM: stage.UPSTREAM_HOTSPOT_SHA256,
-            U30PRO_UPSTREAM: stage.UPSTREAM_HOTSPOT_SHA256,
         }
         for source in expected:
             with self.subTest(source=source.name):
@@ -139,11 +134,11 @@ class UpstreamRecognition(unittest.TestCase):
                         stage._template_bytes(),
                     )
 
-    def test_live_u30pro_hotspot_base_patches_the_common_infoscreen_api(self):
+    def test_vendored_mu300_hotspot_base_patches_the_common_infoscreen_api(self):
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(
                 Path(directory),
-                hotspot=U30PRO_UPSTREAM.read_bytes(),
+                hotspot=MU300_UPSTREAM.read_bytes(),
                 api=COMMON_API_UPSTREAM.read_bytes(),
             )
             report = stage.stage(root)

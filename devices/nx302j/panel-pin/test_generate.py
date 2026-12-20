@@ -28,10 +28,10 @@ UPSTREAM_ACL = UPSTREAM_APP / "usr/share/rpcd/acl.d/luci-app-mu300.json"
 UPSTREAM_SIM_PIN = UPSTREAM_APP / "usr/libexec/unisoc-modem/sim-pin"
 UPSTREAM_SIM_PIN_UC = UPSTREAM_APP / "usr/libexec/unisoc-modem/sim-pin.uc"
 OLD_DASH = (
-    WORKSPACE
-    / "mu300-linux/openwrt/luci-app-mu300/root/usr/libexec/rpcd/mu300dash"
+    REPO
+    / "devices/nx302j/vendor/mu300/rpcd/mu300dash"
 )
-OLD_MU300_AT = WORKSPACE / "mu300-linux/rootfs/overlay/opt/mu300/bin/mu300-at"
+OLD_MU300_AT = REPO / "devices/nx302j/vendor/mu300/bin/mu300-at"
 
 
 def load_module():

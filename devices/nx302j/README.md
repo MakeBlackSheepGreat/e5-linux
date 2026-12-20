@@ -38,6 +38,17 @@ python3 devices/nx302j/build-kernel.py --vendor-kernel /work/vendor54 --kernel /
 
 profile.json 的 verified 只表示单项证据。编译、部署、整机启动、用户体验及发布验收各自独立。
 
+## E5 主线收口
+
+当前生产 staging 直接复用 `devices/m8/stage.py`、`devices/t551m/ui.py` 和
+`openwrt/luci-app-t551m/` 安装的公共 `mu300dash`、`e5-charge`、`e5-cpu`、
+`e5-nv`、`e5-sms`、`device-usb` 和 `hotspot.uc`。旧 MU300 工作树不再需要。
+
+`dash-compat/`、`usb-compat/`、`cpu-compat/`、`panel-pin/` 和
+`rpc-compat/` 仅保留给旧候选重建和历史兼容测试，新候选不再用它们覆盖
+公共 RPC。仍实际需要的固定 MU300 输入位于 `vendor/mu300/`，来源提交和
+每文件 SHA256 由该目录的 `PROVENANCE.json` 固定。
+
 ## SELinux 能力对齐
 
 2026-12-18 审计确认：`candidate13` 与 `candidate14` 的完整配置相同，均未编译 SELinux、AUDIT、SECURITYFS 或 SECURITY_NETWORK，`CONFIG_LSM` 也不含 `selinux`。USB NCM SSH 只读复核时设备正在运行 NX302J Linux c13，`boot_id=a809bbfa-1843-4c2f-b964-a0dc7219577d`，运行配置与 candidate13/14 相同；`/sys/fs/selinux`、SELinux 用户态和策略均不存在。

@@ -54,13 +54,9 @@ DASH_COMPAT_STAGE = HERE / 'dash-compat' / 'patch-mu300dash.py'
 STAGE_RUNTIME_PATH = HERE / 'stage-runtime.py'
 CHARGE_POLICY_BUILDER = WORKSPACE / 'tools' / 'nx-display' / 'build_native_ui.py'
 MU300DASH_BASELINE = (
-    WORKSPACE
-    / 'mu300-linux'
-    / 'openwrt'
-    / 'luci-app-mu300'
-    / 'root'
-    / 'usr'
-    / 'libexec'
+    HERE
+    / 'vendor'
+    / 'mu300'
     / 'rpcd'
     / 'mu300dash'
 )
@@ -71,7 +67,6 @@ UFI_LEGACY_CONFIG = Path('var/lib/ufi-tools/config.json')
 
 STAGING_ORDER = (
     'shared-base',
-    'mu300dash-baseline',
     'identity',
     'panel-status',
     'battery-history',
@@ -84,13 +79,9 @@ STAGING_ORDER = (
     'ufs',
     'aurora',
     'boot-compat',
-    'dash-compat',
-    'usb-compat',
-    'panel-pin',
     'nv-compat',
     'sms-compat',
     'charge-rpc',
-    'cpu-compat',
     'ufi-overlay',
 )
 
@@ -1379,12 +1370,10 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         planned_root = Path(temporary).resolve() / 'root'
         redirects = _copy_mirror_tree(real_root, planned_root)
 
-        _validate_existing_mu300dash(planned_root)
         runpy.run_path(str(M8_STAGE))['stage'](
             planned_root,
             profile=profile,
         )
-        _prepare_mu300dash_baseline(planned_root)
         stage_identity(planned_root)
         panel_status = stage_panel_status(planned_root)
         stage_battery_history(planned_root)
@@ -1404,13 +1393,9 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         runpy.run_path(str(UFS_STAGE))['stage'](planned_root)
         aurora = stage_aurora(planned_root)
         boot_compat = stage_boot_compat(planned_root)
-        dash_compat = stage_dash_compat(planned_root)
-        usb_compat = stage_usb_compat(planned_root)
-        panel_pin = stage_panel_pin(planned_root)
         nv_compat = stage_nv_compat(planned_root)
         sms_compat = stage_sms_compat(planned_root)
         charge_rpc = stage_charge_rpc(planned_root)
-        cpu_compat = stage_cpu_compat(planned_root)
         ufi_overlay = _stage_ufi_overlay(planned_root)
         if audio:
             runpy.run_path(str(HERE / 'audio-stage.py'))['stage_audio'](
@@ -1436,13 +1421,9 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         'boot_compat': boot_compat,
         'screen_controls': screen_controls,
         'screen_recovery': screen_recovery,
-        'dash_compat': dash_compat,
-        'usb_compat': usb_compat,
-        'panel_pin': panel_pin,
         'nv_compat': nv_compat,
         'sms_compat': sms_compat,
         'charge_rpc': charge_rpc,
-        'cpu_compat': cpu_compat,
         'panel_status': panel_status,
         'luci_screen': luci_screen,
         'ufi_overlay': ufi_overlay,
