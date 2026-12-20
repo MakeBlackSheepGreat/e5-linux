@@ -83,6 +83,9 @@ STANDALONE_WIFI_DETECT_GUARD_SHA256 = (
 )
 
 OWNER_MODULE_SHA256 = (
+    "3b016c1156d35af196f72bfb0a257332da7891e49a0d95cd3a1972acd1b41c35"
+)
+OWNER_MODULE_LEGACY_SHA256 = (
     "8aa1c490a348ea3857c1f888b64424d91f0e8747c393cd9ab07663ed468d3d80"
 )
 
@@ -891,12 +894,17 @@ def _ufi_state(
     if "NX302J_UFI_COMPAT_V1" in ui_text:
         markers.append("NX302J_UFI_COMPAT_V1")
 
+    hotspot_text = hotspot_uc.decode("utf-8", "replace") if hotspot_uc is not None else ""
+    hotspot_backend_ok = (
+        "NX302J_STANDARD_UCI_HOTSPOT_V1" in hotspot_text
+        or "NX302J_HOTSPOT_COMPAT_V1" in hotspot_text
+    )
     hotspot_compat_complete = bool(
         ui_raw is not None
         and "NX302J_HOTSPOT_UFI_OVERLAY_V1" in ui_text
         and "nx_hotspot" in ui_text
         and hotspot_uc is not None
-        and "NX302J_HOTSPOT_COMPAT_V1" in hotspot_uc.decode("utf-8", "replace")
+        and hotspot_backend_ok
         and hotspot_bridge is not None
         and "NX302J_UFI_HOTSPOT_BRIDGE_V1"
         in hotspot_bridge.decode("utf-8", "replace")
@@ -1324,7 +1332,8 @@ def _analyze(
         append_once(baseline_blockers, "standalone_isolation_state_missing_or_changed")
 
     owner_module_ok = bool(
-        owner_module is not None and sha256(owner_module) == OWNER_MODULE_SHA256
+        owner_module is not None
+        and sha256(owner_module) in (OWNER_MODULE_SHA256, OWNER_MODULE_LEGACY_SHA256)
     )
     if owner_module is None:
         append_once(baseline_blockers, "owner_module_missing")

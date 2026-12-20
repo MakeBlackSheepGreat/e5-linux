@@ -68,6 +68,8 @@ UFI_LEGACY_CONFIG = Path('var/lib/ufi-tools/config.json')
 STAGING_ORDER = (
     'shared-base',
     'identity',
+    'upstream-services',
+    'legacy-cleanup',
     'panel-status',
     'battery-history',
     'screen',
@@ -83,6 +85,171 @@ STAGING_ORDER = (
     'sms-compat',
     'charge-rpc',
     'ufi-overlay',
+)
+
+LEGACY_MU300_SERVICES = (
+    'mu300-cpu-driver',
+    'mu300-vendor',
+    'mu300-accounts',
+    'mu300-hw',
+    'mu300-wifi-client',
+    'mu300-modem-log',
+    'mu300-service-cpus',
+    'mu300-sysd',
+    'mu300-user-packages',
+)
+
+LEGACY_MU300_BINARIES = (
+    'opt/mu300/bin/logdw',
+    'opt/mu300/bin/modem-log-drain',
+    'opt/mu300/bin/mu300-sysd',
+    'opt/mu300/bin/mu300-keys',
+    'opt/mu300/bin/mu300-sms-mm',
+)
+LEGACY_MU300_SMS_DIR = 'etc/mu300/sms'
+LEGACY_MU300_PATHS = LEGACY_MU300_BINARIES + (LEGACY_MU300_SMS_DIR,)
+
+# A legacy unit is retired only after an upstream E5 replacement is present.
+# The extra candidates cover E5's split services (identity, CPU policies, etc.).
+LEGACY_SERVICE_REPLACEMENTS = {
+    'mu300-cpu-driver': ('etc/init.d/e5-cpu',),
+    'mu300-vendor': ('etc/init.d/e5-vendor',),
+    'mu300-accounts': (
+        'etc/init.d/e5-board-identity',
+        'etc/init.d/e5-hw',
+    ),
+    'mu300-hw': ('etc/init.d/e5-hw',),
+    'mu300-wifi-client': (
+        'etc/init.d/e5-hw',
+        'etc/init.d/e5-first-wireless',
+        'etc/init.d/e5-sipc-wwan',
+    ),
+    'mu300-modem-log': ('etc/init.d/e5-modem-log',),
+    'mu300-service-cpus': (
+        'etc/init.d/e5-cpu',
+        'etc/init.d/unisoc-cpu-cores',
+        'etc/init.d/unisoc-cpu-idle',
+    ),
+    'mu300-sysd': (
+        'etc/init.d/e5-hw',
+        'etc/init.d/e5-mm-state',
+        'etc/init.d/nx-keys',
+    ),
+    'mu300-user-packages': (
+        'etc/init.d/e5-hw',
+        'usr/bin/apk',
+        'usr/bin/opkg',
+    ),
+}
+
+LEGACY_BINARY_REPLACEMENTS = {
+    'opt/mu300/bin/logdw': ('opt/e5/bin/logdw',),
+    'opt/mu300/bin/modem-log-drain': ('etc/init.d/e5-modem-log',),
+    'opt/mu300/bin/mu300-sysd': (
+        'etc/init.d/e5-hw',
+        'etc/init.d/e5-mm-state',
+    ),
+    'opt/mu300/bin/mu300-keys': (
+        'etc/init.d/e5-hw',
+        'etc/init.d/nx-keys',
+        'opt/nx-e5/nx-keys',
+    ),
+    'opt/mu300/bin/mu300-sms-mm': (
+        'usr/libexec/e5-sms',
+        'usr/libexec/e5-sms-send',
+    ),
+}
+
+# Source paths are relative to e5-linux/.  The third item is an optional
+# marker that protects an already staged M8/NV-safe variant from replacement.
+UPSTREAM_E5_FILES = {
+    'etc/init.d/e5-vendor': (
+        'openwrt/overlay/etc/init.d/e5-vendor', 0o755, b't551m-nv-prepare'),
+    'etc/init.d/e5-hw': (
+        'openwrt/overlay/etc/init.d/e5-hw', 0o755, None),
+    'etc/init.d/e5-modem-log': (
+        'openwrt/overlay/etc/init.d/e5-modem-log', 0o755, None),
+    'etc/init.d/e5-cpu': (
+        'openwrt/luci-app-t551m/root/etc/init.d/e5-cpu', 0o755, None),
+    'etc/init.d/e5-sms-notify': (
+        'openwrt/overlay/etc/init.d/e5-sms-notify', 0o755, None),
+    'usr/libexec/e5-sms': (
+        'openwrt/overlay/usr/libexec/e5-sms', 0o755, None),
+    'usr/libexec/e5-sms-receive': (
+        'openwrt/overlay/usr/libexec/e5-sms-receive', 0o755, None),
+    'usr/libexec/e5-sms-send': (
+        'openwrt/overlay/usr/libexec/e5-sms-send', 0o755, None),
+    'usr/libexec/e5-sms-notify': (
+        'openwrt/overlay/usr/libexec/e5-sms-notify', 0o755, None),
+    'usr/lib/e5/sms_pdu.py': (
+        'openwrt/overlay/usr/lib/e5/sms_pdu.py', 0o644, None),
+    'usr/share/rpcd/ucode/e5-sms.uc': (
+        'openwrt/overlay/usr/share/rpcd/ucode/e5-sms.uc', 0o644, None),
+    'usr/share/rpcd/acl.d/luci-app-e5-sms.json': (
+        'openwrt/overlay/usr/share/rpcd/acl.d/luci-app-e5-sms.json', 0o644, None),
+    'www/luci-static/resources/view/e5-sms/sms.js': (
+        'openwrt/overlay/www/luci-static/resources/view/e5-sms/sms.js',
+        0o644, None),
+    'www/luci-static/resources/view/e5-sms/sms.css': (
+        'openwrt/overlay/www/luci-static/resources/view/e5-sms/sms.css',
+        0o644, None),
+    'usr/share/luci/menu.d/luci-app-e5-sms.json': (
+        'openwrt/overlay/usr/share/luci/menu.d/luci-app-e5-sms.json',
+        0o644, None),
+    'usr/libexec/unisoc-modem/traffic-alert.uc': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/traffic-alert.uc',
+        0o644, None),
+    'usr/share/rpcd/acl.d/unisoc-traffic-alert.json': (
+        'openwrt/luci-app-t551m/root/usr/share/rpcd/acl.d/unisoc-traffic-alert.json',
+        0o644, None),
+    'www/luci-static/resources/mu300/traffic-alert.js': (
+        'openwrt/luci-app-t551m/htdocs/luci-static/resources/mu300/traffic-alert.js',
+        0o644, None),
+    'www/luci-static/resources/preload/unisoc-traffic-alert.js': (
+        'openwrt/luci-app-t551m/htdocs/luci-static/resources/preload/unisoc-traffic-alert.js',
+        0o644, None),
+    'usr/libexec/rpcd/e5-cpu': (
+        'openwrt/luci-app-t551m/root/usr/libexec/rpcd/e5-cpu', 0o755, None),
+    'usr/libexec/unisoc-modem/cpu-control': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/cpu-control',
+        0o755, None),
+    'usr/share/rpcd/acl.d/e5-cpu.json': (
+        'openwrt/luci-app-t551m/root/usr/share/rpcd/acl.d/e5-cpu.json',
+        0o644, None),
+    'usr/share/luci/menu.d/e5-cpu.json': (
+        'openwrt/luci-app-t551m/root/usr/share/luci/menu.d/e5-cpu.json',
+        0o644, None),
+    'www/luci-static/resources/view/mu300/cpu.js': (
+        'openwrt/luci-app-t551m/htdocs/luci-static/resources/view/mu300/cpu.js',
+        0o644, None),
+    'opt/e5/e5-at': (
+        'rootfs/overlay/opt/e5/e5-at', 0o755, None),
+    'opt/e5/e5-next-boot': (
+        'rootfs/overlay/opt/e5/e5-next-boot', 0o755, None),
+    'opt/e5/logdw.py': (
+        'rootfs/overlay/opt/e5/logdw.py', 0o755, None),
+    'opt/e5/vendor-start.sh': (
+        'rootfs/overlay/opt/e5/vendor-start.sh', 0o755, b'nr_fixnv'),
+    'opt/e5/android-run': (
+        'rootfs/overlay/opt/e5/android-run', 0o755, None),
+    'opt/e5/android-import-perms.sh': (
+        'rootfs/overlay/opt/e5/android-import-perms.sh', 0o755, None),
+    'opt/e5/e5-modem-coldboot': (
+        'rootfs/overlay/opt/e5/e5-modem-coldboot', 0o755, None),
+    'opt/e5/node-perms.sh': (
+        'rootfs/overlay/opt/e5/node-perms.sh', 0o755, None),
+    'opt/e5/regdb-load.sh': (
+        'rootfs/overlay/opt/e5/regdb-load.sh', 0o755, None),
+    'opt/e5/gadget-guard.sh': (
+        'rootfs/overlay/opt/e5/gadget-guard.sh', 0o755, None),
+}
+
+UPSTREAM_E5_SERVICES = (
+    'e5-vendor',
+    'e5-hw',
+    'e5-modem-log',
+    'e5-cpu',
+    'e5-sms-notify',
 )
 
 # LF-normalized known mu300dash inputs.  The m8 shared base writes the
@@ -868,6 +1035,342 @@ def _relative_paths(root, values):
     return tuple(result)
 
 
+def _has_any_path(root, relatives):
+    root = Path(root)
+    for relative in relatives:
+        path = root.joinpath(*Path(relative).parts)
+        if os.path.lexists(path) and not path.is_dir():
+            return True
+    return False
+
+
+def _checked_legacy_path(root, relative):
+    root = Path(root).resolve()
+    path = Path(relative)
+    if path.is_absolute() or not path.parts or '..' in path.parts:
+        raise ValueError('Unsafe legacy MU300 path: ' + relative)
+    current = root
+    for part in path.parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(
+                'Refusing symlink in legacy MU300 path: ' + relative
+            )
+        if current.exists() and not current.is_dir():
+            raise ValueError(
+                'Legacy MU300 path parent is not a directory: ' + relative
+            )
+    return root.joinpath(*path.parts)
+
+
+def _ensure_link(root, relative, target, *, replace=False):
+    root = Path(root).resolve()
+    path = _safe_target(root, relative, output=False)
+    if os.path.lexists(path):
+        if path.is_symlink():
+            actual = os.readlink(path).replace('\\', '/')
+            if actual == target:
+                return False
+            if target.startswith('/') and not actual.startswith('/'):
+                # Windows test runners create absolute symlinks without the
+                # leading slash on the host; on POSIX the link must be exact.
+                if os.name == 'nt' and actual == target.lstrip('/'):
+                    return False
+            if not replace:
+                raise ValueError(
+                    'Unexpected service link: ' + relative + ' -> ' + actual
+                )
+            path.unlink()
+        elif replace and path.is_file():
+            path.unlink()
+        else:
+            raise ValueError('Service link occupied: ' + relative)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(target, path, target_is_directory=False)
+    return True
+
+
+def _stage_upstream_file(root, target, source_relative, mode, preserve_marker=None):
+    source = TOP / source_relative
+    if source.is_symlink() or not source.is_file():
+        return False
+    path = _safe_target(root, target, output=False)
+    if (
+        preserve_marker
+        and path.is_file()
+        and not path.is_symlink()
+        and preserve_marker in path.read_bytes().replace(b'\r\n', b'\n')
+    ):
+        return False
+    data = source.read_bytes().replace(b'\r\n', b'\n')
+    return _write_planned_file(root, target, data, mode)
+
+
+def _stage_upstream_logdw(root, changed):
+    root = Path(root).resolve()
+    target = root / 'opt/e5/bin/logdw'
+    for source_relative in (
+        'openwrt/src/logdw',
+        'openwrt/out/logdw',
+        'rootfs/overlay/opt/e5/bin/logdw',
+    ):
+        source = TOP / source_relative
+        if source.is_file() and not source.is_symlink():
+            if _write_planned_file(
+                root, 'opt/e5/bin/logdw', source.read_bytes(), 0o755
+            ):
+                changed.append('opt/e5/bin/logdw')
+            return
+    if target.is_file() and not target.is_symlink():
+        executable = (
+            os.name == 'nt'
+            or bool(stat.S_IMODE(target.stat().st_mode) & 0o111)
+        )
+        if executable:
+            return
+    fallback = TOP / 'rootfs/overlay/opt/e5/logdw.py'
+    if not fallback.is_file() or fallback.is_symlink():
+        return
+    wrapper = (
+        b'#!/bin/sh\n'
+        b'# Compatibility launcher for the upstream E5 Python logdw sink.\n'
+        b'exec /usr/bin/python3 /opt/e5/logdw.py "$@"\n'
+    )
+    if _write_planned_file(root, 'opt/e5/bin/logdw', wrapper, 0o755):
+        changed.append('opt/e5/bin/logdw')
+
+
+def _init_priorities(data):
+    text = data.decode('utf-8', 'replace')
+    start = re.search(r'^START=([0-9]+)\s*$', text, re.M)
+    stop = re.search(r'^STOP=([0-9]+)\s*$', text, re.M)
+    return (
+        start.group(1) if start else None,
+        stop.group(1) if stop else None,
+    )
+
+
+def _sync_upstream_service_links(root, service):
+    root = Path(root).resolve()
+    init_path = root / 'etc/init.d' / service
+    if not init_path.is_file() or init_path.is_symlink():
+        return []
+    start, stop = _init_priorities(init_path.read_bytes())
+    expected = {}
+    if start is not None:
+        expected['S' + start + service] = '../init.d/' + service
+    if stop is not None:
+        expected['K' + stop + service] = '../init.d/' + service
+
+    rc_dir = root / 'etc/rc.d'
+    if os.path.lexists(rc_dir):
+        if rc_dir.is_symlink() or not rc_dir.is_dir():
+            raise ValueError('Unsafe rc.d directory: ' + str(rc_dir))
+    else:
+        rc_dir.mkdir(parents=True, exist_ok=True)
+
+    changed = []
+    pattern = re.compile(r'^[SK][0-9]+' + re.escape(service) + r'$', re.ASCII)
+    for entry in sorted(os.scandir(rc_dir), key=lambda item: item.name):
+        if not pattern.fullmatch(entry.name) or entry.name in expected:
+            continue
+        path = Path(entry.path)
+        if not path.is_symlink():
+            raise ValueError(
+                'Unexpected occupied upstream service link: '
+                + 'etc/rc.d/' + entry.name
+            )
+        target = os.readlink(path).replace('\\', '/')
+        if target not in ('../init.d/' + service, '/etc/init.d/' + service):
+            raise ValueError(
+                'Unexpected upstream service link: '
+                + 'etc/rc.d/' + entry.name + ' -> ' + target
+            )
+        path.unlink()
+        changed.append('etc/rc.d/' + entry.name)
+
+    for name, target in sorted(expected.items()):
+        relative = 'etc/rc.d/' + name
+        path = rc_dir / name
+        if os.path.lexists(path):
+            if path.is_symlink() and os.readlink(path).replace('\\', '/') == target:
+                continue
+            raise ValueError('Unexpected upstream service link: ' + relative)
+        os.symlink(target, path)
+        changed.append(relative)
+    return changed
+
+
+def stage_upstream_services(root):
+    """Install the upstream E5 runtime that replaces the legacy MU300 units."""
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise ValueError('Offline root is not a directory: ' + str(root))
+    marker = root / 'etc/e5/device-profile'
+    if marker.is_file():
+        try:
+            profile = marker.read_text(encoding='utf-8').strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError('Cannot read NX302J device profile') from exc
+        if profile != 'nx302j':
+            raise ValueError('Upstream service profile belongs to another board')
+
+    changed = []
+    for target, (source, mode, preserve_marker) in UPSTREAM_E5_FILES.items():
+        if _stage_upstream_file(
+            root, target, source, mode, preserve_marker=preserve_marker
+        ):
+            changed.append(target)
+
+    _stage_upstream_logdw(root, changed)
+
+    if (root / 'opt/e5/e5-at').is_file():
+        if _ensure_link(
+            root, 'usr/bin/e5-at', '/opt/e5/e5-at',
+            replace=True,
+        ):
+            changed.append('usr/bin/e5-at')
+    if (root / 'opt/e5/e5-next-boot').is_file():
+        if _ensure_link(
+            root, 'usr/bin/e5-next-boot', '/opt/e5/e5-next-boot',
+            replace=True,
+        ):
+            changed.append('usr/bin/e5-next-boot')
+    for service in UPSTREAM_E5_SERVICES:
+        changed.extend(_sync_upstream_service_links(root, service))
+
+    files = []
+    for target in UPSTREAM_E5_FILES:
+        path = root / target
+        if path.is_file() and not path.is_symlink():
+            files.append(target)
+    for relative in (
+        'opt/e5/bin/logdw',
+        'usr/bin/e5-at',
+        'usr/bin/e5-next-boot',
+    ):
+        path = root / relative
+        if os.path.lexists(path):
+            files.append(relative)
+    return {
+        'status': 'integrated',
+        'root': str(root),
+        'services': tuple(UPSTREAM_E5_SERVICES),
+        'files': tuple(sorted(set(files))),
+        'changed': tuple(sorted(set(changed))),
+    }
+
+
+def _remove_legacy_file(root, relative, removed):
+    path = _checked_legacy_path(root, relative)
+    if not os.path.lexists(path):
+        return False
+    info = os.lstat(path)
+    if stat.S_ISDIR(info.st_mode):
+        raise ValueError('Legacy MU300 path is a directory: ' + relative)
+    path.unlink()
+    removed.append(relative)
+    return True
+
+
+def _remove_legacy_tree(root, relative, removed):
+    base = _checked_legacy_path(root, relative)
+    if not os.path.lexists(base):
+        return False
+
+    def remove(path, rel):
+        info = os.lstat(path)
+        if stat.S_ISDIR(info.st_mode):
+            with os.scandir(path) as iterator:
+                entries = sorted(iterator, key=lambda item: item.name)
+            for entry in entries:
+                remove(Path(entry.path), rel + '/' + entry.name)
+            path.rmdir()
+            removed.append(rel)
+            return
+        if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            path.unlink()
+            removed.append(rel)
+            return
+        raise ValueError('Unsupported legacy MU300 entry: ' + rel)
+
+    remove(base, relative)
+    return True
+
+
+def _legacy_rc_paths(root, service):
+    rc_dir = root / 'etc/rc.d'
+    if not os.path.lexists(rc_dir) or rc_dir.is_symlink() or not rc_dir.is_dir():
+        return []
+    pattern = re.compile(r'^[SK][0-9]+' + re.escape(service) + r'$', re.ASCII)
+    found = []
+    for entry in sorted(os.scandir(rc_dir), key=lambda item: item.name):
+        if not pattern.fullmatch(entry.name):
+            continue
+        path = Path(entry.path)
+        if path.is_dir() and not path.is_symlink():
+            raise ValueError(
+                'Legacy MU300 service link is a directory: '
+                + 'etc/rc.d/' + entry.name
+            )
+        found.append('etc/rc.d/' + entry.name)
+    return found
+
+
+def stage_legacy_cleanup(root):
+    """Retire legacy MU300 runtime entries after E5 equivalents are present."""
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise ValueError('Offline root is not a directory: ' + str(root))
+    marker = root / 'etc/e5/device-profile'
+    if marker.is_file():
+        try:
+            profile = marker.read_text(encoding='utf-8').strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError('Cannot read NX302J device profile') from exc
+        if profile != 'nx302j':
+            raise ValueError('Legacy cleanup profile belongs to another board')
+
+    removed = []
+    for service, replacements in LEGACY_SERVICE_REPLACEMENTS.items():
+        if not _has_any_path(root, replacements):
+            continue
+        _remove_legacy_file(root, 'etc/init.d/' + service, removed)
+        for relative in _legacy_rc_paths(root, service):
+            _remove_legacy_file(root, relative, removed)
+
+    for relative, replacements in LEGACY_BINARY_REPLACEMENTS.items():
+        if _has_any_path(root, replacements):
+            _remove_legacy_file(root, relative, removed)
+
+    if _has_any_path(
+        root,
+        (
+            'usr/libexec/e5-sms',
+            'usr/libexec/e5-sms-receive',
+            'usr/libexec/e5-sms-send',
+            'etc/e5-sms',
+        ),
+    ):
+        _remove_legacy_tree(root, LEGACY_MU300_SMS_DIR, removed)
+
+    if (root / 'usr/libexec/unisoc-modem/sml-voltage-check').is_file():
+        _remove_legacy_file(
+            root, 'opt/mu300/bin/sml-voltage-check', removed
+        )
+
+    return {
+        'status': 'integrated',
+        'root': str(root),
+        'removed': tuple(sorted(set(removed))),
+        'changed': tuple(sorted(set(removed))),
+    }
+
+
+cleanup_legacy_mu300_runtime = stage_legacy_cleanup
+stage_legacy_runtime_cleanup = stage_legacy_cleanup
+
+
 def _normalized_mu300dash_sha256(data):
     return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
 
@@ -1375,6 +1878,8 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
             profile=profile,
         )
         stage_identity(planned_root)
+        upstream_services = stage_upstream_services(planned_root)
+        legacy_cleanup = stage_legacy_cleanup(planned_root)
         panel_status = stage_panel_status(planned_root)
         stage_battery_history(planned_root)
         stage_screen(planned_root)
@@ -1394,7 +1899,6 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         aurora = stage_aurora(planned_root)
         boot_compat = stage_boot_compat(planned_root)
         nv_compat = stage_nv_compat(planned_root)
-        sms_compat = stage_sms_compat(planned_root)
         charge_rpc = stage_charge_rpc(planned_root)
         ufi_overlay = _stage_ufi_overlay(planned_root)
         if audio:
@@ -1417,12 +1921,13 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
     report = {
         'profile': profile,
         'root': str(real_root),
+        'upstream_services': upstream_services,
+        'legacy_cleanup': legacy_cleanup,
         'aurora': aurora,
         'boot_compat': boot_compat,
         'screen_controls': screen_controls,
         'screen_recovery': screen_recovery,
         'nv_compat': nv_compat,
-        'sms_compat': sms_compat,
         'charge_rpc': charge_rpc,
         'panel_status': panel_status,
         'luci_screen': luci_screen,

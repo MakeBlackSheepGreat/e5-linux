@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the NX302J standalone-hostapd hotspot compatibility layer.
+"""Stage the NX302J standard UCI/netifd hotspot compatibility layer.
 
 The target is an explicit offline OpenWrt root. This program does not call the
 network, adb, ssh, ubus, uci, systemctl, or any device service.
@@ -29,7 +29,8 @@ HOTSPOT_RPC = 'usr/libexec/unisoc-modem/hotspot-rpc.uc'
 RPCD_HOTSPOT = 'usr/libexec/rpcd/nxhotspot'
 LUCI_VIEW = 'www/luci-static/resources/view/network/nx-hotspot.js'
 LUCI_MENU_APP = 'usr/share/luci/menu.d/luci-app-nx-hotspot.json'
-MARKER = 'NX302J_HOTSPOT_COMPAT_V1'
+MARKER = 'NX302J_STANDARD_UCI_HOTSPOT_V1'
+LEGACY_MARKER = 'NX302J_HOTSPOT_COMPAT_V1'
 LUCI_MARKER = 'NX302J_HOTSPOT_LUCI_V1'
 LUCI_VIEW_MARKER = 'NX302J_HOTSPOT_LUCI_VIEW_V1'
 RPC_MARKER = 'NX302J_HOTSPOT_RPC_V1'
@@ -70,7 +71,7 @@ API_OLD = """function wifi_status() {
 \tlet cfg = wifi_config();
 \tlet st = ubus_call('network.wireless', 'status')?.[cfg.radio];
 """
-API_NEW = """// NX302J_HOTSPOT_COMPAT_V1: the standalone hostapd owner is authoritative.
+API_NEW = """// NX302J_STANDARD_UCI_HOTSPOT_V1: the UCI/netifd hotspot owner is authoritative.
 function wifi_status() {
 \tlet cfg = wifi_config();
 \tlet st = hotspot.runtime()?.[cfg.radio];
@@ -79,7 +80,7 @@ function wifi_status() {
 DASH_OLD = """function wifi_status(c,runtime) {
     let ap=hotspot.config(c), radio=runtime?.[ap.radio], live=null;
 """
-DASH_NEW = """// NX302J_HOTSPOT_COMPAT_V1: use the standalone hostapd runtime.
+DASH_NEW = """// NX302J_STANDARD_UCI_HOTSPOT_V1: use the UCI/netifd hotspot runtime.
 function wifi_status(c,runtime) {
     let ap=hotspot.config(c), radio=hotspot.runtime()?.[ap.radio], live=null;
 """
@@ -169,12 +170,12 @@ def _decode_lf(raw: bytes, label: str) -> str:
 
 
 def _template_bytes() -> bytes:
-    template = HERE / 'hotspot.uc'
+    template = HERE / 'hotspot-standard-uci.uc'
     if template.is_symlink() or not template.is_file():
-        raise ValueError('missing hotspot.uc template')
-    text = _decode_lf(template.read_bytes(), 'hotspot.uc template')
-    if text.count(MARKER) != 1:
-        raise ValueError('hotspot.uc template marker mismatch')
+        raise ValueError('missing hotspot-standard-uci.uc template')
+    text = _decode_lf(template.read_bytes(), 'hotspot-standard-uci.uc template')
+    if 'NX302J standard UCI/netifd hotspot backend.' not in text:
+        raise ValueError('hotspot-standard-uci.uc template marker mismatch')
     if not text.endswith('\n'):
         text += '\n'
     return text.encode('utf-8')
@@ -184,12 +185,14 @@ def _inspect_hotspot(raw: bytes, template: bytes) -> str:
     text = _decode_lf(raw, 'installed hotspot.uc')
     normalized = text.encode('utf-8')
     if normalized == template:
-        return 'patched'
+        return 'standard-uci'
     if MARKER in text:
         raise ValueError('installed hotspot compatibility marker has unknown content')
     digest = _sha256(normalized)
     if digest in UPSTREAM_HOTSPOT_SHA256:
         return 'patchable'
+    if LEGACY_MARKER in text:
+        return 'legacy-standalone'
     raise ValueError('unknown hotspot.uc source sha256: ' + digest)
 
 

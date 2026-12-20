@@ -46,6 +46,9 @@ STANDALONE_HOTPLUG_SHA256 = (
     "d1d67fa040d3fc1d50d00bf4d85edc590ecb1548d72fadf57612136bfcbd9ef7"
 )
 OWNER_MODULE_SHA256 = (
+    "3b016c1156d35af196f72bfb0a257332da7891e49a0d95cd3a1972acd1b41c35"
+)
+OWNER_MODULE_LEGACY_SHA256 = (
     "8aa1c490a348ea3857c1f888b64424d91f0e8747c393cd9ab07663ed468d3d80"
 )
 EXPECTED_PHY_PATH = "platform/sprd-marlin3/sprd-marlin3:wlan"
@@ -391,7 +394,10 @@ def evaluate_sample(sample: dict[str, Any]) -> dict[str, Any]:
     if not standalone_complete:
         block("standalone_isolation_backup_incomplete_or_changed")
 
-    owner_module_ok = scalars.get("owner_module_sha256", "") == OWNER_MODULE_SHA256
+    owner_module_ok = scalars.get("owner_module_sha256", "") in (
+        OWNER_MODULE_SHA256,
+        OWNER_MODULE_LEGACY_SHA256,
+    )
     if not owner_module_ok:
         block("owner_module_missing_or_hash_mismatch")
     if _flag(scalars.get("owner_service_present")) == 0:

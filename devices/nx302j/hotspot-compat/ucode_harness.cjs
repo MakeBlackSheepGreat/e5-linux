@@ -18,7 +18,8 @@ for (const found of original.matchAll(/export\s+function\s+([A-Za-z_$][A-Za-z0-9
 let source = original
     .replace(/^#![^\n]*\n?/, '')
     .replace(/^\s*import\s+[^;\n]+;?\s*$/gm, '')
-    .replace(/\bexport\s+function\s+/g, 'function ');
+    .replace(/\bexport\s+function\s+/g, 'function ')
+    .replace(/\bexport\s+const\s+/g, 'const ');
 source += '\nreturn {' + exported.join(',') + '};\n';
 
 const has = (object, key) =>
@@ -31,7 +32,15 @@ const loadCalls = [];
 const systemCalls = [];
 const uciCalls = [];
 const runCalls = [];
+const ubusCalls = [];
+const ubusStats = { connects: 0, disconnects: 0, live: 0, calls: [] };
 const responses = scenario.nxResponses || {};
+
+function ucodeRegex(expression) {
+    if (!(expression instanceof RegExp)) return expression;
+    const pattern = expression.source.replace(/\[\[:cntrl:\]\]/g, '[\\x00-\\x1f\\x7f]');
+    return new RegExp(pattern, expression.flags);
+}
 
 const fsModule = {
     stdin: {
@@ -52,7 +61,12 @@ const fsModule = {
             return scenario.stdin === undefined ? '' : String(scenario.stdin);
         return null;
     },
+    stat(path) {
+        const entry = (scenario.stat || {})[String(path)];
+        return entry === undefined ? null : clone(entry);
+    },
 };
+
 const hotspotModule = {
     snapshot(cursor) {
         return clone(scenario.snapshotResult);
@@ -112,8 +126,9 @@ function ucodeType(value) {
 }
 
 function ucodeMatch(value, expression) {
-    expression.lastIndex = 0;
-    const found = expression.exec('' + value);
+    const re = ucodeRegex(expression);
+    re.lastIndex = 0;
+    const found = re.exec('' + value);
     return found ? Array.from(found) : null;
 }
 
@@ -138,28 +153,65 @@ function ucodeSprintf(format, ...values) {
     });
 }
 
+const uciState = clone(scenario.uciState || {});
+if (scenario.uciValues) {
+    for (const key of Object.keys(scenario.uciValues)) {
+        const parts = key.split('.');
+        if (parts.length === 3) {
+            const [pkg, section, option] = parts;
+            uciState[pkg] = uciState[pkg] || {};
+            uciState[pkg][section] = uciState[pkg][section] || {};
+            uciState[pkg][section][option] = clone(scenario.uciValues[key]);
+        }
+    }
+}
+
 function makeCursor() {
-    const values = scenario.uciValues || {};
     const foreach = scenario.uciForeach || {};
     return {
         foreach(packageName, sectionType, callback) {
             const key = packageName + '.' + sectionType;
             uciCalls.push({ op: 'foreach', key });
-            for (const item of foreach[key] || []) callback(clone(item));
+            if (has(foreach, key)) {
+                for (const item of foreach[key]) callback(clone(item));
+                return;
+            }
+            for (const [name, section] of Object.entries(uciState[packageName] || {})) {
+                if (!section || typeof section !== 'object') continue;
+                const type = section['.type'] || section.type;
+                if (type === sectionType) callback({ ...clone(section), '.name': name, '.type': type });
+            }
+        },
+        get_all(packageName, section) {
+            const key = packageName + '.' + section;
+            uciCalls.push({ op: 'get_all', key });
+            const value = uciState[packageName] && uciState[packageName][section];
+            return value && typeof value === 'object' ? clone(value) : null;
         },
         get(packageName, section, option) {
             const key = packageName + '.' + section + '.' + option;
             uciCalls.push({ op: 'get', key });
-            return has(values, key) ? values[key] : null;
+            if (has(scenario.uciValues || {}, key))
+                return clone(scenario.uciValues[key]);
+            const value = uciState[packageName] && uciState[packageName][section];
+            return value && has(value, option) ? clone(value[option]) : null;
         },
         set(packageName, section, option, value) {
             uciCalls.push({ op: 'set', key: packageName + '.' + section + '.' + option,
                 value: clone(value) });
+            uciState[packageName] = uciState[packageName] || {};
+            uciState[packageName][section] = uciState[packageName][section] || {};
+            uciState[packageName][section][option] = clone(value);
+            return true;
+        },
+        delete(packageName, section) {
+            uciCalls.push({ op: 'delete', key: packageName + '.' + section });
+            if (uciState[packageName]) delete uciState[packageName][section];
             return true;
         },
         commit(packageName) {
             uciCalls.push({ op: 'commit', key: packageName });
-            return true;
+            return scenario.uciCommitFails === true ? false : true;
         },
         revert(packageName) {
             uciCalls.push({ op: 'revert', key: packageName });
@@ -172,12 +224,69 @@ function makeCursor() {
     };
 }
 
+const uciModule = { cursor: () => makeCursor() };
+
+function ubusResponse(object, method) {
+    if (scenario.failBusCalls === true || scenario.listFails === true && method === 'list')
+        throw new Error('bus call failed');
+    if (object === 'network.wireless' && method === 'status')
+        return clone(scenario.runtime === undefined ? {
+            radio0: { up: true, pending: false, interfaces: [{ section: 'default_radio0', ifname: 'wlan0' }] },
+        } : scenario.runtime);
+    if (method === 'get_status') {
+        if (scenario.hostapdStatus !== undefined) return clone(scenario.hostapdStatus);
+        return clone({
+            status: scenario.apUp === false ? 'DISABLED' : 'ENABLED',
+            channel: '36', freq: 5180,
+        });
+    }
+    if (method === 'get_clients')
+        return clone(scenario.hostapdClients === undefined ? { clients: {} } : scenario.hostapdClients);
+    return {};
+}
+
+const ubusModule = {
+    connect() {
+        ubusStats.connects++;
+        ubusStats.live++;
+        let disconnected = false;
+        const close = () => {
+            if (disconnected) return;
+            disconnected = true;
+            ubusStats.disconnects++;
+            ubusStats.live--;
+        };
+        return {
+            disconnect: close,
+            list() {
+                ubusCalls.push({ op: 'list' });
+                if (scenario.failBusCalls === true || scenario.listFails === true)
+                    throw new Error('list failed');
+                return clone(scenario.ubusList === undefined ? ['hostapd.wlan0'] : scenario.ubusList);
+            },
+            call(object, method, args) {
+                ubusCalls.push({ object, method, args: clone(args) });
+                ubusStats.calls.push([object, method]);
+                return ubusResponse(object, method);
+            },
+        };
+    },
+};
+
+function requireFake(name) {
+    if (name === 'fs') return fsModule;
+    if (name === 'ubus') return ubusModule;
+    if (name === 'uci') return uciModule;
+    throw new Error('unexpected module ' + name);
+}
+
 function runCallback(command) {
     runCalls.push(String(command));
     return scenario.runRc === undefined ? 0 : scenario.runRc;
 }
 
 const sandbox = {
+    require: requireFake,
     ARGV: Array.isArray(scenario.argv) ? scenario.argv.map(value => String(value)) : [],
     loadfile,
     fs: fsModule,
@@ -215,7 +324,7 @@ const sandbox = {
     },
     match: ucodeMatch,
     replace(value, expression, replacement) {
-        return ('' + value).replace(expression, replacement);
+        return ('' + value).replace(ucodeRegex(expression), replacement);
     },
     split(value, separator) {
         if (separator === '') return ('' + value).split('');
@@ -287,15 +396,12 @@ function invoke() {
     if (operation.name === 'update') return moduleExports.update(cursor, scenario.changes);
     if (operation.name === 'config') return moduleExports.config(cursor);
     if (operation.name === 'set') {
-        if (scenario.contract === 'mu300') {
-            return moduleExports.set(
-                cursor, operation.on, scenario.runtime || null,
-                scenario.selected === undefined ? null : scenario.selected,
-                scenario.device === undefined ? 'wlan0' : scenario.device,
-                runCallback
-            );
-        }
-        return moduleExports.set(cursor, operation.on, runCallback);
+        return moduleExports.set(
+            cursor, operation.on, scenario.runtime || null,
+            scenario.selected === undefined ? null : scenario.selected,
+            scenario.device === undefined ? 'wlan0' : scenario.device,
+            runCallback
+        );
     }
     if (operation.name === 'status') {
         return moduleExports.status(
@@ -319,25 +425,7 @@ if (scenario.rpc !== true) {
         failure = error && error.message ? error.message : String(error);
     }
 }
-if (scenario.bridge === true || scenario.rpc === true) {
-    try {
-        const parsed = JSON.parse(capturedOutput);
-        process.stdout.write(JSON.stringify({
-            result: parsed,
-            failure: null,
-            bridgeCalls,
-            nxCalls,
-            loadCalls,
-            systemCalls,
-            uciCalls,
-            runCalls,
-        }));
-        process.exit(0);
-    } catch (error) {
-        failure = error && error.message ? error.message : String(error);
-    }
-}
-process.stdout.write(JSON.stringify({
+const reply = {
     result: failure === null ? clone(result) : null,
     failure,
     bridgeCalls,
@@ -346,4 +434,18 @@ process.stdout.write(JSON.stringify({
     systemCalls,
     uciCalls,
     runCalls,
-}));
+    ubusCalls,
+    ubus: ubusStats,
+    uciState: clone(uciState),
+};
+if (scenario.bridge === true || scenario.rpc === true) {
+    try {
+        reply.result = JSON.parse(capturedOutput);
+        reply.failure = null;
+        process.stdout.write(JSON.stringify(reply));
+        process.exit(0);
+    } catch (error) {
+        reply.failure = error && error.message ? error.message : String(error);
+    }
+}
+process.stdout.write(JSON.stringify(reply));

@@ -44,6 +44,51 @@ PHONE_LINK = 'opt/nx-e5/upstream/www/plugins/phone'
 PHONE_TARGET = '../../builtin/phone'
 PLUGIN_WWW = 'opt/nx-e5/upstream/www/plugins'
 PLUGIN_USER_DIR = 'etc/e5-infoscreen/plugins'
+LEGACY_MU300_SERVICES = (
+    'mu300-cpu-driver',
+    'mu300-vendor',
+    'mu300-accounts',
+    'mu300-hw',
+    'mu300-wifi-client',
+    'mu300-modem-log',
+    'mu300-service-cpus',
+    'mu300-sysd',
+    'mu300-user-packages',
+)
+LEGACY_MU300_BINARIES = (
+    'opt/mu300/bin/logdw',
+    'opt/mu300/bin/modem-log-drain',
+    'opt/mu300/bin/mu300-sysd',
+    'opt/mu300/bin/mu300-keys',
+    'opt/mu300/bin/mu300-sms-mm',
+)
+LEGACY_MU300_SMS_DIR = 'etc/mu300/sms'
+LEGACY_MU300_PATHS = LEGACY_MU300_BINARIES + (LEGACY_MU300_SMS_DIR,)
+UPSTREAM_E5_EXECUTABLES = (
+    'etc/init.d/e5-vendor',
+    'etc/init.d/e5-hw',
+    'etc/init.d/e5-modem-log',
+    'etc/init.d/e5-cpu',
+    'opt/e5/bin/logdw',
+    'opt/e5/e5-at',
+    'opt/e5/e5-next-boot',
+    'usr/libexec/e5-sms',
+    'usr/libexec/e5-sms-receive',
+    'usr/libexec/e5-sms-send',
+)
+UPSTREAM_E5_FILES = (
+    'usr/lib/e5/sms_pdu.py',
+    'usr/share/rpcd/ucode/e5-sms.uc',
+    'usr/share/rpcd/acl.d/luci-app-e5-sms.json',
+)
+LEGACY_ARCHIVE_RETIREMENTS = {
+    'opt/mu300/bin/sml-voltage-check': (
+        'usr/libexec/unisoc-modem/sml-voltage-check',
+    ),
+    'usr/libexec/unisoc-modem/cpu-control': (
+        'usr/libexec/unisoc-modem/cpu-control',
+    ),
+}
 BOOT_COMPAT_FILES = {
     'usr/libexec/nx-boot-compat/nx-next-boot': 0o755,
     'usr/libexec/nx-boot-compat/nxboot.uc': 0o644,
@@ -87,11 +132,11 @@ REQUIRED_EXECUTABLES = (
     'usr/lib/lpac',
     'usr/libexec/unisoc-modem/at',
     'usr/libexec/unisoc-modem/euicc',
-)
+) + UPSTREAM_E5_EXECUTABLES
 REQUIRED_FILES = (
     'etc/rc.common',
     'opt/nx-e5/nxns3.py',
-)
+) + UPSTREAM_E5_FILES
 
 # START/STOP values come from the init scripts shipped in native-ui.tgz.
 # Links are only created for services present in the package being staged.
@@ -897,7 +942,15 @@ class _Transaction:
             old_mode = stat.S_IMODE(current.st_mode)
         temp = self._write_temp(path, data, mode)
         try:
-            os.replace(temp, path)
+            try:
+                os.replace(temp, path)
+            except OSError:
+                if os.name != 'nt':
+                    raise
+                # Some Windows filter drivers transiently reject replace of a
+                # freshly created temp file. The target is an offline root, so
+                # a direct rewrite preserves the same rollback contract.
+                path.write_bytes(data)
         finally:
             if os.path.lexists(temp):
                 os.unlink(temp)
@@ -952,12 +1005,12 @@ class _Transaction:
                         os.unlink(action[1])
                 elif kind == 'restore_file':
                     path, data, mode = action[1], action[2], action[3]
-                    temp = self._write_temp(path, data, mode)
-                    try:
-                        os.replace(temp, path)
-                    finally:
-                        if os.path.lexists(temp):
-                            os.unlink(temp)
+                    # Rollback restores into an already-recreated parent. Write
+                    # directly so a transient Windows replace error cannot drop
+                    # the only copy of the original file.
+                    path.write_bytes(data)
+                    if os.name != 'nt':
+                        os.chmod(path, mode)
                 elif kind == 'move':
                     os.rename(action[1], action[2])
                 elif kind == 'rmdir':
@@ -1016,6 +1069,159 @@ def _legacy_graphics_link_to_remove(root):
     return path
 
 
+def _legacy_path(root, relative):
+    root = Path(root).resolve()
+    path = Path(relative)
+    if path.is_absolute() or not path.parts or '..' in path.parts:
+        raise ValueError('Unsafe legacy MU300 path: ' + relative)
+    current = root
+    for part in path.parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(
+                'Refusing symlink in legacy MU300 path: ' + relative
+            )
+        if current.exists() and not current.is_dir():
+            raise ValueError(
+                'Legacy MU300 path parent is not a directory: ' + relative
+            )
+    return root.joinpath(*path.parts)
+
+
+def _collect_legacy_tree(path, relative, files, dirs):
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode) or stat.S_ISREG(info.st_mode):
+        files.append(relative)
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError('Unsupported legacy MU300 entry: /' + relative)
+    with os.scandir(path) as iterator:
+        entries = sorted(iterator, key=lambda item: item.name)
+    for entry in entries:
+        _collect_legacy_tree(
+            Path(entry.path), relative + '/' + entry.name, files, dirs
+        )
+    dirs.append(relative)
+
+
+def _archive_payload_retired(root, relative):
+    if relative == 'opt/mu300/bin/sml-voltage-check':
+        path = _legacy_path(root, 'usr/libexec/unisoc-modem/sml-voltage-check')
+        return path.is_file() and not path.is_symlink()
+    if relative == 'usr/libexec/unisoc-modem/cpu-control':
+        path = _legacy_path(root, relative)
+        if not path.is_file() or path.is_symlink():
+            return False
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return False
+        return b'class Control' in raw and b'def boot(self)' in raw
+    return False
+
+
+def _plan_legacy_removal(root):
+    """Return regular files/symlinks and directories retired by this stage."""
+    root = Path(root).resolve()
+    files = []
+    dirs = []
+    for service in LEGACY_MU300_SERVICES:
+        for relative in (
+            'etc/init.d/' + service,
+        ):
+            path = _legacy_path(root, relative)
+            if not os.path.lexists(path):
+                continue
+            if path.is_dir() and not path.is_symlink():
+                raise ValueError(
+                    'Legacy MU300 service path is a directory: /' + relative
+                )
+            files.append(relative)
+        rc_dir = root / 'etc/rc.d'
+        if not os.path.lexists(rc_dir):
+            continue
+        if rc_dir.is_symlink() or not rc_dir.is_dir():
+            raise ValueError('Unsafe rc.d directory: /etc/rc.d')
+        pattern = re.compile(
+            r'^[SK][0-9]+' + re.escape(service) + r'$', re.ASCII
+        )
+        for entry in sorted(os.scandir(rc_dir), key=lambda item: item.name):
+            if not pattern.fullmatch(entry.name):
+                continue
+            relative = 'etc/rc.d/' + entry.name
+            path = Path(entry.path)
+            if path.is_dir() and not path.is_symlink():
+                raise ValueError(
+                    'Legacy MU300 service link is a directory: /' + relative
+                )
+            files.append(relative)
+
+    for relative in LEGACY_MU300_BINARIES:
+        path = _legacy_path(root, relative)
+        if not os.path.lexists(path):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            raise ValueError(
+                'Legacy MU300 binary path is a directory: /' + relative
+            )
+        files.append(relative)
+
+    sms_dir = _legacy_path(root, LEGACY_MU300_SMS_DIR)
+    if os.path.lexists(sms_dir):
+        _collect_legacy_tree(
+            sms_dir, LEGACY_MU300_SMS_DIR, files, dirs
+        )
+
+    if _archive_payload_retired(root, 'opt/mu300/bin/sml-voltage-check'):
+        relative = 'opt/mu300/bin/sml-voltage-check'
+        path = _legacy_path(root, relative)
+        if os.path.lexists(path):
+            if path.is_dir() and not path.is_symlink():
+                raise ValueError(
+                    'Legacy MU300 voltage path is a directory: /' + relative
+                )
+            files.append(relative)
+
+    return (
+        sorted(set(files)),
+        sorted(set(dirs), key=lambda item: (item.count('/'), item), reverse=True),
+    )
+
+
+def cleanup_legacy_mu300_runtime(root):
+    """Remove legacy MU300 runtime paths from an already staged NX302J root."""
+    root_path = _resolve_root(root)
+    _require_profile(root_path)
+    files, dirs = _plan_legacy_removal(root_path)
+    transaction = _Transaction()
+    try:
+        for relative in files:
+            transaction.remove_file(
+                root_path.joinpath(*relative.split('/'))
+            )
+        for relative in dirs:
+            transaction.remove_dir(
+                root_path.joinpath(*relative.split('/'))
+            )
+    except BaseException:
+        transaction.rollback()
+        raise
+    transaction.undo.clear()
+    return {
+        'root': str(root_path),
+        'removed': tuple(sorted(set(files + dirs))),
+    }
+
+
+def _assert_no_legacy_runtime(root):
+    files, dirs = _plan_legacy_removal(root)
+    remaining = files + dirs
+    if remaining:
+        raise ValueError(
+            'Legacy MU300 runtime remains: /' + sorted(remaining)[0]
+        )
+
+
 def _verify_root(root, package=None):
     _require_profile(root)
     manifest_path = root.joinpath(*ROOT_MANIFEST.split('/'))
@@ -1047,6 +1253,10 @@ def _verify_root(root, package=None):
     create_dirs = set()
     staged_files = []
     for rel in sorted(entries):
+        if rel in LEGACY_ARCHIVE_RETIREMENTS and _archive_payload_retired(
+            root, rel
+        ):
+            continue
         target, _existing, mode = _inspect_regular_target(
             root, rel, create_dirs)
         if not os.path.lexists(target):
@@ -1111,6 +1321,7 @@ def _verify_root(root, package=None):
             continue
         _verify_symlink(
             root, rel, f'/etc/e5-infoscreen/plugins/{plugin_id}')
+    _assert_no_legacy_runtime(root)
     return {
         'root': str(root),
         'files': len(entries),
@@ -1174,7 +1385,15 @@ def stage(root, archive=DEFAULT_ARCHIVE):
         else:
             writes.append((rel, target, data, mode))
 
+    retired_archive = {
+        item.path
+        for item in package.files
+        if item.path in LEGACY_ARCHIVE_RETIREMENTS
+        and _archive_payload_retired(root_path, item.path)
+    }
     for item in package.files:
+        if item.path in retired_archive:
+            continue
         plan_file(item.path, item.data, item.mode)
     plan_file(ROOT_MANIFEST, package.manifest, 0o644)
 
@@ -1188,6 +1407,12 @@ def stage(root, archive=DEFAULT_ARCHIVE):
     share_action = _plan_share_link(root_path, create_dirs)
     links_created = []
     links_kept = []
+    legacy_files, legacy_dirs = _plan_legacy_removal(root_path)
+    legacy_files = [
+        relative
+        for relative in legacy_files
+        if relative != LEGACY_GRAPHICS_LINK
+    ]
 
     if _builtin_app_present(root_path, package, 'phone'):
         _plan_symlink(root_path, PHONE_LINK, PHONE_TARGET, True,
@@ -1237,6 +1462,10 @@ def stage(root, archive=DEFAULT_ARCHIVE):
         for rel, target, is_directory in links_created + rc_created:
             transaction.symlink(
                 root_path.joinpath(*rel.split('/')), target, is_directory)
+        for rel in legacy_files:
+            transaction.remove_file(root_path.joinpath(*rel.split('/')))
+        for rel in legacy_dirs:
+            transaction.remove_dir(root_path.joinpath(*rel.split('/')))
         if legacy_graphics_link is not None:
             transaction.remove_file(legacy_graphics_link)
         verified = _verify_root(root_path, package)
@@ -1254,8 +1483,15 @@ def stage(root, archive=DEFAULT_ARCHIVE):
         'links_created': sorted(item[0] for item in links_created + rc_created),
         'links_kept': sorted(item[0] for item in links_kept + rc_kept),
         'links_removed': (
-            [LEGACY_GRAPHICS_LINK] if legacy_graphics_link is not None else []
+            sorted(
+                ([LEGACY_GRAPHICS_LINK]
+                 if legacy_graphics_link is not None else [])
+                + legacy_files
+            )
         ),
+        'legacy_files_removed': sorted(legacy_files),
+        'legacy_dirs_removed': sorted(legacy_dirs),
+        'legacy_archive_retired': sorted(retired_archive),
         'legacy_share_backup': legacy_backup,
         'verified': verified,
         'boot_compat': _verify_boot_compat_increment(root_path),

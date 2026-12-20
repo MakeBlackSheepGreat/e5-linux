@@ -32,7 +32,7 @@ SENTINEL_SHA=6b856bc0433c6dc1bb3c540dea969cdfbad53e6a68942e679254bf1fcbb305cb
 LEGACY_WIRELESS_SHA=4049f894bdd0ac05a997ded1233d63d5828040050b46f011fb1d581554d84508
 UPSTREAM_HOTPLUG_SHA=0f8f0830ce3f7708505596b6b933e6ec6bc1156af26ae890ba4b69ae015abdfb
 GUARD_HOTPLUG_SHA=d1d67fa040d3fc1d50d00bf4d85edc590ecb1548d72fadf57612136bfcbd9ef7
-OWNER_MODULE_SHA=8aa1c490a348ea3857c1f888b64424d91f0e8747c393cd9ab07663ed468d3d80
+OWNER_MODULE_SHA=3b016c1156d35af196f72bfb0a257332da7891e49a0d95cd3a1972acd1b41c35
 
 is_regular() {
     [ -f "$1" ] && [ ! -L "$1" ]
@@ -153,7 +153,8 @@ is_any "$R/usr/bin/nmcli" && nmcli_present=1
 hotspot_compat_ready=0
 if has_marker "$R/usr/lib/ufi-tools/ufitools/api/ui_compat.py" 'NX302J_HOTSPOT_UFI_OVERLAY_V1' &&
    has_marker "$R/usr/lib/ufi-tools/ufitools/api/ui_compat.py" 'nx_hotspot' &&
-   has_marker "$R/usr/libexec/unisoc-modem/hotspot.uc" 'NX302J_HOTSPOT_COMPAT_V1' &&
+   { has_marker "$R/usr/libexec/unisoc-modem/hotspot.uc" 'NX302J_STANDARD_UCI_HOTSPOT_V1' ||
+     has_marker "$R/usr/libexec/unisoc-modem/hotspot.uc" 'NX302J_HOTSPOT_COMPAT_V1'; } &&
    has_marker "$R/usr/libexec/unisoc-modem/hotspot-bridge.uc" 'NX302J_UFI_HOTSPOT_BRIDGE_V1' &&
    has_marker "$R/usr/libexec/unisoc-modem/hotspot-bridge.uc" 'hotspot.ufi_fields' &&
    has_marker "$R/usr/lib/ufi-tools/ufitools/api/nx_hotspot.py" 'NX302J_HOTSPOT_UFI_OVERLAY_V1'; then

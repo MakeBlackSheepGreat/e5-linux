@@ -1,243 +1,24 @@
 // NX302J_HOTSPOT_COMPAT_V1
-// Compatibility adapter between the upstream hotspot.uc contracts and the
-// NX302J standalone hostapd.wlan0 owner in /opt/nx-e5/nx-hotspot.uc.
-// This module never writes UCI, invokes wifi reload, or accesses hostapd files.
+// DEPRECATED legacy standalone-hostapd compatibility template.
+// The active NX302J hotspot backend is hotspot-standard-uci.uc, staged as
+// /usr/libexec/unisoc-modem/hotspot.uc. This file stays only so old roots and
+// migration tests can recognize the retired standalone owner. It performs no
+// UCI, ubus, hostapd or service operation.
+const DEPRECATED = 'DEPRECATED: use the standard UCI/netifd hotspot backend';
 
-const NX_MODULE = '/opt/nx-e5/nx-hotspot.uc';
-const IFACE = 'wlan0';
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const UFI_KEYS = {
-    action: true,
-    SSID: true,
-    AuthMode: true,
-    EncrypType: true,
-    Password: true,
-    ApMaxStationNumber: true,
-    ApBroadcastDisabled: true,
-    ApIsolate: true,
-    ChipIndex: true,
-    AccessPointIndex: true
-};
-
-let nx_handler = null;
-
-function whole(value, expression) {
-    let matched = match('' + value, expression);
-    return matched && matched[0] === '' + value ? matched : null;
-}
-
-function handler() {
-    if (nx_handler != null)
-        return nx_handler;
-    try {
-        let factory = loadfile(NX_MODULE, { raw_mode: true });
-        if (type(factory) != 'function')
-            return null;
-        let loaded = factory();
-        if (type(loaded) != 'function')
-            return null;
-        nx_handler = loaded;
-        return nx_handler;
-    }
-    catch (error) {
-        return null;
-    }
-}
-
-function nx(method, path, body) {
-    let call = handler();
-    if (call == null)
-        return null;
-    try {
-        let reply = call(method, path, body ?? {});
-        return type(reply) == 'object' ? reply : null;
-    }
-    catch (error) {
-        return null;
-    }
-}
-
-function integer(value) {
-    if (type(value) == 'int')
-        return value;
-    if (type(value) == 'double' && value == int(value))
-        return int(value);
-    if (type(value) == 'string' && whole(trim(value), /^[0-9]+$/))
-        return int(value, 10);
-    return null;
-}
-
-function channel_number(value) {
-    let number = integer(value);
-    return number != null && number > 0 ? number : null;
-}
-
-function band_name(wifi) {
-    if (type(wifi.band) == 'string' && length(wifi.band))
-        return wifi.band;
-    let channel = channel_number(wifi.channel);
-    if (channel == null)
-        return null;
-    return channel <= 14 ? '2G' : '5G';
-}
-
-function is_2g(wifi) {
-    let band = band_name(wifi);
-    if (type(band) == 'string' && match(band, /^(2g|2\.4g|bg|g|b)$/i))
-        return true;
-    let channel = channel_number(wifi.channel);
-    return channel != null && channel <= 14;
-}
-
-function chip_index(wifi) {
-    return is_2g(wifi) ? '0' : '1';
-}
-
-function current() {
-    let reply = nx('GET', '/snapshot', {});
-    let wifi = reply?.wifi;
-    if (type(wifi) != 'object')
-        return null;
-    if (type(wifi.ssid) != 'string' || !length(wifi.ssid))
-        return null;
-    let associated = { known: false, clients: [] };
-    if (wifi.up === true && reply.known === true && type(reply.clients) == 'array') {
-        let clients = [], seen = {}, valid = true;
-        for (let offset = 0; offset < length(reply.clients); offset++) {
-            let item = reply.clients[offset];
-            if (type(item) != 'object' || item == null || type(item) == 'array') {
-                valid = false;
-                break;
-            }
-            let mac = type(item.mac) == 'string' ? lc(trim(item.mac)) : '';
-            if (!whole(mac, /^[0-9a-f][0-9a-f](:[0-9a-f][0-9a-f]){5}$/) || item.via != 'wifi') {
-                valid = false;
-                break;
-            }
-            if (!exists(seen, mac)) {
-                seen[mac] = true;
-                push(clients, { mac: mac, via: 'wifi' });
-            }
-        }
-        if (valid)
-            associated = { known: true, clients: clients };
-    }
-    return {
-        ssid: wifi.ssid,
-        secured: wifi.secured === true,
-        hidden: wifi.hidden === true,
-        up: wifi.up === true,
-        channel: wifi.channel ?? null,
-        band: band_name(wifi),
-        freq: type(wifi.freq) == 'int' || type(wifi.freq) == 'double' ? wifi.freq : null,
-        qr_revision: type(wifi.qr_revision) == 'string' ? wifi.qr_revision : null,
-        error: type(wifi.error) == 'string' && length(wifi.error) ? wifi.error : null,
-        clients_known: associated.known,
-        clients: associated.clients
-    };
-}
-
-function read_key() {
-    let reply = nx('GET', '/wifi-key', {});
-    if (type(reply) == 'object' && reply.available === true && type(reply.key) == 'string')
-        return reply.key;
-    return null;
-}
-
-function encode_base64(text) {
-    if (type(text) != 'string' || !length(text))
-        return '';
-    let output = '';
-    for (let offset = 0; offset < length(text); offset += 3) {
-        let a = ord(text, offset);
-        let have_b = offset + 1 < length(text);
-        let have_c = offset + 2 < length(text);
-        let b = have_b ? ord(text, offset + 1) : 0;
-        let c = have_c ? ord(text, offset + 2) : 0;
-        output += substr(B64, a >> 2, 1);
-        output += substr(B64, ((a & 3) << 4) | (b >> 4), 1);
-        output += have_b ? substr(B64, ((b & 15) << 2) | (c >> 6), 1) : '=';
-        output += have_c ? substr(B64, c & 63, 1) : '=';
-    }
-    return output;
-}
-
-function decode_base64(text) {
-    if (type(text) != 'string' || !length(text) || length(text) % 4 != 0)
-        return null;
-    if (!whole(text, /^([A-Za-z0-9+\/]{4})*([A-Za-z0-9+\/]{2}==|[A-Za-z0-9+\/]{3}=)?$/))
-        return null;
-    let output = '';
-    for (let offset = 0; offset < length(text); offset += 4) {
-        let a = index(B64, substr(text, offset, 1));
-        let b = index(B64, substr(text, offset + 1, 1));
-        if (a < 0 || b < 0)
-            return null;
-        let third = substr(text, offset + 2, 1);
-        let fourth = substr(text, offset + 3, 1);
-        if (third == '=') {
-            if (fourth != '=' || offset + 4 != length(text))
-                return null;
-            output += chr((a << 2) | (b >> 4));
-            continue;
-        }
-        let c = index(B64, third);
-        if (c < 0)
-            return null;
-        output += chr((a << 2) | (b >> 4));
-        if (fourth == '=') {
-            if (offset + 4 != length(text))
-                return null;
-            output += chr(((b & 15) << 4) | (c >> 2));
-            continue;
-        }
-        let d = index(B64, fourth);
-        if (d < 0)
-            return null;
-        output += chr(((b & 15) << 4) | (c >> 2));
-        output += chr(((c & 3) << 6) | d);
-    }
-    return output;
-}
-
-function printable_password(value) {
-    if (type(value) != 'string' || length(value) < 8 || length(value) > 63)
-        return false;
-    if (trim(value) != value)
-        return false;
-    for (let offset = 0; offset < length(value); offset++) {
-        let byte = ord(value, offset);
-        if (byte < 32 || byte > 126)
-            return false;
-    }
-    return true;
-}
-
-function ufi_name(c) {
-    return type(c) == 'string' ? c : '';
-}
-
-function provided(value) {
-    return value != null && (type(value) != 'string' || length(value) > 0);
-}
-
-function valid_ssid(value) {
-    return type(value) == 'string' && length(value) >= 1 && length(value) <= 32 &&
-        trim(value) == value && !match(value, /[[:cntrl:]]/);
-}
-
-function state_error(error) {
+function unavailable() {
     return {
         available: false,
         configured: false,
         enabled: false,
         up: false,
-        iface: IFACE,
-        radio: IFACE,
-        device: IFACE,
-        section: IFACE,
-        ifname: IFACE,
-        owner: 'hostapd.' + IFACE,
+        iface: 'default_radio0',
+        radio: 'radio0',
+        device: 'wlan0',
+        section: 'default_radio0',
+        ifname: 'wlan0',
+        owner: 'hostapd.wlan0',
+        manager: 'netifd',
         ssid: null,
         secured: false,
         hidden: false,
@@ -246,332 +27,40 @@ function state_error(error) {
         band: null,
         freq: null,
         qr_revision: null,
-        error: error,
+        error: DEPRECATED,
         clients_known: false,
         clients: []
     };
 }
 
-// One sanitized state record is the common source for UFI, LuCI and the
-// information screen. It never contains the PSK.
 export function snapshot(c) {
-    let wifi = current();
-    if (wifi == null)
-        return state_error('热点配置不可读');
-    return {
-        available: true,
-        configured: true,
-        enabled: wifi.up,
-        up: wifi.up,
-        iface: IFACE,
-        radio: IFACE,
-        device: IFACE,
-        section: IFACE,
-        ifname: IFACE,
-        owner: 'hostapd.' + IFACE,
-        manager: 'nx-e5',
-        ssid: wifi.ssid,
-        secured: wifi.secured,
-        hidden: wifi.hidden,
-        encryption: wifi.secured ? 'psk2' : 'none',
-        auth_mode: wifi.secured ? 'WPA2PSK' : 'OPEN',
-        max_clients: 8,
-        isolated: false,
-        channel: wifi.channel,
-        band: wifi.band,
-        freq: wifi.freq,
-        qr_revision: wifi.qr_revision,
-        revision: wifi.qr_revision,
-        error: wifi.error,
-        clients_known: wifi.clients_known,
-        clients: wifi.clients
-    };
+    return unavailable();
 };
 
-// e5-linux e12e6b0 contract used by the information screen, LuCI and UFI-adjacent
-// common code.
 export function config(c) {
-    let state = snapshot(c);
-    if (!state.available)
-        return { available: false, enabled: false };
-    let key = state.secured ? read_key() : null;
-    return {
-        available: true,
-        iface: state.iface,
-        radio: state.radio,
-        device: state.device,
-        ssid: state.ssid,
-        key: key,
-        encryption: state.encryption,
-        secured: state.secured,
-        hidden: state.hidden,
-        enabled: state.enabled,
-        channel: state.channel,
-        band: state.band,
-        qr_revision: state.qr_revision
-    };
+    return { available: false, enabled: false };
 };
 
-// Synthetic network.wireless status for callers that normally read
-// ubus network.wireless. network.wireless does not exist on NX302J.
 export function runtime(c) {
-    let state = snapshot(c);
-    if (!state.available)
-        return null;
-    return {
-        wlan0: {
-            up: state.up,
-            pending: false,
-            retry_setup_failed: false,
-            interfaces: state.up ? [{ section: IFACE, ifname: IFACE }] : [],
-            errors: []
-        }
-    };
+    return null;
 };
 
-// mu300-linux 981ae59 usage from mu300dash. Runtime arguments are accepted for
-// signature parity and ignored because netifd has no wireless runtime here.
 export function status(c, runtime_value, selected, device) {
-    if (selected != null && selected != '' && selected != IFACE && selected != 'hostapd.' + IFACE)
-        return { available: false, up: false, error: '热点配置节不存在或不是 AP' };
-    if (device != null && device != '' && device != IFACE)
-        return { available: false, up: false, error: '热点设备不存在' };
-    let state = snapshot(c);
-    if (!state.available)
-        return { available: false, up: false, error: '热点配置不可读' };
-    return {
-        available: true,
-        section: state.section,
-        radio: state.radio,
-        device: state.device,
-        enabled: state.enabled,
-        up: state.up,
-        pending: false,
-        ssid: state.ssid,
-        enc: state.encryption,
-        hidden: state.hidden ? 1 : 0,
-        channel: state.channel,
-        band: state.band,
-        htmode: null,
-        country: null,
-        error: state.error,
-        clients_known: state.clients_known,
-        clients: state.clients
-    };
+    return { available: false, up: false, error: DEPRECATED };
 };
 
-// Shared e5/mu300 setter. The NX standalone owner performs the bounded service
-// start/stop and verification; callers' legacy run/reload callbacks are ignored.
 export function set(c, on, runtime_value, selected, device, reload) {
-    if (type(on) != 'bool')
-        return { ok: false, error: 'Invalid hotspot state' };
-    if (selected != null && selected != '' && selected != IFACE && selected != 'hostapd.' + IFACE)
-        return { ok: false, error: '热点配置节不存在或不是 AP' };
-    if (device != null && device != '' && device != IFACE)
-        return { ok: false, error: '热点设备不存在' };
-    if (!snapshot(c).available)
-        return { ok: false, error: 'No hotspot configured' };
-    let reply = nx('POST', '/wifi', { on: on });
-    if (reply == null)
-        return { ok: false, error: 'Hotspot service unavailable' };
-    if (reply.ok === true)
-        return { ok: true, op: 'wifi ' + (on ? 'on' : 'off') };
-    return {
-        ok: false,
-        error: type(reply.error) == 'string' && length(reply.error)
-            ? reply.error
-            : on ? '热点开启未确认' : '热点关闭未确认'
-    };
+    return { ok: false, error: DEPRECATED };
 };
 
-// UFI-TOOLS query vocabulary used as a protocol clue for UFI Panel. Exported
-// for an OpenWrt HTTP/rpcd adapter; no endpoint name is assumed here.
-export function ufi_fields(c) {
-    let state = snapshot(c);
-    if (!state.available)
-        return { WiFiModuleSwitch: '0', ResponseList: [] };
-    let key = state.secured ? read_key() : '';
-    let switch_status = state.up === true ? '1' : '0';
-    return {
-        WiFiModuleSwitch: switch_status,
-        ResponseList: [{
-            AccessPointSwitchStatus: switch_status,
-            AccessPointIndex: 0,
-            ChipIndex: chip_index(state),
-            SSID: state.ssid,
-            Password: encode_base64(key ?? ''),
-            AuthMode: state.secured ? 'WPA2PSK' : 'OPEN',
-            ApMaxStationNumber: '' + state.max_clients,
-            ApBroadcastDisabled: state.hidden ? '1' : '0',
-            ApIsolate: '0',
-            QrImageUrl: '/linux/placeholder.svg'
-        }]
-    };
-};
-
-function apply_setting(id, value) {
-    let reply = nx('POST', '/settings/hotspot', { id: id, value: value });
-    return type(reply) == 'object' && reply.ok === true;
-}
-
-function apply_changes(state, changes) {
-    let ssid_change = exists(changes, 'ssid') && changes.ssid != state.ssid;
-    let password_change = false;
-    if (exists(changes, 'password') && provided(changes.password)) {
-        if (!state.secured)
-            return { ok: false, error: '开放热点不接受密码' };
-        if (!printable_password(changes.password))
-            return { ok: false, error: '热点密码格式无效' };
-        let key = read_key();
-        password_change = key === null || changes.password != key;
-    }
-
-    let applied = [];
-    let renamed = false;
-    if (ssid_change) {
-        if (!apply_setting('ssid', changes.ssid))
-            return { ok: false, error: '热点名称更新失败' };
-        renamed = true;
-        push(applied, 'ssid');
-    }
-    if (password_change) {
-        if (!apply_setting('key', changes.password)) {
-            if (renamed && !apply_setting('ssid', state.ssid))
-                return { ok: false, error: '热点密码更新失败，名称回退未确认' };
-            return { ok: false, error: '热点密码更新失败' };
-        }
-        push(applied, 'key');
-    }
-    return length(applied) ? { ok: true, applied: applied } :
-        { ok: true, applied: [], unchanged: true };
-};
-
-// Common raw-text update contract for LuCI and other local callers. Password
-// remains an in-memory value and is never returned. Omitting password leaves
-// the current key unchanged. An identical key is not written again.
 export function update(c, changes) {
-    if (type(changes) != 'object' || changes == null || type(changes) == 'array')
-        return { ok: false, error: '热点更新参数无效' };
-    for (let name in changes)
-        if (name != 'ssid' && name != 'password')
-            return { ok: false, error: '包含不支持的热点字段' };
-    if (exists(changes, 'ssid') && !valid_ssid(changes.ssid))
-        return { ok: false, error: '热点名称无效' };
-    if (exists(changes, 'password') && changes.password != null &&
-        type(changes.password) != 'string')
-        return { ok: false, error: '热点密码格式无效' };
-    let state = snapshot(c);
-    if (!state.available)
-        return { ok: false, error: 'No hotspot configured' };
-    return apply_changes(state, changes);
+    return { ok: false, error: DEPRECATED };
 };
 
-function set_access_point(c, form) {
-    let state = snapshot(c);
-    if (!state.available)
-        return { ok: false, error: 'No hotspot configured' };
-    for (let name in form)
-        if (!exists(UFI_KEYS, name))
-            return { ok: false, error: '包含不支持的热点字段' };
+export function ufi_fields(c) {
+    return { WiFiModuleSwitch: '0', ResponseList: [] };
+};
 
-    let changes = {};
-    if (exists(form, 'SSID')) {
-        if (!valid_ssid(form.SSID))
-            return { ok: false, error: '热点名称无效' };
-        changes.ssid = form.SSID;
-    }
-
-    if (exists(form, 'AuthMode') && provided(form.AuthMode)) {
-        let mode = form.AuthMode;
-        if (type(mode) != 'string')
-            return { ok: false, error: '热点认证方式无效' };
-        let requested_secured = null;
-        if (mode == 'OPEN')
-            requested_secured = false;
-        else if (mode == 'WPA2PSK' || mode == 'WPA2(AES)-PSK')
-            requested_secured = true;
-        if (requested_secured == null || requested_secured != state.secured)
-            return { ok: false, error: '热点认证方式切换不受支持' };
-    }
-
-    if (exists(form, 'EncrypType') && provided(form.EncrypType)) {
-        let enc = form.EncrypType;
-        if (type(enc) != 'string' || (state.secured ? enc != 'CCMP' : enc != 'NONE'))
-            return { ok: false, error: '热点加密方式不受支持' };
-    }
-
-    if (exists(form, 'Password') && form.Password != null && form.Password != '') {
-        let encoded = form.Password;
-        if (type(encoded) != 'string')
-            return { ok: false, error: '热点密码格式无效' };
-        let password = decode_base64(encoded);
-        if (!printable_password(password))
-            return { ok: false, error: '热点密码格式无效' };
-        changes.password = password;
-    }
-
-    if (exists(form, 'ApMaxStationNumber') && provided(form.ApMaxStationNumber)) {
-        let maximum = integer(form.ApMaxStationNumber);
-        if (maximum == null || maximum != state.max_clients)
-            return { ok: false, error: '最大客户端数不支持修改' };
-    }
-
-    if (exists(form, 'ApBroadcastDisabled') && provided(form.ApBroadcastDisabled)) {
-        let broadcast_disabled = integer(form.ApBroadcastDisabled);
-        if (broadcast_disabled == null || (broadcast_disabled != 0 && broadcast_disabled != 1))
-            return { ok: false, error: '广播状态无效' };
-        if ((broadcast_disabled == 1) != state.hidden)
-            return { ok: false, error: '隐藏 SSID 不支持修改' };
-    }
-
-    if (exists(form, 'ApIsolate') && provided(form.ApIsolate)) {
-        let isolate = integer(form.ApIsolate);
-        if (isolate == null || isolate != 0)
-            return { ok: false, error: '客户端隔离不支持修改' };
-    }
-
-    if (exists(form, 'ChipIndex') && provided(form.ChipIndex)) {
-        let chip = integer(form.ChipIndex);
-        if (chip == null || ('' + chip) != chip_index(state))
-            return { ok: false, error: '无线频段切换不受支持' };
-    }
-
-    if (exists(form, 'AccessPointIndex') && provided(form.AccessPointIndex)) {
-        let access_point = integer(form.AccessPointIndex);
-        if (access_point == null || access_point != 0)
-            return { ok: false, error: '热点索引无效' };
-    }
-    return apply_changes(state, changes);
-}
-
-// UFI action vocabulary retained by ui_compat.py. The caller owns authentication
-// and route selection; this function only validates and delegates to NX.
 export function ufi_action(c, form) {
-    if (type(form) != 'object')
-        return { ok: false, error: '热点操作参数无效' };
-    if (form.action == 'switchWiFiModule') {
-        let state = integer(form.SwitchOption);
-        if (state == null || (state != 0 && state != 1))
-            return { ok: false, error: '热点开关参数无效' };
-        let result = set(c, state == 1);
-        return result.ok ? { ok: true, result: 'success' } : result;
-    }
-    if (form.action == 'switchWiFiChip') {
-        let chip = form.ChipEnum;
-        if (type(chip) != 'string' || (chip != 'chip1' && chip != 'chip2'))
-            return { ok: false, error: '无线频段参数无效' };
-        let state = snapshot(c);
-        if (!state.available)
-            return { ok: false, error: 'No hotspot configured' };
-        let requested = chip == 'chip1' ? '0' : '1';
-        if (requested != chip_index(state))
-            return { ok: false, error: '无线频段切换不受支持' };
-        let result = set(c, true);
-        return result.ok ? { ok: true, result: 'success' } : result;
-    }
-    if (form.action == 'setAccessPointInfo') {
-        let result = set_access_point(c, form);
-        return result.ok ? { ok: true, result: 'success', applied: result.applied } : result;
-    }
-    return { ok: false, error: '不支持的热点操作' };
+    return { ok: false, error: DEPRECATED };
 };

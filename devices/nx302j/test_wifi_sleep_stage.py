@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for the NX302J Wi-Fi sleep offline-root builder."""
+"""Offline tests for the NX302J upstream Wi-Fi sleep offline-root builder."""
 from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
@@ -24,11 +24,17 @@ HOT = 'opt/nx-e5/nx-hotspot.uc'
 OUTPUTS = {
     DASH,
     DEVICE,
-    HOT,
     'www/luci-static/resources/mu300/wifi-sleep.js',
     'usr/share/rpcd/acl.d/luci-app-nx-wifi-sleep.json',
-    'usr/libexec/unisoc-modem/wifi-sleep.uc',
     'usr/libexec/unisoc-modem/wifi-sleep',
+    'usr/libexec/unisoc-modem/wifi-sleep.uc',
+    'usr/libexec/unisoc-modem/wifi-sleep-input.uc',
+    'etc/init.d/unisoc-wifi-sleep',
+    'etc/uci-defaults/98-unisoc-wifi-sleep',
+    'usr/share/unisoc-wifi-sleep/keys',
+    'etc/hotplug.d/power_supply/90-unisoc-wifi-sleep',
+    'etc/hotplug.d/extcon/90-unisoc-wifi-sleep',
+    'etc/hotplug.d/input/90-unisoc-wifi-sleep',
 }
 
 
@@ -46,8 +52,8 @@ def make_root(parent):
     put(root, 'etc/e5/device-profile', 'nx302j\n')
     put(root, DASH, (UPSTREAM / 'root' / DASH).read_bytes())
     put(root, DEVICE, UPSTREAM_DEVICE.read_bytes())
-    put(root, HOT, b'# NX302J standalone hotspot fixture\n')
     put(root, 'etc/config/unrelated', b'keep-user-settings\n')
+    put(root, 'etc/config/wireless', b"config wifi-device 'radio0'\n\toption channel '36'\n")
     return root
 
 
@@ -76,41 +82,66 @@ def run_cli(*arguments):
 
 
 class FilesContract(unittest.TestCase):
-    def test_files_keeps_the_seven_file_contract_and_is_idempotent(self):
+    def test_files_installs_upstream_event_service_and_forwards_dash(self):
         dash = (UPSTREAM / 'root' / DASH).read_bytes()
         device = UPSTREAM_DEVICE.read_bytes()
-        hotspot = b'# standalone hotspot\n'
 
-        outputs = MODULE['files'](dash, device, hotspot)
+        outputs = MODULE['files'](dash, device, b'# deprecated standalone fixture\n')
 
         self.assertEqual(set(outputs), OUTPUTS)
-        self.assertEqual(len(outputs), 7)
+        self.assertNotIn(HOT, outputs)
+        self.assertNotIn('usr/libexec/unisoc-modem/wifi-sleep-cli', outputs)
         self.assertEqual(outputs[DASH][1], 0o755)
         self.assertEqual(outputs[DEVICE][1], 0o644)
-        self.assertEqual(outputs[HOT], (hotspot, 0o644))
         self.assertEqual(outputs['usr/libexec/unisoc-modem/wifi-sleep'][1], 0o755)
-        self.assertNotIn('etc/init.d/unisoc-wifi-sleep', outputs)
-        self.assertNotIn('etc/hotplug.d/power_supply/90-unisoc-wifi-sleep', outputs)
+        self.assertEqual(outputs['etc/init.d/unisoc-wifi-sleep'][1], 0o755)
+        for hotplug in (
+            'etc/hotplug.d/power_supply/90-unisoc-wifi-sleep',
+            'etc/hotplug.d/extcon/90-unisoc-wifi-sleep',
+            'etc/hotplug.d/input/90-unisoc-wifi-sleep',
+        ):
+            self.assertEqual(outputs[hotplug][1], 0o755)
+        self.assertEqual(outputs['usr/share/unisoc-wifi-sleep/keys'], (b'display\n', 0o644))
+        self.assertIn(b'wifi_sleep_get) ucode "$DASH/wifi-sleep" get ;;', outputs[DASH][0])
+        self.assertIn(b'wifi_sleep_set) ucode "$DASH/wifi-sleep" set "$(inp \'@.minutes\')" ;;',
+                      outputs[DASH][0])
+        self.assertNotIn(b'wifi-sleep-cli', outputs[DASH][0])
+        self.assertNotIn(b'nx-hotspot', outputs[DASH][0])
+        self.assertEqual(
+            outputs['usr/libexec/unisoc-modem/wifi-sleep'],
+            ((UPSTREAM / 'root/usr/libexec/unisoc-modem/wifi-sleep').read_bytes()
+             .replace(b'\r\n', b'\n'), 0o755),
+        )
 
-        repeated = MODULE['files'](
-            outputs[DASH][0], outputs[DEVICE][0], outputs[HOT][0])
+        repeated = MODULE['files'](outputs[DASH][0], outputs[DEVICE][0])
         self.assertEqual(repeated, outputs)
-        acl = json.loads(
-            outputs['usr/share/rpcd/acl.d/luci-app-nx-wifi-sleep.json'][0])
-        self.assertEqual(
-            acl['luci-app-nx-wifi-sleep']['read']['ubus']['mu300dash'],
-            ['wifi_sleep_get'])
-        self.assertEqual(
-            acl['luci-app-nx-wifi-sleep']['write']['ubus']['mu300dash'],
-            ['wifi_sleep_set'])
+        acl = json.loads(outputs['usr/share/rpcd/acl.d/luci-app-nx-wifi-sleep.json'][0])
+        self.assertEqual(acl['luci-app-nx-wifi-sleep']['read']['ubus']['mu300dash'], ['wifi_sleep_get'])
+        self.assertEqual(acl['luci-app-nx-wifi-sleep']['write']['ubus']['mu300dash'], ['wifi_sleep_set'])
+
+    def test_files_patches_old_dash_without_overwriting_wireless_uci(self):
+        dash = b'#!/bin/sh\ncase "$2" in\n\t"traffic_import": { "slot": "String" },\n'
+        # A real old dash has both declaration and dispatch anchors; use the
+        # upstream source with its two forwarding lines removed.
+        source = (UPSTREAM / 'root' / DASH).read_text(encoding='utf8')
+        source = source.replace('\t"wifi_sleep_get": { },\n', '')
+        source = source.replace('\t"wifi_sleep_set": { "minutes": "String" },\n', '')
+        source = source.replace('        wifi_sleep_get) ucode "$DASH/wifi-sleep" get ;;\n', '')
+        source = source.replace(
+            '        wifi_sleep_set) ucode "$DASH/wifi-sleep" set "$(inp \'@.minutes\')" ;;\n', '')
+        outputs = MODULE['files'](source.encode(), UPSTREAM_DEVICE.read_bytes())
+        self.assertIn(b'wifi_sleep_get) ucode "$DASH/wifi-sleep" get ;;', outputs[DASH][0])
+        self.assertIn(b'wifi_sleep_set) ucode "$DASH/wifi-sleep" set', outputs[DASH][0])
 
 
 class OfflineRootStage(unittest.TestCase):
-    def test_stage_writes_only_the_managed_files_and_is_idempotent(self):
+    def test_stage_writes_only_managed_files_and_is_idempotent(self):
         with tempfile.TemporaryDirectory(prefix='nx302j-wifi-sleep-') as folder:
             root = make_root(folder)
             unrelated = root / 'etc/config/unrelated'
             unrelated_before = (unrelated.read_bytes(), unrelated.stat().st_mtime_ns)
+            wireless = root / 'etc/config/wireless'
+            wireless_before = wireless.read_bytes()
 
             report = MODULE['stage'](root)
 
@@ -119,22 +150,19 @@ class OfflineRootStage(unittest.TestCase):
             expected = MODULE['files'](
                 (UPSTREAM / 'root' / DASH).read_bytes(),
                 UPSTREAM_DEVICE.read_bytes(),
-                b'# NX302J standalone hotspot fixture\n',
             )
             for name, (data, mode) in expected.items():
                 target = root / name
                 self.assertEqual(target.read_bytes(), data)
                 if os.name != 'nt':
                     self.assertEqual(stat.S_IMODE(target.stat().st_mode), mode)
-            self.assertEqual(
-                (unrelated.read_bytes(), unrelated.stat().st_mtime_ns),
-                unrelated_before,
-            )
+            self.assertEqual((unrelated.read_bytes(), unrelated.stat().st_mtime_ns), unrelated_before)
+            self.assertEqual(wireless.read_bytes(), wireless_before)
+            self.assertFalse((root / HOT).exists())
 
             first = snapshot(root)
             second = MODULE['stage'](root)
             checked = MODULE['check'](root)
-
             self.assertEqual(second['changed'], ())
             self.assertEqual(checked['issues'], ())
             self.assertEqual(snapshot(root), first)
@@ -159,10 +187,10 @@ class OfflineRootStage(unittest.TestCase):
             malformed = make_root(base / 'malformed')
             (malformed / DASH).write_bytes(b'not a dashboard\n')
             before = snapshot(malformed)
-            with self.assertRaisesRegex(ValueError, r'traffic_import'):
+            with self.assertRaisesRegex(ValueError, 'Wi-Fi sleep anchor|Incomplete'):
                 MODULE['stage'](malformed)
             self.assertEqual(snapshot(malformed), before)
-            for name in OUTPUTS - {DASH, DEVICE, HOT}:
+            for name in OUTPUTS - {DASH, DEVICE}:
                 self.assertFalse((malformed / name).exists())
 
             host_root = Path(base).anchor
@@ -172,7 +200,6 @@ class OfflineRootStage(unittest.TestCase):
     def test_cli_stage_check_and_failure_are_offline(self):
         with tempfile.TemporaryDirectory(prefix='nx302j-wifi-sleep-') as folder:
             root = make_root(folder)
-
             code, output, error = run_cli('--root', str(root), '--check')
             self.assertEqual(code, 2)
             self.assertEqual(output, '')
@@ -181,20 +208,18 @@ class OfflineRootStage(unittest.TestCase):
 
             code, output, error = run_cli('--root', str(root))
             self.assertEqual(code, 0, error)
-            self.assertIn('files=7', output)
+            self.assertIn('files=' + str(len(OUTPUTS)), output)
             self.assertIn('changed=yes', output)
 
             code, output, error = run_cli('--root', str(root))
             self.assertEqual(code, 0, error)
-            self.assertIn('files=7', output)
             self.assertIn('changed=no', output)
 
             code, output, error = run_cli('--root', str(root), '--check')
             self.assertEqual(code, 0, error)
             self.assertIn('check passed', output)
 
-            code, output, error = run_cli(
-                '--root', str(Path(folder) / 'does-not-exist'))
+            code, output, error = run_cli('--root', str(Path(folder) / 'does-not-exist'))
             self.assertEqual(code, 2)
             self.assertEqual(output, '')
             self.assertIn('wifi-sleep-stage:', error)
@@ -215,20 +240,9 @@ class OfflineRootStage(unittest.TestCase):
                 MODULE['stage'](root)
             self.assertEqual(list(outside.iterdir()), [])
 
-    def test_builder_has_no_device_network_or_service_operations(self):
+    def test_builder_has_no_device_network_or_service_execution(self):
         source = (HERE / 'wifi-sleep-stage.py').read_text(encoding='utf-8')
-        for forbidden in (
-            'subprocess',
-            'socket',
-            'urllib',
-            'os.system',
-            'Popen',
-            '/dev/',
-            'adb ',
-            'ssh ',
-            'ubus send',
-            '/etc/init.d/unisoc-wifi-sleep',
-        ):
+        for forbidden in ('subprocess', 'socket', 'urllib', 'os.system', 'Popen', 'adb ', 'ssh '):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
 

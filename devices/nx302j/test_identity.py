@@ -142,6 +142,29 @@ def prepare_full_stage_root(root, *, aurora=True):
         put(root, relative, (source_root / relative).read_bytes())
     put(root, 'etc/init.d/t551m-at', b'fixture AT owner init\n')
     put(root, 'opt/e5/t551m-atd', b'fixture AT owner daemon\n')
+    # The shared base provides the upstream units.  Keep the fixture minimal
+    # while satisfying the NX stage's explicit upstream service prerequisites.
+    for relative in (
+        'etc/init.d/e5-vendor',
+        'etc/init.d/e5-hw',
+        'etc/init.d/e5-modem-log',
+        'etc/init.d/e5-cpu',
+    ):
+        put(root, relative, b'#!/bin/sh /etc/rc.common\n')
+    for relative in (
+        'usr/libexec/e5-sms',
+        'usr/libexec/e5-sms-receive',
+        'usr/libexec/e5-sms-send',
+        'opt/e5/e5-at',
+        'opt/e5/e5-next-boot',
+    ):
+        put(root, relative, b'#!/bin/sh\n')
+    for relative in (
+        'usr/lib/e5/sms_pdu.py',
+        'usr/share/rpcd/ucode/e5-sms.uc',
+        'usr/share/rpcd/acl.d/luci-app-e5-sms.json',
+    ):
+        put(root, relative, b'fixture\n')
     if aurora:
         put_aurora_baseline(root)
 
@@ -461,6 +484,30 @@ class Identity(unittest.TestCase):
             self.assertIn(AURORA_STAGE.resolve(), loaded)
             self.assertIn(
                 (HERE / 'panel-status/generate.py').resolve(), loaded)
+            for service in (
+                'e5-vendor', 'e5-hw', 'e5-modem-log', 'e5-cpu',
+                'e5-sms-notify',
+            ):
+                self.assertTrue(
+                    (root / 'etc/init.d' / service).is_file(), service
+                )
+            for relative in (
+                'opt/e5/bin/logdw', 'opt/e5/e5-at', 'opt/e5/e5-next-boot',
+                'usr/libexec/e5-sms-receive', 'usr/libexec/e5-sms-send',
+            ):
+                self.assertTrue((root / relative).is_file(), relative)
+            self.assertEqual(
+                Path(os.readlink(root / 'usr/bin/e5-at')).as_posix(),
+                '/opt/e5/e5-at',
+            )
+            self.assertEqual(
+                Path(os.readlink(root / 'usr/bin/e5-next-boot')).as_posix(),
+                '/opt/e5/e5-next-boot',
+            )
+            self.assertEqual(
+                report['upstream_services']['status'], 'integrated'
+            )
+            self.assertEqual(report['legacy_cleanup']['status'], 'integrated')
 
     def test_screen_recovery_cleans_exact_legacy_link_and_preserves_unknown(self):
         module = load_stage()
@@ -861,6 +908,96 @@ class Identity(unittest.TestCase):
             self.assertEqual(
                 (root / 'var/lib/ufi-tools/config.json').read_bytes(), config_before)
             self.assertEqual(config['login_token_enabled'], True)
+
+    def test_full_stage_stages_upstream_services_and_retires_legacy_runtime(self):
+        real_run_path = runpy.run_path
+
+        def fake_run_path(path, *args, **kwargs):
+            path = Path(path).resolve()
+            if path == (HERE.parent / 'm8/stage.py').resolve():
+                return {'stage': lambda target, *, profile='m8': None}
+            if path == (HERE.parent / 'common/stage-ufs.py').resolve():
+                return {'stage': lambda target: None}
+            return real_run_path(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prepare_full_stage_root(root)
+            legacy = {
+                'etc/init.d/mu300-vendor': b'legacy vendor\n',
+                'etc/init.d/mu300-hw': b'legacy hw\n',
+                'etc/init.d/mu300-cpu-driver': b'legacy cpu\n',
+                'etc/init.d/mu300-accounts': b'legacy accounts\n',
+                'etc/init.d/mu300-wifi-client': b'legacy wifi\n',
+                'etc/init.d/mu300-modem-log': b'legacy log\n',
+                'etc/init.d/mu300-service-cpus': b'legacy cpus\n',
+                'etc/init.d/mu300-sysd': b'legacy sysd\n',
+                'etc/init.d/mu300-user-packages': b'legacy packages\n',
+                'opt/mu300/bin/logdw': b'legacy logdw\n',
+                'opt/mu300/bin/modem-log-drain': b'legacy drain\n',
+                'opt/mu300/bin/mu300-sysd': b'legacy sysd binary\n',
+                'opt/mu300/bin/mu300-keys': b'legacy keys\n',
+                'opt/mu300/bin/mu300-sms-mm': b'legacy sms\n',
+                'opt/mu300/bin/sml-voltage-check': b'legacy checker\n',
+                'etc/mu300/sms/msg/000001': b'legacy sms record\n',
+                'etc/mu300/sms/sim1/msg/000002': b'legacy sim2 record\n',
+                'etc/mu300/wifi-client.conf': b'preserve user wifi config\n',
+                'etc/mu300/hotspot.conf': b'preserve hotspot config\n',
+            }
+            for relative, data in legacy.items():
+                put(root, relative, data)
+            (root / 'etc/init.d/mu300-unknown').write_bytes(b'keep unknown\n')
+            rc_dir = root / 'etc/rc.d'
+            rc_dir.mkdir(parents=True, exist_ok=True)
+            for name, target in (
+                ('S09mu300-vendor', '../init.d/mu300-vendor'),
+                ('S12mu300-hw', '../init.d/mu300-hw'),
+                ('S08mu300-cpu-driver', '../init.d/mu300-cpu-driver'),
+                ('S92mu300-modem-log', '../init.d/mu300-modem-log'),
+                ('S95mu300-sysd', '../init.d/mu300-sysd'),
+                ('S95mu300-smsd', '../init.d/mu300-smsd'),
+                ('S99mu300-user-packages', '../init.d/mu300-user-packages'),
+            ):
+                os.symlink(target, rc_dir / name)
+            put(root, 'usr/libexec/unisoc-modem/sml-voltage-check', b'e5 checker\n')
+            (root / 'usr/libexec/unisoc-modem/cpu-control').write_bytes(
+                b'#!/usr/bin/python3\nclass Control:\n def boot(self): pass\n'
+            )
+
+            with patch('runpy.run_path', side_effect=fake_run_path):
+                module = real_run_path(str(STAGE_PATH))
+                first = module['stage'](root)
+                second = module['stage'](root)
+
+            for relative in legacy:
+                if relative in (
+                    'etc/mu300/wifi-client.conf',
+                    'etc/mu300/hotspot.conf',
+                ):
+                    self.assertTrue((root / relative).is_file(), relative)
+                else:
+                    self.assertFalse(os.path.lexists(root / relative), relative)
+            self.assertTrue((root / 'etc/init.d/mu300-unknown').is_file())
+            self.assertTrue((root / 'etc/rc.d/S95mu300-smsd').is_symlink())
+            self.assertEqual(first['legacy_cleanup']['status'], 'integrated')
+            self.assertTrue(first['legacy_cleanup']['removed'])
+            self.assertEqual(second['legacy_cleanup']['removed'], ())
+            for service in (
+                'e5-vendor', 'e5-hw', 'e5-modem-log', 'e5-cpu',
+                'e5-sms-notify',
+            ):
+                self.assertTrue((root / 'etc/init.d' / service).is_file())
+            self.assertTrue((root / 'opt/e5/bin/logdw').is_file())
+            self.assertTrue((root / 'opt/e5/e5-at').is_file())
+            self.assertTrue((root / 'opt/e5/e5-next-boot').is_file())
+            self.assertTrue((root / 'usr/libexec/e5-sms-receive').is_file())
+            self.assertTrue((root / 'usr/libexec/e5-sms-send').is_file())
+            self.assertTrue((root / 'usr/bin/e5-at').is_symlink())
+            self.assertTrue((root / 'usr/bin/e5-next-boot').is_symlink())
+            self.assertEqual(
+                first['upstream_services']['status'], 'integrated'
+            )
+            self.assertEqual(second['upstream_services']['changed'], ())
 
     def test_full_stage_without_ufi_installs_hotspot_runtime_compat_only(self):
         real_run_path = runpy.run_path

@@ -1145,20 +1145,23 @@ class StaticBoundaryTests(unittest.TestCase):
 
     def test_hotspot_compat_remains_the_live_ufi_route_owner(self):
         hotspot = (NX_ROOT / "hotspot-compat/hotspot.uc").read_text(encoding="utf-8")
+        standard = (NX_ROOT / "hotspot-compat/hotspot-standard-uci.uc").read_text(
+            encoding="utf-8"
+        )
         bridge = (NX_ROOT / "hotspot-compat/hotspot-bridge.uc").read_text(
             encoding="utf-8"
         )
         self.assertIn("NX302J_HOTSPOT_COMPAT_V1", hotspot)
-        self.assertIn("const NX_MODULE = '/opt/nx-e5/nx-hotspot.uc';", hotspot)
-        self.assertIn("owner: 'hostapd.' + IFACE", hotspot)
+        self.assertIn("DEPRECATED", hotspot)
+        self.assertNotIn("loadfile", hotspot)
+        self.assertIn("NX302J standard UCI/netifd hotspot backend.", standard)
+        self.assertIn("radio0", standard)
+        self.assertIn("default_radio0", standard)
         self.assertIn("export function ufi_fields", hotspot)
         self.assertIn("export function ufi_action", hotspot)
         for action in wa.UFI_ACTIONS:
-            self.assertIn("'" + action + "'", plane := hotspot)
+            self.assertIn("'" + action + "'", plane := standard)
         self.assertNotIn("import * as uci", bridge)
-        self.assertNotIn("wifi reload", "\n".join(
-            line for line in hotspot.splitlines() if not line.lstrip().startswith("//")
-        ))
 
 
 def shell_available() -> str | None:

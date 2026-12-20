@@ -1,4 +1,5 @@
 // NX302J standard UCI/netifd hotspot backend.
+// Installed as /usr/libexec/unisoc-modem/hotspot.uc for the UCI/netifd owner.
 // Presents the upstream config/set contract and the NX302J UFI/LuCI projection
 // on top of the standard wireless.radio0 + wireless.default_radio0 sections.
 
@@ -10,6 +11,8 @@ const IFACE = 'wlan0';
 const SECTION = 'default_radio0';
 const RADIO = 'radio0';
 const OWNER = 'hostapd.wlan0';
+const STANDARD_UCI = true;
+const LEGACY_OWNER = false;
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const UFI_KEYS = {
     action: true,
@@ -37,30 +40,76 @@ function uci_cursor() {
     }
 }
 
-function bus_call(object, method, args) {
-    try {
-        let bus = ubus_mod && ubus_mod.connect ? ubus_mod.connect() : null;
-        if (!bus) return null;
-        let reply = bus.call(object, method, args ?? {});
-        return type(reply) == 'object' ? reply : null;
-    } catch (error) {
-        return null;
+let ubus_connection = null;
+
+function bus_release() {
+    let bus = ubus_connection;
+    ubus_connection = null;
+    if (bus && type(bus.disconnect) == 'function') {
+        try {
+            bus.disconnect();
+        } catch (error) {}
     }
+}
+
+function bus_connect() {
+    if (!ubus_connection) {
+        try {
+            let fresh = ubus_mod && ubus_mod.connect ? ubus_mod.connect() : null;
+            if (fresh && type(fresh.call) == 'function')
+                ubus_connection = fresh;
+        } catch (error) {}
+    }
+    return ubus_connection;
+}
+
+function bus_call(object, method, args) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        let bus = bus_connect();
+        if (!bus) {
+            bus_release();
+            return null;
+        }
+        try {
+            let reply = bus.call(object, method, args ?? {});
+            if (type(reply) == 'object')
+                return reply;
+        } catch (error) {}
+        bus_release();
+    }
+    return null;
+}
+
+function bus_list() {
+    let bus = bus_connect();
+    if (!bus)
+        return null;
+    try {
+        let names = bus.list();
+        if (type(names) == 'array' || type(names) == 'object')
+            return names;
+    } catch (error) {}
+    bus_release();
+    return null;
 }
 
 function hostapd_object() {
     let direct = bus_call(OWNER, 'get_status', {});
     if (direct != null) return OWNER;
-    try {
-        let bus = ubus_mod.connect();
-        let names = bus.list();
-        if (type(names) == 'array') {
-            for (let i = 0; i < length(names); i++)
-                if (substr(names[i], 0, 8) == 'hostapd.' &&
-                    bus_call(names[i], 'get_status', {}) != null)
-                    return names[i];
-        }
-    } catch (error) {}
+    let names = bus_list();
+    if (type(names) == 'array') {
+        for (let i = 0; i < length(names); i++)
+            if (substr(names[i], 0, 8) == 'hostapd.' &&
+                bus_call(names[i], 'get_status', {}) != null)
+                return names[i];
+    }
+    else if (type(names) == 'object') {
+        let listed = keys(names);
+        for (let i = 0; i < length(listed); i++)
+            if (substr(listed[i], 0, 8) == 'hostapd.' &&
+                bus_call(listed[i], 'get_status', {}) != null)
+                return listed[i];
+    }
     return OWNER;
 }
 
@@ -338,6 +387,21 @@ export function config(c) {
 
 export function runtime(c) {
     return bus_call('network.wireless', 'status', {});
+};
+
+export function sleep_status(c) {
+    let reply = bus_call('unisoc.wifi-sleep', 'get', {});
+    if (type(reply) != 'object')
+        return { available: false, error: 'Wi-Fi 休眠服务不可用' };
+    return reply;
+};
+
+export function sleep_set(c, minutes) {
+    let text = '' + minutes;
+    if (!whole(text, /^(0|5|10|30|60|120)$/))
+        return { ok: false, error: '休眠时间无效' };
+    let reply = bus_call('unisoc.wifi-sleep', 'set', { minutes: int(text, 10) });
+    return type(reply) == 'object' ? reply : { ok: false, error: 'Wi-Fi 休眠服务不可用' };
 };
 
 export function status(c, runtime_value, selected, device) {
