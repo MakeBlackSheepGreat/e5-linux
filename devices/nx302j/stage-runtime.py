@@ -97,6 +97,7 @@ REQUIRED_EXECUTABLES = (
     'usr/bin/ucode',
     'usr/bin/flock',
     'usr/bin/od',
+    'usr/bin/qrencode',
     'usr/bin/cage',
     'usr/bin/cog',
     'usr/bin/seatd',

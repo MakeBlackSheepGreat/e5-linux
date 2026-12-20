@@ -58,6 +58,9 @@ profile.json 的 verified 只表示单项证据。编译、部署、整机启动
 `hotspot.uc`。上游公共实现本身仍保留 `mu300`/`mu300dash` 内部命名，NX302J
 不再创建同名私有替代实现。
 
+上游信息屏 `/api/qr` 依赖 `/usr/bin/qrencode`。`stage-runtime.py` 将该文件列为
+必需运行依赖，缺失时拒绝候选部署，避免热点页在运行时退化为二维码加载错误。
+
 已删除的 NX302J 私有兼容层：
 
 - `dash-compat/`、`cpu-compat/`、`panel-pin/`、`panel-status/`、
