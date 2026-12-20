@@ -27,13 +27,16 @@ def validate(config):
         REGULATOR_UMP9620 SPRD_THERMAL_R5P0 USB_SPRD_UMS9620_SSPHY USB_SC27XX_TYPEC
         UMP9620_PMIC_WATCHDOG SUSPEND IOMMU_SUPPORT DRM_SPRD_DSI DRM_SPRD_DPU0
         BT_HCIUART_SPRD CHARGER_BQ256XX FUEL_GAUGE_SC27XX SC27XX_ADC
-        NVMEM_SC27XX_EFUSE TRUSTY SND_DYNAMIC_MINORS'''.split()
+        NVMEM_SC27XX_EFUSE TRUSTY BOOT_CONFIG BOOT_CONFIG_FORCE
+        PM_WAKELOCKS SND_DYNAMIC_MINORS'''.split()
     modules = '''TOUCHSCREEN_NX302J_OVT SPI_SPRD DRM_PANFROST UNISOC_IOMMU UNISOC_DISP UNISOC_WCN_BT UNISOC_WCN_BSP
         UNISOC_WLAN_COMBO UNISOC_SIPC_SETH SND_SOC_UNISOC_CARD INPUT_SC27XX_VIBRA
         SND_SOC_UNISOC_PA_AW87XXX SND_SOC_UNISOC_CODEC_UMP9620'''.split()
     required = {'CONFIG_' + key + '=y' for key in builtin}
     required.update('CONFIG_' + key + '=m' for key in modules)
     missing = required.difference(config.splitlines())
+    if 'CONFIG_PM_WAKELOCKS_LIMIT=0' not in config.splitlines():
+        missing.add('CONFIG_PM_WAKELOCKS_LIMIT=0')
     cmdline = next((line.split('=', 1)[1].strip('"') for line in config.splitlines()
                     if line.startswith('CONFIG_CMDLINE=')), '')
     missing.update({'fw_devlink=permissive', 'pd_ignore_unused', 'regulator_ignore_unused',

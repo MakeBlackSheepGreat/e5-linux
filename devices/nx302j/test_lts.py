@@ -40,7 +40,9 @@ class TestLTS(unittest.TestCase):
                     'CONFIG_UNISOC_WLAN_COMBO=m', 'CONFIG_UNISOC_SIPC_SETH=m',
                     'CONFIG_SND_SOC_UNISOC_CARD=m', 'CONFIG_INPUT_SC27XX_VIBRA=m',
                     'CONFIG_SUSPEND=y', 'CONFIG_CHARGER_BQ256XX=y',
-                    'CONFIG_UMP9620_PMIC_WATCHDOG=y', 'CONFIG_TRUSTY=y']:
+                    'CONFIG_UMP9620_PMIC_WATCHDOG=y', 'CONFIG_TRUSTY=y',
+                    'CONFIG_BOOT_CONFIG=y', 'CONFIG_BOOT_CONFIG_FORCE=y',
+                    'CONFIG_PM_WAKELOCKS=y', 'CONFIG_PM_WAKELOCKS_LIMIT=0']:
             self.assertEqual(merged.count(key), 1)
         self.assertFalse(any(line.startswith('CONFIG_CMDLINE=') for line in merged))
 
