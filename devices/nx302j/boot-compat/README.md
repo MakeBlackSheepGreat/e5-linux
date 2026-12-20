@@ -67,7 +67,7 @@ Linux A 的 `successful` 位始终保持为 0。历史 `9e/9f` 记录可以只�
 
 | 路径 | 作用 |
 |---|---|
-| `root/usr/libexec/nx-boot-compat/nx-next-boot` | 事务型启动控制 helper。所有 `misc` 读写都使用 `dd bs=4096 count=1`；默认意图在目标目录内创建同文件系统临时文件，经 `fsync`/`sync`、内容校验和原子 rename 安装；HUP/INT/TERM 以非零状态退出并在删除临时文件前回滚未提交的页与意图；`e5.openwrt=` 试运行镜像上拒绝 `--rearm`，避免在 180 秒守卫裁决前补充 A 槽 tries |
+| `root/usr/libexec/nx-boot-compat/nx-next-boot` | 事务型启动控制 helper。所有 `misc` 读写都使用 `dd bs=4096 count=1`；默认意图在目标目录内创建同文件系统临时文件，经 `fsync`/`sync`、内容校验和原子 rename 安装；HUP/INT/TERM 以非零状态退出并在删除临时文件前回滚未提交的页与意图；`e5.openwrt=` 试运行镜像上拒绝 `--rearm`，避免在上游试运行生命周期内补充 A 槽 tries |
 | `root/usr/libexec/nx-boot-compat/nxboot.uc` | rpcd 兼容 API 对象，只允许固定的三个操作并要求 `confirm: true`；逐字段校验 helper 返回，重复单次请求的错误文案指向“取消待执行请求”的实际入口 |
 | `root/usr/libexec/nx-boot-compat/boot-default.uc` | 上游 60 秒截止定时器的 NX302J 源码适配，由 S99 服务注册为一次性任务 |
 | `root/usr/libexec/rpcd/nxboot` | rpcd 入口 shim |
@@ -89,11 +89,9 @@ Linux A 的 `successful` 位始终保持为 0。历史 `9e/9f` 记录可以只�
 4. 服务以 procd 一次性实例启动 `boot-default.uc`。正常 OpenWrt 满 60 秒后，`--auto-default` 可把显式的 Android 或空意图提升为 OpenWrt，并沿用同一事务。
 5. S99 同步执行 `--rearm`。只有持久意图已经是 OpenWrt 且当前不是 `e5.openwrt=` 试运行镜像时，才把本次启动消耗后的 A 记录恢复到 `2f/1e`。A 的 `successful` 仍为 0。
 6. `e5.openwrt=` 试运行镜像的 `--rearm` 返回 `changed:false, reason:"trial_image"`，不清除一次性标记，也不补充 A 槽 tries。
-   - 180 秒守卫源码位于范围外的 `tools/nx-display/build-c13-trial.py`，由 init 在 `trial` 或 `nx_trial` 模式武装，默认 Linux 模式忽略。
-   - 超时后必须同时满足 `/run/stay` 存在，且 `/run/.trial-guard` 为普通目录、`health-ok` 为普通文件、内容严格等于 `NX302J_SCREEN_RECOVERY_HEALTH_OK_V1 boot=<当前 bootid>`，并与守卫记录的 boot ID 一致，才记录 `cancelled`。任一条件缺失、旧 boot ID、符号链接或缺失健康标记都会执行 `.trial-guard/busybox sync` 后 `.trial-guard/busybox reboot -f`。
-   - screen-recovery 仅在完整健康门禁通过后发布 `health-ok`（设计总超时约 105 秒，小于 180 秒守卫）。当前真机既缺少 screen-recovery，也仍运行缺少健康校验的旧守卫脚本，因此不能把离线契约测试视为守卫已部署。
+   - e5 对齐后的 NX302J staging 不再注入旧 candidate13 的 180 秒 init 守卫。恢复边界由 Linux A 的 tries=2、`successful=0`、S99 有界重新武装和 e5 上游 init 的 `e5.openwrt=` 试运行语义共同承担。
    - LK 随后按未成功的 A 槽 tries 回到 Android B。boot-compat 不创建、修改或删除 `/run/stay`、`/run/.trial-guard/*`，也不负责重启。
-7. 如果根没有到达 S99、状态校验失败或 `--rearm` 失败，A 不获得新的尝试次数。LK tries 回退、180 秒 init 守卫到点重启和 Android B 的 `9f` 成功位均保持原契约。
+7. 如果根没有到达 S99、状态校验失败或 `--rearm` 失败，A 不获得新的尝试次数。LK tries 回退、e5 上游 init 的试运行回退和 Android B 的 `9f` 成功位均保持原契约。
 
 `/run/openwrt-boot-manual` 只覆盖当前启动。`default-openwrt`、`android-switch` 或 `android_once` 在当前系统创建它，同一启动上的自动提升因此被阻止；断电重启清空 `/run` 后，持久意图文件仍决定下一次行为。一次性 Android 标记位于 `/run/e5linux/android-once`，同样属于 tmpfs。若控制页仍为 Android，`--rearm` 返回 `android_once_pending` 并保留标记。真正重启进入 Android 会清空 `/run`，当前没有 Android 侧持久代理或反向交接，因此跨 Android 自动返回 OpenWrt 仍不成立。
 
@@ -154,7 +152,7 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/boot-compat -p
 
 Node 夹具会执行 `nxboot.uc` 的 `list`、`status` 与 `act` 分支，模拟 `fs.popen`、布尔 JSON、混合 stderr、非零退出、缺失 helper、固定控制记录和越权字段；另一夹具执行 `boot-default.uc` 的实际门禁、截止时间计算、单次 `--auto-default` 调用和失败不重试。LuCI 夹具直接执行 `switch.js` 的 `statusProblem()`、`writeAllowed()`、`actionProblem()` 和初始渲染，验证加载态不误报合同异常、普通状态可操作、Android 单次待处理时仅禁用重复单次请求、合同异常时禁用全部写操作。
 
-无重启状态机矩阵覆盖两种持久意图、五种允许的控制记录和一次性标记，逐项核对 `next_boot`、`pending_android_once`、`reboot_required`、`linux_successful=false`、`android_b_preserved=true`、`automatic_return=false` 与无写入副作用；另有固定五种控制记录的完整转换周期，依次验证 `--rearm`、`android-once`、`default-openwrt` 取消、`android-switch`、清理会话手动标记后的 `--auto-default` 和第 4 步均不设置 Linux 成功位。RPC 测试把真实 helper 的三个操作回复和后续状态交给 `nxboot.uc` 合同校验，并拒绝单次请求指向 Linux A 页或 Android 默认意图的矛盾状态。S99/守卫测试验证服务与 `stage.py` 生成文本一致，180 秒守卫仍由 init 独占回退，并要求 `/run/stay` 与当前 boot ID 的健康标记。
+无重启状态机矩阵覆盖两种持久意图、五种允许的控制记录和一次性标记，逐项核对 `next_boot`、`pending_android_once`、`reboot_required`、`linux_successful=false`、`android_b_preserved=true`、`automatic_return=false` 与无写入副作用；另有固定五种控制记录的完整转换周期，依次验证 `--rearm`、`android-once`、`default-openwrt` 取消、`android-switch`、清理会话手动标记后的 `--auto-default` 和第 4 步均不设置 Linux 成功位。RPC 测试把真实 helper 的三个操作回复和后续状态交给 `nxboot.uc` 合同校验，并拒绝单次请求指向 Linux A 页或 Android 默认意图的矛盾状态。S99 测试验证服务与 `stage.py` 生成文本一致，确认 boot-compat 不创建健康标记、不调用重启，也不抢占上游 init 的试运行回退职责。
 
 Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。Linux 和 OpenWrt 目标环境使用系统 `sh`。本机没有真实 `ucode`，Node 夹具不能证明 libucode 解析、rpcd stdin 协议、ubus ACL 或 LuCI 浏览器渲染。这些离线结果也不能代替手机启动、回滚或跨重启验收。
 
@@ -186,5 +184,5 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 2. 授权一次受控重启，只验证 Linux A 启动、USB SSH、S99 执行和 `--rearm`。必须确认 A 控制模板恢复为 `2f/1e`，A/B 的 `successful` 仍为 0，helper 报 `linux_successful=false`、`android_b_preserved=true`、`reboot_scheduled=false`。
 3. 单独授权验证 `default_openwrt`、`android_once` 和 `android_switch`。每次操作只接受允许的控制记录，RPC 只返回 `reboot_required`，不能自行重启或永久切 A。
 4. 单独授权验证 WebUI 的 rpcd stdin、ubus ACL、LuCI 菜单和浏览器渲染。离线 Node/DOM 夹具不能替代这项验收。
-5. 单独授权验证 180 秒守卫。超时前检查 `/run/stay`、screen-recovery 健康标记和当前 boot ID，超时后确认只发生一次既有守卫路径的强制回退，再读取 Android B 控制记录和 pstore。
+5. 单独授权验证 e5 上游试运行回退、S99 重新武装和 Android B 控制记录，确认 A 槽未设成功位且失败路径仍回到 Android B。
 6. 单独评估并授权跨 Android 自动返回实验。当前 `automatic_return=false`，没有 Android 侧持久交接，因此不能把单次 Android 请求描述成完整往返流程。

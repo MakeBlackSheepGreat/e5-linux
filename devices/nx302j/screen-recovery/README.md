@@ -152,8 +152,6 @@ python -B .\e5-linux\devices\nx302j\screen-recovery\generate.py --check <OFFLINE
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE='1'
 python -B -m unittest discover -s 'e5-linux\devices\nx302j\screen-recovery' -p 'test_*.py' -v
-python -B .\tools\test_build_c13_trial.py -v
-python -B .\tools\nx-display\build-c13-trial.py --self-test
 ```
 
 测试不执行真实 `modprobe`、init 脚本、`reboot`、网络操作或设备写入。DRM ioctl 和子进程通过注入或 mock 验证调用参数、超时、资源释放；离线 sysroot 缺少显式信号注入时会跳过宿主机进程信号，防止测试误伤主机进程。

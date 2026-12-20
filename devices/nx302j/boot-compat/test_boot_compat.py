@@ -27,7 +27,6 @@ RPC_HARNESS = HERE / "ucode_rpc_harness.cjs"
 BOOT_DEFAULT_HARNESS = HERE / "ucode_boot_default_harness.cjs"
 WORKSPACE = HERE.parents[3]
 POLICY_PATH = WORKSPACE / "tools/nx-display/nxbootpolicy.py"
-GUARD_BUILDER = WORKSPACE / "tools/nx-display/build-c13-trial.py"
 SERVICE_FILE = HERE / "root/etc/init.d/nx-boot-default"
 STAGE_PATH = HERE.parent / "stage.py"
 NODE = shutil.which("node")
@@ -3380,20 +3379,7 @@ class PolicyAndStaticContractTests(unittest.TestCase):
 
 
 class BootServiceAndGuardContractTests(unittest.TestCase):
-    def test_180_second_guard_owns_fallback_and_boot_compat_does_not_touch_it(self) -> None:
-        guard = GUARD_BUILDER.read_text(encoding="utf-8")
-        for required in (
-            "GUARD_SECONDS = 180",
-            ".trial-guard/busybox sleep {GUARD_SECONDS}",
-            "/run/stay",
-            "HEALTH_MARKER_MAGIC",
-            "/run/.trial-guard/health-ok",
-            "random/boot_id",
-            ".trial-guard/busybox sync",
-            ".trial-guard/busybox reboot -f",
-        ):
-            with self.subTest(required=required):
-                self.assertIn(required, guard)
+    def test_boot_compat_does_not_own_health_marker_or_reboot(self) -> None:
         import re
 
         sources = [HELPER, RPC_UC, AUTO_UC, RPCD, SERVICE_FILE]
@@ -3408,7 +3394,6 @@ class BootServiceAndGuardContractTests(unittest.TestCase):
                     "/run/stay",
                     ".trial-guard",
                     "health-ok",
-                    "/etc/mu300-trial-guard",
                 ):
                     self.assertNotIn(marker, code)
                 self.assertIsNone(re.search(
