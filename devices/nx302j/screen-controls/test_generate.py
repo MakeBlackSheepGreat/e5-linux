@@ -48,7 +48,7 @@ def snapshot(root: Path):
 
 
 class StageTests(unittest.TestCase):
-    def test_stage_adds_only_the_three_uci_fields(self):
+    def test_stage_restores_safe_upstream_fields_and_nx_controls(self):
         module = load_module()
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "root"
@@ -60,12 +60,21 @@ class StageTests(unittest.TestCase):
             form = (root / FORM_PATH).read_text(encoding="utf-8")
 
             self.assertIn(module["MARKER"], form)
+            self.assertIn("method: 'usb_reset'", form)
+            self.assertIn("method: 'network_check'", form)
+            self.assertIn("form.Flag, 'enabled'", form)
             self.assertIn("form.Value, 'brightness'", form)
             self.assertIn("form.Value, 'idle'", form)
             self.assertIn("form.Flag, 'touch'", form)
+            self.assertIn("form.ListValue, 'lang'", form)
+            self.assertIn("form.Value, 'update_url'", form)
+            self.assertIn("form.Value, 'store_url'", form)
+            self.assertIn("form.Button, '_usb_reset'", form)
+            self.assertIn("form.Button, '_network_check'", form)
             self.assertIn("range(13,255)", form)
             self.assertIn("range(0,600)", form)
             self.assertIn("最多 30 秒", form)
+            self.assertIn("o.default = '1'", form)
             self.assertIn("o.default = '102'", form)
             self.assertIn("o.default = '60'", form)
 
@@ -175,8 +184,10 @@ class StageTests(unittest.TestCase):
             self.assertIn(
                 "form.NamedSection, 'main', 'main'", patched,
             )
+            self.assertIn("form.Flag, 'enabled'", patched)
             self.assertIn("form.Value, 'brightness'", patched)
             self.assertIn("form.Flag, 'touch'", patched)
+            self.assertIn("form.Button, '_network_check'", patched)
 
     def test_form_does_not_add_runtime_or_device_coupling(self):
         module = load_module()
@@ -214,7 +225,8 @@ function Value() { Option.apply(this, ['value'].concat([...arguments])); }
 function Flag() { Option.apply(this, ['flag'].concat([...arguments])); }
 function ListValue() { Option.apply(this, ['list'].concat([...arguments])); }
 function DummyValue() { Option.apply(this, ['dummy'].concat([...arguments])); }
-for (const ctor of [Value, Flag, ListValue, DummyValue])
+function Button() { Option.apply(this, ['button'].concat([...arguments])); }
+for (const ctor of [Value, Flag, ListValue, DummyValue, Button])
     ctor.prototype = Object.create(Option.prototype);
 ListValue.prototype.cfgvalue = function() { return null; };
 
@@ -251,11 +263,13 @@ const form = {
     Value,
     Flag,
     ListValue,
-    DummyValue
+    DummyValue,
+    Button
 };
 form.NamedSection.prototype = Object.create(Section.prototype);
 const view = {extend: value => value};
-const rpc = {declare: () => function() {}};
+const rpcCalls = [];
+const rpc = {declare: declaration => { rpcCalls.push(declaration); return function() {}; }};
 const ui = {};
 const M = {translate: value => value};
 const L = {url: () => '/luci-static/test'};
@@ -279,6 +293,7 @@ console.log(JSON.stringify({
     config: rendered.config,
     section: section.name,
     type: section.type,
+    rpc: rpcCalls,
     options
 }));
 """
@@ -306,7 +321,13 @@ console.log(JSON.stringify({
         self.assertEqual(data["config"], "e5-infoscreen")
         self.assertEqual(data["section"], "main")
         self.assertEqual(data["type"], "infoscreen")
+        self.assertEqual(
+            [(entry["object"], entry["method"]) for entry in data["rpc"]],
+            [("e5-infoscreen", "usb_reset"), ("e5-infoscreen", "network_check")],
+        )
         options = {option["name"]: option for option in data["options"]}
+        self.assertEqual(options["enabled"]["kind"], "flag")
+        self.assertEqual(options["enabled"]["default"], "1")
         self.assertEqual(
             options["brightness"]["datatype"],
             "and(uinteger,range(13,255))",
@@ -323,6 +344,11 @@ console.log(JSON.stringify({
         self.assertIs(options["idle"]["six_hundred"], True)
         self.assertEqual(options["touch"]["default"], "1")
         self.assertIn("最多 30 秒", options["touch"]["description"])
+        self.assertEqual(options["lang"]["kind"], "list")
+        self.assertEqual(options["update_url"]["kind"], "value")
+        self.assertEqual(options["store_url"]["kind"], "value")
+        self.assertEqual(options["_usb_reset"]["kind"], "button")
+        self.assertEqual(options["_network_check"]["kind"], "button")
 
 
 if __name__ == "__main__":
