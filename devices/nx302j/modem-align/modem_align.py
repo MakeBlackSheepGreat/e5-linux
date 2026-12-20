@@ -711,15 +711,17 @@ def _activation_report(manifest: dict[str, object], snapshot: dict[str, object])
     blockers = []
     observations = []
     channels = owners.get("at_channels", [])
-    if channels or owners.get("mu300_atd_pid"):
+    owner_pids = owners.get("at_owner_pids") or owners.get("at_owner_pid")
+    if channels or owner_pids:
         blockers.append(
-            "legacy-at-owner-active: mu300-atd-io holds stty_nr"
-            + ",".join(str(item) for item in channels)
+            "legacy-at-owner-active: raw AT owner holds stty_nr"
+            + ("," + ",".join(str(item) for item in channels) if channels else "")
         )
     if not owners.get("sipc_wwan_loaded", False):
         observations.append("sipc_wwan module is present but not loaded")
-    if network.get("proto") == "mu300cell":
-        blockers.append("legacy-wan-proto: network.wan.proto=mu300cell")
+    wan_proto = network.get("proto")
+    if wan_proto and wan_proto != "modemmanager":
+        blockers.append("legacy-wan-proto: network.wan.proto is not modemmanager")
     if network.get("up") is True and network.get("ipv4"):
         observations.append(
             "current IPv4 remains up on "

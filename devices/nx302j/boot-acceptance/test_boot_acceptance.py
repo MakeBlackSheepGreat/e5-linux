@@ -951,6 +951,11 @@ class DeployedHelperReadOnlyTests(unittest.TestCase):
             page[0x800:0x820] = bytes.fromhex(ba.LINUX_TRIAL_HEX)
             misc.write_bytes(page)
             (root / "tmp").mkdir()
+            (root / "etc/e5").mkdir(parents=True)
+            (root / "etc/e5/device-profile").write_text(
+                "nx302j\n", encoding="ascii")
+            (root / "etc/e5/linux-slot").write_text(
+                "a\n", encoding="ascii")
             intent = root / "default-boot"
             runtime = root / "runtime"
             lock = root / "lock"
@@ -969,8 +974,10 @@ class DeployedHelperReadOnlyTests(unittest.TestCase):
                     "NX_BOOT_MANUAL": str(manual),
                     "NX_BOOT_ONCE_MARKER": str(once),
                     "NX_BOOT_CMDLINE": str(root / "cmdline"),
+                    "NX_BOOT_BOOTARGS": str(root / "bootargs"),
                     "NX_BOOT_FAILSAFE": str(root / "failsafe"),
-                    "NX_BOOT_CHARGING": str(root / "charging"),
+                    "NX_BOOT_PROFILE_FILE": str(root / "etc/e5/device-profile"),
+                    "NX_BOOT_SLOT_FILE": str(root / "etc/e5/linux-slot"),
                 }
             )
             (root / "cmdline").write_text("console=ttyS1\n", encoding="ascii")
@@ -999,8 +1006,10 @@ NX_BOOT_LOCK="$root/lock" \
 NX_BOOT_MANUAL="$root/manual" \
 NX_BOOT_ONCE_MARKER="$root/runtime/android-once" \
 NX_BOOT_CMDLINE="$root/cmdline" \
+NX_BOOT_BOOTARGS="$root/bootargs" \
 NX_BOOT_FAILSAFE="$root/failsafe" \
-NX_BOOT_CHARGING="$root/charging" \
+NX_BOOT_PROFILE_FILE="$root/etc/e5/device-profile" \
+NX_BOOT_SLOT_FILE="$root/etc/e5/linux-slot" \
 exec "$3" "$4" status --json
 """
             def posix_path(path: Path) -> str:

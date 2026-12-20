@@ -73,7 +73,7 @@ EXPECTED_BOOT_A_PREFIX48_SHA256 = (
 EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     "/usr/libexec/nx-boot-compat/nx-next-boot": (
         "sha256",
-        "851890c5abf6d30349075287aa24619b6a3aa8954c61c37f955d5260001ef3f5",
+        "6ab02375614690680be2e44bd7f5b68f2d45937562daf14ce585895f683dc088",
     ),
     "/usr/libexec/nx-boot-compat/nxboot.uc": (
         "sha256",
@@ -81,7 +81,7 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     ),
     "/usr/libexec/nx-boot-compat/boot-default.uc": (
         "sha256",
-        "d658f475a33b73f040322a0e8add293670ad566c5ec9ce1ea4fed129d7f2f33a",
+        "03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5",
     ),
     "/usr/libexec/rpcd/nxboot": (
         "sha256",
@@ -101,13 +101,9 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     ),
     "/etc/init.d/nx-boot-default": (
         "sha256",
-        "8b99a5e604db9cb35ba65bd51e49b5cd85de927cdc16c73fe3a90abe920da25d",
+        "635a43f4913e333ea36e409ef9570a193c2ef7fd5cfb00405bb6268805a0eef8",
     ),
     "/etc/rc.d/S99nx-boot-default": ("link", "../init.d/nx-boot-default"),
-    "/opt/mu300/bin/mu300-next-boot": (
-        "sha256",
-        "08f3065befaea84b79bbf0227802d8a9a0a86c79ed776137d794c0d681f852b4",
-    ),
 }
 
 RESCUE_EXPECTED = {
@@ -271,8 +267,7 @@ for p in \
   /usr/share/rpcd/acl.d/luci-app-nxboot.json \
   /www/luci-static/resources/view/nxboot/switch.js \
   /etc/init.d/nx-boot-default \
-  /etc/rc.d/S99nx-boot-default \
-  /opt/mu300/bin/mu300-next-boot; do
+  /etc/rc.d/S99nx-boot-default; do
   if [ -L "$p" ]; then
     printf 'LINK %s -> %s\n' "$p" "$(readlink "$p" 2>/dev/null)"
   elif [ -e "$p" ]; then
@@ -305,14 +300,14 @@ say helper_status
 say intent
 cat /etc/e5linux/default-boot 2>&1
 say slot_file
-cat /run/mu300/linux-slot 2>&1
+cat /etc/e5/linux-slot 2>&1
 say misc_dev
-cat /run/mu300/misc-dev 2>&1
+cat /run/e5linux/misc-dev 2>&1
 say links
 readlink /dev/block/by-name/misc 2>&1
 readlink /dev/block/by-name/boot_a 2>&1
 readlink /dev/block/by-name/boot_b 2>&1
-misc=$(sed -n '1p' /run/mu300/misc-dev 2>/dev/null | tr -d '\r\n')
+misc=$(sed -n '1p' /run/e5linux/misc-dev 2>/dev/null | tr -d '\r\n')
 case "$misc" in
   /dev/[A-Za-z0-9._/-]*) ;;
   *) misc=/dev/block/by-name/misc ;;

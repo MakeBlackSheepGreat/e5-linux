@@ -2,8 +2,8 @@
 """Port the reusable NX302J SIPA delegate readiness ABI to linux-lts-e5.
 
 The common devices/common/SIPA fixes already serialize the two
-``sipa_sys_eb`` power paths.  This device hook adds the two facts the old
-MU300 loader needs before it may reach PDP activation:
+``sipa_sys_eb`` power paths.  This device hook adds the two facts a legacy
+userspace loader needs before it may reach PDP activation:
 
 * ``sipa_dele_ready`` reports the real channel status.
 * ``sipa_dele_wait`` waits for OPEN completion, failure, interruption, or the
@@ -320,9 +320,6 @@ READINESS_SOURCE_BLOCKS = (
         "readiness initialization",
     ),
 )
-
-RUNTIME_LOADER = PurePosixPath("opt/mu300/bin/sipa-dele-start")
-RUNTIME_DIALER = PurePosixPath("opt/mu300/bin/mobile-data")
 
 _ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 _ELF_SECTION = struct.Struct("<IIQQQQIIQQ")
@@ -1209,357 +1206,6 @@ def audit_module(
     }
 
 
-_SHELL_FATAL = r"(?:exit|return)[ \t]+(?:[1-9][0-9]*|\$\?)"
-_SHELL_BRACE_CHUNK = r"(?:\$\{[^{}]*\}|[^{}])*?"
-_SHELL_FAIL_ACTION = (
-    r"(?:" + _SHELL_FATAL
-    + r"|\{" + _SHELL_BRACE_CHUNK + _SHELL_FATAL
-    + _SHELL_BRACE_CHUNK + r"\})"
-)
-
-
-def _strip_shell_comments(text: str) -> str:
-    """Remove shell comments without treating # inside words or quotes as one."""
-    output = []
-    index = 0
-    quote = None
-    length = len(text)
-    while index < length:
-        char = text[index]
-        if quote == "'":
-            output.append(char)
-            if char == "'":
-                quote = None
-            index += 1
-            continue
-        if quote == '"':
-            output.append(char)
-            if char == "\\" and index + 1 < length:
-                output.append(text[index + 1])
-                index += 2
-                continue
-            if char == '"':
-                quote = None
-            index += 1
-            continue
-        if char in ("'", '"'):
-            quote = char
-            output.append(char)
-            index += 1
-            continue
-        if char == "\\" and index + 1 < length:
-            output.append(char)
-            output.append(text[index + 1])
-            index += 2
-            continue
-        if char == "#":
-            previous = text[index - 1] if index else "\n"
-            if previous in " \t\r\n;|&()":
-                while index < length and text[index] not in "\r\n":
-                    output.append(" ")
-                    index += 1
-                continue
-        output.append(char)
-        index += 1
-    return "".join(output)
-
-
-def _skip_shell_parameter(text: str, index: int) -> int:
-    """Return the index just after a ${...} expansion."""
-    depth = 1
-    quote = None
-    while index < len(text):
-        char = text[index]
-        if quote == "'":
-            if char == "'":
-                quote = None
-            index += 1
-            continue
-        if quote == '"':
-            if char == "\\" and index + 1 < len(text):
-                index += 2
-                continue
-            if char == '"':
-                quote = None
-            index += 1
-            continue
-        if char in ("'", '"'):
-            quote = char
-            index += 1
-            continue
-        if char == "\\" and index + 1 < len(text):
-            index += 2
-            continue
-        if char == "$" and index + 1 < len(text) and text[index + 1] == "{":
-            depth += 1
-            index += 2
-            continue
-        if char == "}":
-            depth -= 1
-            index += 1
-            if depth == 0:
-                return index
-            continue
-        index += 1
-    return index
-
-
-def _shell_function(code: str, name: str) -> str | None:
-    match = re.search(
-        r"(?m)^[ \t]*(?:function[ \t]+)?" + re.escape(name)
-        + r"[ \t]*\([ \t]*\)[ \t]*\{",
-        code,
-    )
-    if match is None:
-        return None
-    opening = match.end() - 1
-    depth = 1
-    quote = None
-    index = opening + 1
-    while index < len(code):
-        char = code[index]
-        if quote == "'":
-            if char == "'":
-                quote = None
-            index += 1
-            continue
-        if quote == '"':
-            if char == "\\" and index + 1 < len(code):
-                index += 2
-                continue
-            if char == '"':
-                quote = None
-            index += 1
-            continue
-        if char in ("'", '"'):
-            quote = char
-            index += 1
-            continue
-        if char == "\\" and index + 1 < len(code):
-            index += 2
-            continue
-        if char == "$" and index + 1 < len(code) and code[index + 1] == "{":
-            index = _skip_shell_parameter(code, index + 2)
-            continue
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return code[opening + 1:index]
-        index += 1
-    return None
-
-
-def _shell_wait_variables(code: str) -> set[str]:
-    variables = set()
-    for match in re.finditer(
-        r"\bfor[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+in[ \t]+([^;\r\n]+)",
-        code,
-    ):
-        if "sipa_dele_wait" in match.group(2):
-            variables.add(match.group(1))
-    for _ in range(4):
-        before = set(variables)
-        for match in re.finditer(
-            r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)="
-            r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?[ \t]*(?:[;\r\n]|$)",
-            code,
-        ):
-            if match.group(2) in variables:
-                variables.add(match.group(1))
-        if variables == before:
-            break
-    return variables
-
-
-def _shell_state_token(variable: str) -> str:
-    name = re.escape(variable)
-    return r'(?:"\$\{?' + name + r'\}?"|\$\{?' + name + r'\}?)'
-
-
-def _shell_wait_contract(code: str) -> tuple[bool, str | None]:
-    wait_variables = _shell_wait_variables(code)
-    reads = []
-    for match in re.finditer(
-        r"(?P<var>[A-Za-z_][A-Za-z0-9_]*)=\$\([ \t]*cat[ \t]+"
-        r"(?P<arg>[^)\r\n]+?)[ \t]*\)",
-        code,
-    ):
-        argument = match.group("arg")
-        referenced = set(
-            re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", argument)
-        )
-        if (
-            "sipa_dele_wait" not in argument
-            and not referenced.intersection(wait_variables)
-        ):
-            continue
-        tail = code[match.end():]
-        tail_match = re.match(
-            r"[ \t]*\|\|[ \t]*" + _SHELL_FAIL_ACTION, tail
-        )
-        reads.append((match, bool(tail_match)))
-    if not reads:
-        return False, "loader does not read sipa_dele_wait"
-    if any(not fail_closed for _, fail_closed in reads):
-        return False, "loader does not fail closed when sipa_dele_wait fails"
-    read, _ = reads[0]
-    variable = read.group("var")
-    token = _shell_state_token(variable)
-    check = re.search(
-        r"\[[ \t]*" + token + r'[ \t]*=[ \t]*"?1"?[ \t]*\]'
-        r"[ \t]*\|\|[ \t]*" + _SHELL_FAIL_ACTION,
-        code,
-    )
-    if check is None:
-        return False, "loader does not accept only readiness state 1"
-    between = code[read.end():check.start()]
-    if re.search(
-        r"(?m)(?:^|[;\r\n])[ \t]*" + re.escape(variable) + r"=[^=]",
-        between,
-    ):
-        return False, "loader overwrites captured readiness state"
-    return True, None
-
-
-def _shell_call_propagates(code: str, position: int) -> bool:
-    tail = code[position:]
-    if re.match(r"[ \t]*\|\|[ \t]*" + _SHELL_FAIL_ACTION, tail):
-        return True
-    line_end = tail.find("\n")
-    if line_end < 0:
-        line_end = len(tail)
-    remainder = tail[:line_end].strip(" \t\r;")
-    if remainder:
-        return False
-    following = tail[line_end + 1:] if line_end < len(tail) else ""
-    return re.match(
-        r"^[ \t]*(?:exit|return)[ \t]+\$\?[ \t]*(?:[;\r\n]|$)",
-        following,
-    ) is not None
-
-
-def audit_runtime(root: str | os.PathLike[str]) -> dict:
-    """Check the existing MU300 gate, when that runtime is present."""
-    root_path = _root(root)
-    if not root_path.is_dir():
-        raise ValueError("Offline root is not a directory: " + str(root_path))
-    loader_path = _safe_join(root_path, RUNTIME_LOADER)
-    dialer_path = _safe_join(root_path, RUNTIME_DIALER)
-    report = {
-        "root": str(root_path),
-        "loader": str(RUNTIME_LOADER),
-        "dialer": str(RUNTIME_DIALER),
-        "checked": False,
-        "blockers": [],
-    }
-    if not loader_path.exists() and not dialer_path.exists():
-        report["blockers"].append("MU300 SIPA runtime gate is absent")
-        return report
-    if not loader_path.is_file():
-        report["blockers"].append("sipa-dele-start is missing")
-        return report
-    if not dialer_path.is_file():
-        report["blockers"].append("mobile-data is missing")
-        return report
-
-    loader = _strip_shell_comments(loader_path.read_text(encoding="utf-8"))
-    dialer = _strip_shell_comments(dialer_path.read_text(encoding="utf-8"))
-
-    if re.search(r"(?<![A-Za-z0-9_])dmesg(?![A-Za-z0-9_])", loader):
-        report["blockers"].append("loader still uses a dmesg readiness heuristic")
-    if "AT+SPACTCARD=$MU300_SIM_SLOT;+CGATT?" not in loader:
-        report["blockers"].append("loader does not scope CGATT to the selected SIM")
-    wait_ok, wait_problem = _shell_wait_contract(loader)
-    if not wait_ok and wait_problem not in report["blockers"]:
-        report["blockers"].append(wait_problem)
-
-    insmods = list(
-        re.finditer(r"(?<![A-Za-z0-9_-])insmod(?![A-Za-z0-9_-])", loader)
-    )
-    if insmods:
-        readiness_functions = []
-        for match in re.finditer(
-            r"(?m)^[ \t]*(?:function[ \t]+)?"
-            r"([A-Za-z_][A-Za-z0-9_]*)[ \t]*\([ \t]*\)[ \t]*\{",
-            loader,
-        ):
-            name = match.group(1)
-            body = _shell_function(loader, name)
-            if body is not None and _shell_wait_contract(body)[0]:
-                readiness_functions.append(name)
-        if not readiness_functions:
-            report["blockers"].append(
-                "loader does not verify readiness after insmod"
-            )
-        else:
-            names = "|".join(re.escape(name) for name in readiness_functions)
-            calls = list(
-                re.finditer(
-                    r"(?m)^[ \t]*(?:" + names
-                    + r")(?=[ \t;\r\n]|$)",
-                    loader,
-                )
-            )
-            if any(
-                not _shell_call_propagates(loader, call.end())
-                for call in calls
-            ):
-                report["blockers"].append(
-                    "loader does not propagate readiness failure"
-                )
-            for insmod in insmods:
-                if not any(call.start() > insmod.end() for call in calls):
-                    report["blockers"].append(
-                        "loader does not verify readiness after insmod"
-                    )
-                    break
-
-    up_locked = _shell_function(dialer, "up_locked")
-    activation_pattern = re.compile(r"AT\+CGACT=1(?!\d)")
-    if up_locked is None:
-        report["blockers"].append("mobile-data gate is missing or not before CGACT")
-    else:
-        outside = dialer.replace(up_locked, "", 1)
-        if activation_pattern.search(outside):
-            report["blockers"].append(
-                "mobile-data activates a PDP outside gated up_locked"
-            )
-        gate_match = re.search(
-            r"(?m)^[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=(?:"
-            r'"[^"]*"|\'[^\']*\'|[^\s;|&]+)[ \t]+)*(?:\S*/)?'
-            r"sipa-dele-start(?=[ \t\r\n]|$)[^\r\n]*?\|\|[ \t]*"
-            + _SHELL_FAIL_ACTION,
-            up_locked,
-        )
-        if gate_match is None:
-            gate_match = re.search(
-                r"(?m)^[ \t]*if[ \t]+![ \t]*(?:"
-                r"[A-Za-z_][A-Za-z0-9_]*=[^ \t\r\n]+[ \t]+)*"
-                r"(?:\S*/)?sipa-dele-start(?=[ \t\r\n;]|$)[^\r\n;]*"
-                r"(?:;[ \t]*then|\r?\n[ \t]*then)\b[^\n]*?"
-                + _SHELL_FATAL + r".*?\bfi\b",
-                up_locked,
-                re.DOTALL,
-            )
-        activations = list(activation_pattern.finditer(up_locked))
-        if gate_match is None:
-            report["blockers"].append(
-                "mobile-data gate is missing or not before CGACT"
-            )
-        elif not activations:
-            report["blockers"].append(
-                "mobile-data gate is missing or not before CGACT"
-            )
-        elif any(match.start() < gate_match.start() for match in activations):
-            report["blockers"].append(
-                "mobile-data gate is missing or not before CGACT"
-            )
-    report["checked"] = True
-    report["ready"] = not report["blockers"]
-    return report
-
 
 def _json(value: object) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
@@ -1575,15 +1221,11 @@ def main(argv: list[str] | None = None) -> int:
     audit_parser = sub.add_parser("audit", help="audit delegate source")
     audit_parser.add_argument("kernel", type=Path)
     audit_parser.add_argument("--module", type=Path)
-    audit_parser.add_argument("--root", type=Path)
     audit_parser.add_argument("--release")
 
     module_parser = sub.add_parser("module", help="audit a compiled sipa-dele.ko")
     module_parser.add_argument("module", type=Path)
     module_parser.add_argument("--release")
-
-    runtime_parser = sub.add_parser("runtime", help="audit an offline MU300 root")
-    runtime_parser.add_argument("root", type=Path)
 
     args = parser.parse_args(argv)
     try:
@@ -1593,25 +1235,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "module":
             _json(audit_module(args.module, release=args.release))
             return 0
-        if args.command == "runtime":
-            report = audit_runtime(args.root)
-            _json(report)
-            return 0 if report.get("ready") else 1
-
         report = audit_source(args.kernel)
         reports = {"source": report}
         if args.module is not None:
             reports["module"] = audit_module(
                 args.module, release=args.release
             )
-        if args.root is not None:
-            reports["runtime"] = audit_runtime(args.root)
         _json(reports)
         ok = report["ready"]
         if args.module is not None:
             ok = ok and reports["module"]["readiness_abi"]
-        if args.root is not None:
-            ok = ok and bool(reports["runtime"].get("ready"))
         return 0 if ok else 1
     except (OSError, ValueError) as exc:
         print("sipa-lts: " + str(exc), file=sys.stderr)

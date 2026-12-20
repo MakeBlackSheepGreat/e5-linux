@@ -110,7 +110,7 @@ def _validate_launcher(text: str) -> None:
         "runpy.run_path(BASE + '/daemon.py', run_name='__main__')",
     ):
         _need(text, needle, relative)
-    for forbidden in ('btattach', 'mu300-bt-init', 'unisoc-bt-transport', 'hci0'):
+    for forbidden in ('btattach', 'unisoc-bt-transport', 'hci0'):
         if forbidden in text:
             raise RepairError(
                 'Upstream launcher unexpectedly owns controller transport: ' + forbidden
@@ -147,7 +147,7 @@ def _validate_init(text: str) -> None:
     ):
         _need(text, needle, relative)
     for forbidden in (
-        'btattach', 'mu300-bt-init', 'unisoc-bt-transport', 'modprobe',
+        'btattach', 'unisoc-bt-transport', 'modprobe',
         'rmmod', 'hciconfig', 'bluetoothctl', 'rfkill',
     ):
         if forbidden in text:

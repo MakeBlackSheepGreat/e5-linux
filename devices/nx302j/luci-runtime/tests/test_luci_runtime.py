@@ -31,10 +31,11 @@ from luci_contract import (
     EXPECTED_PAGE_GROUPS,
     build_contract,
     contract_document,
+    digest_bytes,
     find_e5_root,
 )
 from luci_deploy import apply_plan, build_plan, safe_destination
-from luci_adapt import NV_SAFE_PAGE, SOUNDS_SAFE_PAGE
+from luci_adapt import NV_SAFE_PAGE
 
 
 class RuntimeContractTests(unittest.TestCase):
@@ -401,22 +402,14 @@ class SafeViewTests(unittest.TestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("node is not installed")
-        for page, filename in (
-            (NV_SAFE_PAGE, "nv-readonly.js"),
-            (SOUNDS_SAFE_PAGE, "sounds.js"),
-        ):
-            source = (
-                luci_adapt.ASSET_ROOT
-                / "mu300"
-                / filename
-            )
-            checked = subprocess.run(
-                [node, "--check", str(source)],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            self.assertEqual(0, checked.returncode, checked.stderr or checked.stdout)
+        source = luci_adapt.ASSET_ROOT / "mu300" / "nv-readonly.js"
+        checked = subprocess.run(
+            [node, "--check", str(source)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(0, checked.returncode, checked.stderr or checked.stdout)
         completed = subprocess.run(
             [node, str(TOOLS / "tests" / "contract_safe_views.js")],
             capture_output=True,
@@ -430,7 +423,6 @@ class SafeViewTests(unittest.TestCase):
 
     def test_safe_views_declare_only_status_rpc(self) -> None:
         nv = NV_SAFE_PAGE.view_bytes.decode("utf-8")
-        sounds = SOUNDS_SAFE_PAGE.view_bytes.decode("utf-8")
         self.assertEqual(1, nv.count("rpc.declare"))
         self.assertIn("object: 'e5-nv'", nv)
         self.assertIn("method: 'status'", nv)
@@ -444,22 +436,12 @@ class SafeViewTests(unittest.TestCase):
             "cgi-bin",
         ):
             self.assertNotIn(forbidden, nv)
-        self.assertEqual(1, sounds.count("rpc.declare"))
-        self.assertIn("object: 'e5-sounds'", sounds)
-        self.assertIn("method: 'status'", sounds)
-        for forbidden in (
-            "method: 'configure'",
-            "method: 'upload'",
-            "method: 'finish'",
-            "method: 'reset'",
-            "method: 'preview'",
-            "method: 'stop'",
-        ):
-            self.assertNotIn(forbidden, sounds)
-        for page in (NV_SAFE_PAGE, SOUNDS_SAFE_PAGE):
-            role = page.acl_document[page.role]
-            self.assertEqual(["status"], role["read"]["ubus"][page.object_name])
-            self.assertEqual({}, role["write"])
+        role = NV_SAFE_PAGE.acl_document[NV_SAFE_PAGE.role]
+        self.assertEqual(
+            ["status"],
+            role["read"]["ubus"][NV_SAFE_PAGE.object_name],
+        )
+        self.assertEqual({}, role["write"])
 
 
 class MergeTests(unittest.TestCase):
@@ -565,25 +547,41 @@ class DeploymentTests(unittest.TestCase):
                 / "www/luci-static/resources/view/mu300/nv.js"
             ).read_bytes(),
         )
+        sounds_page = self.contract.page_by_route("admin/modem/sounds")
         self.assertEqual(
-            SOUNDS_SAFE_PAGE.view_bytes,
+            sounds_page.view_file.data,
             (
                 self.root
                 / "www/luci-static/resources/view/mu300/sounds.js"
             ).read_bytes(),
         )
-        for relative, safe_page in (
-            ("usr/share/rpcd/acl.d/e5-nv.json", NV_SAFE_PAGE),
-            ("usr/share/rpcd/acl.d/e5-sounds.json", SOUNDS_SAFE_PAGE),
-        ):
-            document = json.loads(
-                (self.root / relative).read_text(encoding="utf-8")
-            )
-            self.assertEqual(
-                safe_page.acl_document[safe_page.role],
-                document[safe_page.role],
-            )
-            self.assertEqual({}, document[safe_page.role]["write"])
+        nv_acl = json.loads(
+            (
+                self.root / "usr/share/rpcd/acl.d/e5-nv.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            NV_SAFE_PAGE.acl_document[NV_SAFE_PAGE.role],
+            nv_acl[NV_SAFE_PAGE.role],
+        )
+        self.assertEqual({}, nv_acl[NV_SAFE_PAGE.role]["write"])
+        sounds_acl = json.loads(
+            (
+                self.root / "usr/share/rpcd/acl.d/e5-sounds.json"
+            ).read_text(encoding="utf-8")
+        )
+        expected_sounds_acl = next(
+            acl.roles["e5-sounds"]
+            for acl in self.contract.acls
+            if "e5-sounds" in acl.roles
+        )
+        self.assertTrue(
+            deep_contains(sounds_acl["e5-sounds"], expected_sounds_acl)
+        )
+        self.assertIn(
+            "configure",
+            sounds_acl["e5-sounds"]["write"]["ubus"]["e5-sounds"],
+        )
         self.assertTrue(
             (
                 self.root
@@ -748,35 +746,42 @@ class DeploymentTests(unittest.TestCase):
             skipped,
         )
 
-    def test_plan_creates_safe_nv_sounds_and_skips_unsafe_boot(self) -> None:
+    def test_plan_creates_safe_nv_public_sounds_and_skips_unsafe_boot(self) -> None:
         actions = {action.path: action for action in build_plan(self.contract, self.root)}
         self.assertEqual("create", actions[NV_SAFE_PAGE.view_target].action)
         self.assertEqual(NV_SAFE_PAGE.view_bytes, actions[NV_SAFE_PAGE.view_target].data)
-        self.assertEqual("create", actions[SOUNDS_SAFE_PAGE.view_target].action)
+        sounds_page = self.contract.page_by_route("admin/modem/sounds")
+        self.assertEqual("create", actions[sounds_page.view_file.path].action)
         self.assertEqual(
-            SOUNDS_SAFE_PAGE.view_bytes,
-            actions[SOUNDS_SAFE_PAGE.view_target].data,
+            sounds_page.view_file.data,
+            actions[sounds_page.view_file.path].data,
         )
         self.assertEqual("skip", actions["www/luci-static/resources/view/mu300/boot.js"].action)
         self.assertEqual(
             "skip",
             actions["www/luci-static/resources/mu300/boot-controls.js"].action,
         )
-        for safe_page in (NV_SAFE_PAGE, SOUNDS_SAFE_PAGE):
-            action = actions[safe_page.acl_target]
-            self.assertEqual("create", action.action)
-            document = json.loads(action.data)
-            self.assertEqual(
-                safe_page.acl_document[safe_page.role],
-                document[safe_page.role],
-            )
+        nv_acl = actions[NV_SAFE_PAGE.acl_target]
+        self.assertEqual("create", nv_acl.action)
+        nv_document = json.loads(nv_acl.data)
+        self.assertEqual(
+            NV_SAFE_PAGE.acl_document[NV_SAFE_PAGE.role],
+            nv_document[NV_SAFE_PAGE.role],
+        )
+        sounds_acl = actions["usr/share/rpcd/acl.d/e5-sounds.json"]
+        self.assertEqual("create", sounds_acl.action)
+        sounds_document = json.loads(sounds_acl.data)
+        self.assertIn(
+            "configure",
+            sounds_document["e5-sounds"]["write"]["ubus"]["e5-sounds"],
+        )
         plan = luci_deploy.plan_document(self.contract, self.root)
         self.assertEqual(
             "admin/system/android",
             plan["excluded_routes"][0]["route"],
         )
 
-    def test_known_upstream_nv_sound_views_and_acls_are_replaced(self) -> None:
+    def test_known_upstream_nv_is_replaced_and_public_sounds_is_preserved(self) -> None:
         nv_page = self.contract.page_by_route("admin/modem/nv")
         sounds_page = self.contract.page_by_route("admin/modem/sounds")
         nv_view = self.put(nv_page.view_file.path, nv_page.view_file.data)
@@ -790,42 +795,101 @@ class DeploymentTests(unittest.TestCase):
             NV_SAFE_PAGE.acl_target, acl_files[NV_SAFE_PAGE.acl_target]
         )
         sounds_acl = self.put(
-            SOUNDS_SAFE_PAGE.acl_target,
-            acl_files[SOUNDS_SAFE_PAGE.acl_target],
+            "usr/share/rpcd/acl.d/e5-sounds.json",
+            acl_files["usr/share/rpcd/acl.d/e5-sounds.json"],
         )
         actions = {action.path: action for action in build_plan(self.contract, self.root)}
         self.assertEqual("replace", actions[nv_page.view_file.path].action)
-        self.assertEqual("replace", actions[sounds_page.view_file.path].action)
         self.assertEqual("replace_acl", actions[NV_SAFE_PAGE.acl_target].action)
-        self.assertEqual(
-            "replace_acl", actions[SOUNDS_SAFE_PAGE.acl_target].action
-        )
+        self.assertNotIn(sounds_page.view_file.path, actions)
+        self.assertNotIn("usr/share/rpcd/acl.d/e5-sounds.json", actions)
         result = apply_plan(
             self.root, list(actions.values()), require_marker=True
         )
         self.assertTrue(result["applied"])
         self.assertEqual(NV_SAFE_PAGE.view_bytes, nv_view.read_bytes())
-        self.assertEqual(SOUNDS_SAFE_PAGE.view_bytes, sounds_view.read_bytes())
-        for path, safe_page in (
-            (NV_SAFE_PAGE.acl_target, NV_SAFE_PAGE),
-            (SOUNDS_SAFE_PAGE.acl_target, SOUNDS_SAFE_PAGE),
+        self.assertEqual(sounds_page.view_file.data, sounds_view.read_bytes())
+        nv_document = json.loads(nv_acl.read_text(encoding="utf-8"))
+        self.assertEqual({}, nv_document[NV_SAFE_PAGE.role]["write"])
+        self.assertEqual(
+            ["status"],
+            nv_document[NV_SAFE_PAGE.role]["read"]["ubus"][
+                NV_SAFE_PAGE.object_name
+            ],
+        )
+        public_sounds = json.loads(sounds_acl.read_text(encoding="utf-8"))
+        self.assertIn(
+            "configure",
+            public_sounds["e5-sounds"]["write"]["ubus"]["e5-sounds"],
+        )
+
+    def test_retired_nx_sounds_stub_is_replaced_and_acl_is_upgraded(self) -> None:
+        sounds_page = self.contract.page_by_route("admin/modem/sounds")
+        retired = b"retired NX sounds compatibility stub\n"
+        self.put(sounds_page.view_file.path, retired)
+        self.put(
+            "usr/share/rpcd/acl.d/e5-sounds.json",
+            json.dumps(
+                {
+                    "e5-sounds": {
+                        "read": {"ubus": {"e5-sounds": ["status"]}},
+                        "write": {},
+                    }
+                }
+            ).encode("utf-8"),
+        )
+        with mock.patch.dict(
+            luci_deploy.RETIRED_NX_VIEW_HASHES,
+            {
+                sounds_page.view_file.path: frozenset(
+                    {digest_bytes(retired)}
+                )
+            },
+            clear=False,
         ):
-            document = json.loads((self.root / path).read_text(encoding="utf-8"))
-            self.assertEqual({}, document[safe_page.role]["write"])
-            self.assertEqual(
-                ["status"],
-                document[safe_page.role]["read"]["ubus"][safe_page.object_name],
-            )
+            actions = {
+                action.path: action
+                for action in build_plan(self.contract, self.root)
+            }
+        self.assertEqual("replace", actions[sounds_page.view_file.path].action)
+        self.assertEqual(
+            sounds_page.view_file.data,
+            actions[sounds_page.view_file.path].data,
+        )
+        self.assertEqual(
+            "merge_acl",
+            actions["usr/share/rpcd/acl.d/e5-sounds.json"].action,
+        )
+        result = apply_plan(
+            self.root,
+            list(actions.values()),
+            require_marker=True,
+        )
+        self.assertTrue(result["applied"])
+        self.assertEqual(
+            sounds_page.view_file.data,
+            (self.root / sounds_page.view_file.path).read_bytes(),
+        )
+        acl = json.loads(
+            (
+                self.root / "usr/share/rpcd/acl.d/e5-sounds.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            "configure",
+            acl["e5-sounds"]["write"]["ubus"]["e5-sounds"],
+        )
 
     def test_divergent_safe_page_view_blocks_apply_without_writes(self) -> None:
-        custom = self.put(SOUNDS_SAFE_PAGE.view_target, b"custom sounds view\n")
+        custom = self.put(NV_SAFE_PAGE.view_target, b"custom nv view\n")
         actions = build_plan(self.contract, self.root)
         blocked = [action for action in actions if action.action == "block"]
-        self.assertEqual([SOUNDS_SAFE_PAGE.view_target], [item.path for item in blocked])
+        self.assertEqual([NV_SAFE_PAGE.view_target], [item.path for item in blocked])
         result = apply_plan(self.root, actions, require_marker=True)
         self.assertFalse(result["applied"])
-        self.assertEqual(b"custom sounds view\n", custom.read_bytes())
-        self.assertFalse((self.root / NV_SAFE_PAGE.view_target).exists())
+        self.assertEqual(b"custom nv view\n", custom.read_bytes())
+        sounds_page = self.contract.page_by_route("admin/modem/sounds")
+        self.assertFalse((self.root / sounds_page.view_file.path).exists())
 
     def test_safe_adaptations_are_recognized_after_apply(self) -> None:
         apply_plan(
@@ -841,14 +905,14 @@ class DeploymentTests(unittest.TestCase):
         sounds = pages["admin/modem/sounds"]
         self.assertEqual("safe_read_only", nv["status"])
         self.assertEqual("read_only", nv["acl_status"])
-        self.assertEqual("safe_unavailable", sounds["status"])
-        self.assertEqual("read_only", sounds["acl_status"])
+        self.assertEqual("exact", sounds["status"])
+        self.assertEqual("exact", sounds["acl_status"])
         sounds_acl_check = next(
             check
             for check in document["runtime_verification"]["checks"]
             if check["kind"] == "acl" and check["id"] == "e5-sounds"
         )
-        self.assertFalse(sounds_acl_check["expected_write"])
+        self.assertTrue(sounds_acl_check["expected_write"])
         for route in (
             "admin/services/e5-infoscreen/settings",
             "admin/services/e5-infoscreen/navigation",

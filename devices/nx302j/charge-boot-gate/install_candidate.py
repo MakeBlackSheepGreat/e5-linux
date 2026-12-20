@@ -181,13 +181,11 @@ def _bitmap_has_linux_word(text: str, bit: int) -> bool:
 def preflight(root: Path) -> dict[str, Any]:
     if not root.is_dir():
         raise InstallError(f"target root is unavailable: {root}")
-    markers = []
-    for relative in ("run/mu300/device", "etc/e5/device-profile"):
-        value = _read_text(root, relative)
-        if value is not None:
-            markers.append((relative, value.strip()))
-    if not markers or any(value != PROFILE for _, value in markers):
-        raise InstallError(f"target is not {PROFILE}: {markers}")
+    relative = "etc/e5/device-profile"
+    value = _read_text(root, relative)
+    if value is None or value.strip() != PROFILE:
+        raise InstallError(f"target is not {PROFILE}: {relative}={value!r}")
+    markers = [(relative, value.strip())]
     bootargs = None
     for relative in BOOTARGS_CANDIDATES:
         bootargs = _read_text(root, relative)

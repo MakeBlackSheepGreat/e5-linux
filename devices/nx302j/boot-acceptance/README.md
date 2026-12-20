@@ -71,11 +71,11 @@ Wi-Fi 源地址会在只有一个独立 Wi-Fi 适配器匹配时自动选择。�
 | `ubus call nxboot status '{}'` | `ok=1`、`default=openwrt`、`next_boot=openwrt`、`linux_successful=false`、`android_b_preserved=true`、`pending_android_once=false`、`reboot_scheduled=false` | 与 helper `status --json` 一致 |
 | helper 独立调用 | 主快照后再次执行 `nx-next-boot status --json` | 返回有效 JSON，关键合同一致 |
 | 控制块 `misc[0x800:0x820]` | `5f61000042434142010200002f001e000000000000000000000000001c4994eb` | BCAB、CRC 有效，后缀 `_a`，A=`2f`（successful=0 tries=2 priority=15），B=`1e`（successful=0 tries=1 priority=14） |
-| 运行槽与设备 | `/run/mu300/linux-slot=a`，`/run/mu300/misc-dev=/dev/sda3`，`misc -> /dev/sda3`，`boot_a -> /dev/sda39`，`boot_b -> /dev/sda40` | Linux A 运行，Android B 保留 |
+| 运行槽与设备 | `/etc/e5/linux-slot=a`，`/run/e5linux/misc-dev=/dev/sda3`，`misc -> /dev/sda3`，`boot_a -> /dev/sda39`，`boot_b -> /dev/sda40` | Linux A 运行，Android B 保留 |
 | `boot_a` 前 48 MiB | `c8c6eb2d57d94145ca92aa9039aca6bc59c6deb8d873bc023925dd503c7a08cd` | 与本地候选基线一致 |
 | `boot_b` 前 48 MiB | `60340ff170c3379bfd23d93efe140e9057fe149097f686d915a5897ceff403ea` | 与 `backup/nx-c13v3-session6-1217/boot_b.bin` 相同 |
 | 控制页 SHA256 | `69581cb07708497c674e4ab9c5e5e90a3eb6e482c76e27342a68faadcbc40bc1` | 与本地备份页仅替换 `0x800..0x81f` 后的摘要一致 |
-| 已部署启动文件 | helper、`nxboot.uc`、`boot-default.uc`、rpcd、菜单、ACL、LuCI 视图、S99 服务、相对链接和拒绝 stub 共 10 项 | 全部等于 `boot-compat/README.md` 审阅摘要 |
+| 已部署启动文件 | helper、`nxboot.uc`、`boot-default.uc`、rpcd、菜单、ACL、LuCI 视图、S99 服务和相对链接共 9 项 | 全部等于 `boot-compat/README.md` 审阅摘要 |
 | Wi-Fi 备用管理 | 主机 WLAN `192.168.77.227` 绑定源地址 SSH 到 `192.168.77.1` 成功 | 返回同一 boot ID；这是当前已验证的独立管理通道 |
 | 串口候选 | 主机 `COM9`，`USB\VID_0525&PID_A4A1&MI_02` | 设备存在；本轮未主动写入串口探针 |
 | 180 秒健康门禁运行态 | `/run/.trial-guard/run` 存在，内容仍是旧式 `sleep 180` 后直接 `reboot -f`；无存活守卫进程，缺 `health-ok` 和当前 `boot-id` | 不能计入已生效的自动健康门禁证据 |

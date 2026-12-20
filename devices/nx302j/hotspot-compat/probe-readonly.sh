@@ -1,8 +1,7 @@
 #!/bin/sh
-# NX302J_HOTSPOT_COMPAT_V1 read-only Linux evidence probe.
+# NX302J standard UCI/netifd hotspot read-only evidence probe.
 # Run only from a real Linux session when its serial/network endpoint is known.
-# It never writes files, calls services, requests the Wi-Fi passphrase, or reads
-# /run/mu300-hostapd.conf or /etc/mu300/hotspot.conf.
+# It never writes files, calls services, or requests the Wi-Fi passphrase.
 
 set -u
 
@@ -56,7 +55,7 @@ ubus call network.wireless status 2>&1 | redact_json
 
 section hotspot-owner-and-files
 pidof hostapd 2>/dev/null || true
-ls -ld /etc/init.d/nx302j-wlan0 /run/mu300-hostapd.conf /etc/mu300/hotspot.conf 2>&1 || true
+ls -ld /etc/config/wireless /etc/init.d/network 2>&1 || true
 if command -v iw >/dev/null 2>&1; then
     iw dev wlan0 info 2>&1 || true
 fi

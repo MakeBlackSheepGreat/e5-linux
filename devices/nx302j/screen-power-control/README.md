@@ -1,8 +1,7 @@
 # NX302J 屏幕“充电·插电自动启动”后端适配
 
 本目录只提供屏幕设置项的后端增量，复用原生 `e5-charge` RPC 与启动门控
-`/etc/rc.d/S08nx-charge-mode`。`mu300-charge` 仅作为外部对象名兼容别名，
-本模块默认只查询和写入 `e5-charge`。
+`/etc/rc.d/S08nx-charge-mode`。本模块只查询和写入唯一的 `e5-charge` 对象。
 
 ## 合同
 
@@ -130,7 +129,7 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/screen-power-c
 | RPC 阈值 | `70/80` |
 | 电池 | `92%`，`Not charging`，`stopped=true`，原因 `limit` |
 
-`e5-charge.get` 与兼容对象 `mu300-charge.get` 返回一致。该只读检查没有执行写入、
+`e5-charge.get` 是唯一充电 RPC 入口。该只读检查没有执行写入、
 重启或服务重载。
 
 ## 剩余风险

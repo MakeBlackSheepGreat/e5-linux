@@ -42,7 +42,7 @@ SCREEN_MARKER = 'NX302J_SCREEN_USB_ROLE_SETTINGS_V1'
 
 KNOWN_DEVICE_USB = {
     '8e8387715466f49e52352e8d9c417836d997574a94836649d8e61a3a2849b8e8':
-        'nx302j-deployed-mu300-shell',
+        'nx302j-deployed-device-usb',
     'b227f60d44982029510db9868a0ce558b58a6535f0ccfec30f53a180e3178b75':
         'e5-t551m-python',
 }

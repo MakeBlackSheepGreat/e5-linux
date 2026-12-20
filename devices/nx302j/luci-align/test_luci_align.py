@@ -70,7 +70,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertTrue(actual)
 
     def test_output_count_and_exact_sorted_paths(self):
-        self.assertEqual(len(self.outputs), 18)
+        self.assertEqual(len(self.outputs), 19)
         self.assertEqual(self.symlinks, {"etc/rc.d/S99nx-boot-default": "../init.d/nx-boot-default"})
         expected = {
             "etc/init.d/nx-boot-default",
@@ -80,6 +80,7 @@ class SourceContractTests(unittest.TestCase):
             "usr/libexec/rpcd/e5-cpu",
             "usr/libexec/rpcd/e5-nv",
             "usr/libexec/rpcd/nxboot",
+            "usr/libexec/unisoc-modem/cpu-control",
             "usr/share/luci/menu.d/e5-cpu.json",
             "usr/share/luci/menu.d/e5-nv.json",
             "usr/share/luci/menu.d/luci-app-nxboot.json",
@@ -133,7 +134,11 @@ class SourceContractTests(unittest.TestCase):
     def test_cpu_outputs_and_minimal_acl(self):
         expected = {
             "usr/libexec/rpcd/e5-cpu": (
-                "ab893f831bc1bb53fd64d06b477e3d6b1ac483489eef85b4696cc024209ad565",
+                "f9df61313aa58b6ef3659f1c0e2a0fcd354a170fe7290451153a9ae1ca52ed04",
+                0o755,
+            ),
+            "usr/libexec/unisoc-modem/cpu-control": (
+                "26e0ea264c1829c7a7c2fabe846e9dc6e03f6f6c4ebc74f847c83141e9bf86a3",
                 0o755,
             ),
             "www/luci-static/resources/view/mu300/cpu.js": (
@@ -163,9 +168,21 @@ class SourceContractTests(unittest.TestCase):
         self.assertEqual(menu["admin/modem/cpu"]["action"], {"type": "view", "path": "mu300/cpu"})
         self.assertEqual(menu["admin/modem/cpu"]["depends"], {"acl": ["e5-cpu"]})
         helper = self.outputs["usr/libexec/rpcd/e5-cpu"][0]
-        self.assertTrue(helper.startswith(b"#!/usr/bin/python3\n"))
+        self.assertEqual(helper, git_blob("root/usr/libexec/rpcd/e5-cpu"))
+        self.assertTrue(helper.startswith(b"#!/bin/sh\n"))
+        self.assertNotIn(b"mu300dash", helper)
+        self.assertIn(b"cpu-control", helper)
+        backend = self.outputs["usr/libexec/unisoc-modem/cpu-control"][0]
+        self.assertEqual(
+            backend,
+            git_blob("root/usr/libexec/unisoc-modem/cpu-control"),
+        )
         self.assertNotIn(b"etc/init.d/e5-cpu", helper[:256])
         self.assertNotIn("etc/init.d/e5-cpu", self.outputs)
+        self.assertIn(
+            "ab893f831bc1bb53fd64d06b477e3d6b1ac483489eef85b4696cc024209ad565",
+            align.ALLOWED_EXISTING["usr/libexec/rpcd/e5-cpu"],
+        )
 
     def test_cpu_view_is_exact_pinned_git_blob_not_dirty_worktree(self):
         raw = git_blob("htdocs/luci-static/resources/view/mu300/cpu.js")
@@ -358,10 +375,10 @@ class RootStageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(directory)
             report = align.stage(root)
-            self.assertEqual(report["files"], 18)
+            self.assertEqual(report["files"], 19)
             self.assertEqual(report["symlinks"], 1)
-            self.assertEqual(report["entries"], 19)
-            self.assertEqual(len(report["changed"]), 19)
+            self.assertEqual(report["entries"], 20)
+            self.assertEqual(len(report["changed"]), 20)
             outputs, symlinks = align.build_outputs()
             for target, (data, _mode) in outputs.items():
                 self.assertEqual((root / target).read_bytes(), data, target)
@@ -422,16 +439,19 @@ class RootStageTests(unittest.TestCase):
                 "usr/share/rpcd/acl.d/e5-nv.json",
                 "www/luci-static/resources/view/mu300/nv.js",
                 "www/luci-static/resources/view/mu300/forward.js",
-                "usr/libexec/rpcd/e5-cpu",
             ):
                 self.assertEqual((root / target).read_bytes(), outputs[target][0])
             for target in (
                 "usr/share/rpcd/acl.d/e5-nv.json",
                 "www/luci-static/resources/view/mu300/nv.js",
                 "www/luci-static/resources/view/mu300/forward.js",
-                "usr/libexec/rpcd/e5-cpu",
             ):
                 self.assertIn(target, report["changed"])
+            self.assertEqual(
+                (root / "usr/libexec/rpcd/e5-cpu").read_bytes(),
+                outputs["usr/libexec/rpcd/e5-cpu"][0],
+            )
+            self.assertNotIn("usr/libexec/rpcd/e5-cpu", report["changed"])
             acl = json.loads((root / "usr/share/rpcd/acl.d/e5-nv.json").read_bytes())
             self.assertEqual(acl["e5-nv"]["write"], {})
 
@@ -458,7 +478,6 @@ class RootStageTests(unittest.TestCase):
                 "www/luci-static/resources/view/mu300/traffic.js",
                 "www/luci-static/resources/view/mu300/sounds.js",
                 "usr/share/rpcd/acl.d/luci-app-mu300.json",
-                "usr/libexec/unisoc-modem/cpu-control",
                 "usr/share/luci/menu.d/luci-app-mu300.json",
                 "etc/e5-sounds.json",
                 "etc/bluetooth/main.conf",
@@ -526,7 +545,7 @@ class ArchiveTests(unittest.TestCase):
             r2 = align.stage_archive(second)
             self.assertEqual(first.read_bytes(), second.read_bytes())
             self.assertEqual(r1["sha256"], r2["sha256"])
-            self.assertEqual(r1["files"], 18)
+            self.assertEqual(r1["files"], 19)
             self.assertEqual(r1["symlinks"], 1)
             raw = first.read_bytes()
             self.assertEqual(raw[4:8], b"\x00\x00\x00\x00")
@@ -535,7 +554,7 @@ class ArchiveTests(unittest.TestCase):
                 members = archive.getmembers()
                 names = [member.name for member in members]
                 self.assertEqual(names, sorted(names))
-                self.assertEqual(len(members), 19)
+                self.assertEqual(len(members), 20)
                 for member in members:
                     self.assertEqual(member.mtime, 0)
                     self.assertEqual(member.uid, 0)
@@ -552,6 +571,10 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual(by_name["usr/libexec/rpcd/e5-cpu"].mode, 0o755)
                 self.assertEqual(by_name["usr/libexec/rpcd/e5-nv"].mode, 0o755)
                 self.assertEqual(
+                    by_name["usr/libexec/unisoc-modem/cpu-control"].mode,
+                    0o755,
+                )
+                self.assertEqual(
                     by_name["www/luci-static/resources/view/mu300/cpu.js"].mode,
                     0o644,
                 )
@@ -567,7 +590,7 @@ class ArchiveTests(unittest.TestCase):
                     capture_output=True,
                     text=True,
                 )
-                self.assertIn("files=18 symlinks=1", completed.stdout)
+                self.assertIn("files=19 symlinks=1", completed.stdout)
             self.assertEqual(archives[0].read_bytes(), archives[1].read_bytes())
             root = make_root(str(base / "root"))
             staged = subprocess.run(
@@ -576,7 +599,7 @@ class ArchiveTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
-            self.assertIn("changed=19", staged.stdout)
+            self.assertIn("changed=20", staged.stdout)
             checked = subprocess.run(
                 [sys.executable, "-B", "-X", "utf8", str(STAGE_FILE), "--root", str(root), "--check"],
                 check=True,

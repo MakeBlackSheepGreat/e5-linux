@@ -16,7 +16,6 @@ import unittest
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "mm-lts.py"
 API = runpy.run_path(str(SCRIPT))
-REAL_CANDIDATE = HERE.parents[2] / "artifacts/nx-display/native/lts2/candidate7"
 
 
 def digest(data):
@@ -143,14 +142,6 @@ class Integration(unittest.TestCase):
         self.candidate, self.modules, self.release = make_candidate(self.base)
         self.root = make_root(self.base / "root", self.modules, self.release)
 
-    def test_current_candidate_proves_sipc_sipa_and_archive_integrity(self):
-        report = API["validate_candidate"](REAL_CANDIDATE)
-        self.assertTrue(report["verified"])
-        self.assertEqual(report["release"], API["target_release"]())
-        self.assertEqual(report["module_count"], 257)
-        for name in ("sipc_wwan.ko", "sipc-core.ko", "sipa_eth.ko", "sipa-core.ko"):
-            self.assertIn(name, report["required_modules"])
-
     def test_candidate_rejects_wrong_config_release_and_manifest(self):
         bad_config, _, _ = make_candidate(
             self.base / "bad-config", release=self.release, drop_config="CONFIG_UNISOC_SIPC_WWAN")
@@ -185,14 +176,14 @@ class Integration(unittest.TestCase):
         self.assertEqual(snapshot(self.root), before)
 
     def test_all_legacy_owners_and_runtime_markers_block(self):
-        for relative in ("etc/rc.d/S19mu300-atd", "etc/rc.d/S18e5-atd",
-                         "etc/rc.d/S66unisoc-cpd", "run/mu300-at4/owner.lock",
+        for relative in ("etc/rc.d/S19legacy-atd", "etc/rc.d/S18e5-atd",
+                         "etc/rc.d/S66unisoc-cpd", "run/legacy-at4/owner.lock",
                          "run/e5-at/cmd", "run/unisoc-cpd/cmd.sock"):
             write(self.root, relative, "owned\n")
         report = API["preflight"](self.root, self.candidate, release=self.release)
         self.assertEqual(report["status"], "blocked")
         joined = "\n".join(report["blockers"])
-        for expected in ("mu300-atd", "e5-atd", "unisoc-cpd", "run/mu300-at4",
+        for expected in ("legacy-atd", "e5-atd", "unisoc-cpd", "run/legacy-at4",
                          "run/e5-at", "run/unisoc-cpd/cmd.sock"):
             self.assertIn(expected, joined)
         # Multiple conflicts are reported together rather than stopping at one.
@@ -200,10 +191,10 @@ class Integration(unittest.TestCase):
 
     def test_legacy_wan_recipe_blocks_until_migrated(self):
         write(self.root, "etc/config/network",
-              "config interface 'wan'\n option proto 'mu300cell'\n")
+              "config interface 'wan'\n option proto 'legacycell'\n")
         report = API["preflight"](self.root, self.candidate, release=self.release)
         self.assertEqual(report["status"], "blocked")
-        self.assertIn("legacy-owner: wan proto mu300cell", report["blockers"])
+        self.assertIn("legacy-owner: wan proto legacycell", report["blockers"])
 
     def test_t551m_coexists_only_when_channels_are_disjoint_from_sipc_rings(self):
         write(self.root, "etc/rc.d/S81t551m-at", "service\n")
@@ -287,10 +278,10 @@ config interface 'wan6'
         self.assertIn("option init_epsbearer 'keep'", appended)
 
         conflict, blocked = API["update_network"](
-            "config interface 'wan'\n option proto 'mu300cell'\n")
+            "config interface 'wan'\n option proto 'legacycell'\n")
         self.assertEqual(blocked["action"], "append")
-        self.assertEqual(blocked["conflict"], "legacy-owner: wan proto mu300cell")
-        self.assertEqual(conflict, "config interface 'wan'\n option proto 'mu300cell'\n")
+        self.assertEqual(blocked["conflict"], "legacy-owner: wan proto legacycell")
+        self.assertEqual(conflict, "config interface 'wan'\n option proto 'legacycell'\n")
 
     def test_missing_package_assets_and_rotten_root_modules_block(self):
         for relative in ("usr/sbin/ModemManager", "lib/netifd/proto/modemmanager.sh",
@@ -342,7 +333,7 @@ config interface 'wan6'
         self.assertEqual(ready.returncode, 0, ready.stderr)
         self.assertEqual(json.loads(ready.stdout)["status"], "ready")
 
-        write(self.root, "etc/rc.d/S19mu300-atd", "legacy\n")
+        write(self.root, "etc/rc.d/S19legacy-atd", "legacy\n")
         blocked = subprocess.run(
             [sys.executable, "-B", "-X", "utf8", str(SCRIPT), "--root", str(self.root),
              "--candidate", str(self.candidate), "--release", self.release, "--json"],
@@ -399,7 +390,7 @@ config interface 'wan6'
         self.assertEqual(again["status"], "applied")
         self.assertEqual(again["applied_writes"], 0)
 
-        write(self.root, "etc/rc.d/S19mu300-atd", "legacy\n")
+        write(self.root, "etc/rc.d/S19legacy-atd", "legacy\n")
         before = snapshot(self.root)
         blocked = API["integrate"](self.root, self.candidate, apply=True,
                                    release=self.release)

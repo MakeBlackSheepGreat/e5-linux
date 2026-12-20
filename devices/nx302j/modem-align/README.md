@@ -2,17 +2,17 @@
 
 本目录推进 NX302J 原生 ModemManager 和内置 Unisoc 插件对齐畅行 60。当前交付为
 可离线检查和打包的候选，真机状态保持原样。`hardware_verified=false`，候选尚未
-部署，现有 `mu300cell` 移动 IPv4 仍由原 AT 所有者维持。
+部署，快照中旧移动 IPv4 仍由既有 AT 所有者维持。
 
 ## 1. 结论
 
 - 已生成离线候选 `candidate/payload.tar` 和清单 `candidate/manifest.json`。
 - 候选基于畅行 60 使用的 `modemmanager-1.24.0-r951`。该包为 AArch64 musl，
   `ModemManager` 和 `mmcli` 可用，二进制和 netifd 协议包含 Unisoc 插件标记。
-- 当前设备的单 AT 所有者仍是 `/opt/mu300/bin/mu300-atd-io`。它持有
-  `/dev/stty_nr0` 到 `/dev/stty_nr7`，`/opt/mu300/bin/mu300-modemd` 管理对应
-  broker。`sipc_wwan` 模块文件已存在，模块尚未加载，`/sys/class/wwan` 为空。
-- 现有 WAN 为 `proto=mu300cell`、`sipa_eth0=10.201.33.91/8`、默认路由
+- 2026-12-18 快照中的单 AT 所有者持有 `/dev/stty_nr0` 到 `/dev/stty_nr7`，
+  对应 broker 仍在运行。`sipc_wwan` 模块文件已存在，模块尚未加载，
+  `/sys/class/wwan` 为空。
+- 快照 WAN 使用旧移动协议，`sipa_eth0=10.201.33.91/8`、默认路由
   `default dev sipa_eth0 scope link`，WAN 状态 `up=true`。
 - 离线构建、探针和测试未向设备写入文件，未加载或卸载内核模块，未启停服务，
   未重启设备，未发送 AT 指令、短信或读取 PIN 与消息正文。
@@ -36,15 +36,15 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/modem-align -p
 |---|---|
 | 系统 | `nx302j`，OpenWrt `25.12.5 r33051-f5dae5ece4` |
 | 内核 | `6.18.54-nx302j-lts3` |
-| AT 所有者 | `mu300-atd-io`，持有 `stty_nr0..7`，`mu300-modemd` 管理 broker |
+| AT 所有者 | 旧 AT 所有者持有 `stty_nr0..7`，对应 broker 仍在运行 |
 | 模块 | `sipc_core`、`spipe`、`sipa_core`、`sipa_eth` 已加载，`sipc_wwan` 未加载 |
-| WAN | `mu300cell`，`sipa_eth0`，`up=true`，IPv4 `10.201.33.91/8` |
+| WAN | 旧移动协议，`sipa_eth0`，`up=true`，IPv4 `10.201.33.91/8` |
 | 路由 | `default dev sipa_eth0 scope link` |
 | D-Bus | `dbus 1.16.2-r4` 已运行，系统套接字存在 |
 | 核心依赖 | `glib2 2.82.0-r1`、`ppp 2.5.2-r3`、`python3 3.13.18-r1`、`libc 1.2.5-r5` |
 | 缺失包 | `dbus-utils`、`lua-cjson`、`modemmanager`、`modemmanager-rpcd` |
 | 缺失文件 | `/usr/sbin/ModemManager`、`/usr/bin/mmcli`、`/usr/bin/dbus-monitor`、`/usr/libexec/e5-background`、`dbus_next` wheel、静态 `e5-modemd` |
-| 旧 AT 工具 | `/opt/mu300/bin/mu300-at` 存在，`/opt/e5/e5-at`、`/lib/netifd/proto/modemmanager.sh` 缺失 |
+| 旧 AT 工具 | 旧 AT 工具存在，`/opt/e5/e5-at`、`/lib/netifd/proto/modemmanager.sh` 缺失 |
 | 旧 APN/漫游工具 | `/usr/libexec/unisoc-modem/apn` 与 `roaming` 为 ucode 实现 |
 | 锁状态 | `/etc/unisoc-modem/lock-state.d` 存在 `lte`、`nr`，当前启动回放标记在 `/run` |
 
@@ -98,7 +98,7 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/modem-align -p
 
 `nx-mm-at` 适配 NX302J 的 custom AT 后端契约，只调用现有 MM 的
 `mmcli --command`。MM 未运行或 `mmcli` 缺失时立即失败，不打开
-`/dev/stty_nr*`，不退回 `mu300-at`，也不退回 `unisoc-cpd`。
+`/dev/stty_nr*`，不退回旧 AT 工具或其他旧网络所有者。
 
 ### projections
 
@@ -139,7 +139,8 @@ profile_ok=1
 at_owner_channels=0,1,2,3,4,5,6,7
 sipc_wwan_loaded=0
 sipa_eth_loaded=1
-wan_proto=mu300cell
+at_owner_pids=<snapshot>
+at_owner_names=<snapshot>
 wan_up=1
 sipa_eth0_ipv4=10.201.33.91/8
 default_route_dev=sipa_eth0
@@ -153,11 +154,11 @@ hardware_verified=0
 真机部署属于后续独立授权窗口。当前候选保持隔离，部署时至少满足以下条件。
 
 1. 采用整根副本或独立试启动根进行开机切换。保留当前根和 Android B，准备回退到
-   当前 `mu300cell` 启动路径。禁止在线停止 `mu300-atd` 后立即加载
+   当前旧移动启动路径。禁止在线停止旧 AT 所有者后立即加载
    `sipc_wwan` 的热切换。
-2. 试启动根在启动早期不得启动 `S19mu300-atd`，也不得启动任何直接打开
-   `/dev/stty_nr0` 或 `/dev/stty_nr1` 的旧工具。确认没有残留的
-   `mu300-atd-io`、`mu300-modemd`、`mu300cell-v6.sh` 或 `mobile-data watch`。
+2. 试启动根在启动早期不得启动旧 AT 服务，也不得启动任何直接打开
+   `/dev/stty_nr0` 或 `/dev/stty_nr1` 的旧工具。确认没有残留的旧 AT
+   所有者、broker、旧拨号脚本或 `mobile-data watch`。
 3. 先安装 `phase-a-core` 和 `phase-b-cutover`，在试启动根建立 D-Bus 策略，再按
    `dbus`、`e5-sipc-wwan`、`modemmanager` 的顺序启动。候选归档本身不带 rc
    链接，试启动镜像需要单独审计启用关系。
@@ -201,4 +202,4 @@ hardware_verified=0
 | `evidence/nx302j-readonly-20261218.json` | 脱敏只读快照 |
 | `candidate/manifest.json` | 候选来源、哈希、阶段、依赖和阻塞条件 |
 | `candidate/payload.tar` | 可离线检查的三阶段候选归档 |
-| `test_modem_align.py` | 18 项离线测试，覆盖来源校验、打包、篡改拒绝、依赖缺口、只读探针和投影约束 |
+| `test_modem_align.py` | 18 项离线测试，另有 3 项 `nx-mm-action` 测试，覆盖来源校验、打包、篡改拒绝、依赖缺口、只读探针和投影约束 |

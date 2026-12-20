@@ -1,3 +1,0 @@
-#!/bin/sh
-# No re-arming or slot writes during NX validation.
-exit 1

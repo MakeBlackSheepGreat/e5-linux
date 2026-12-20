@@ -14,11 +14,11 @@
 | A06 | `nxboot status` | `ubus call nxboot status '{}'` | `ok=1`、profile 为 `nx302j`、字段合规 | 通过 |
 | A07 | helper 状态 | `nx-boot-compat/nx-next-boot status --json` | 与 ubus 关键字段一致 | 通过 |
 | A08 | 独立控制页 | `dd if=$misc bs=4096 count=1 ... od -j 2048 -N 32` | BCAB、版本 1、双槽、CRC32、固定模板或允许的消耗态 | 本轮 `2f/1e`，CRC 通过 |
-| A09 | slot | `/run/mu300/linux-slot`、`/proc/cmdline` | OpenWrt 运行态为 A；Android 运行态由 ADB slot 证明 | 本轮 A |
-| A10 | `misc` 设备身份 | `/run/mu300/misc-dev` 与 by-name 链接 | 路径为块设备，目标一致 | `/dev/sda3` |
+| A09 | slot | `/etc/e5/linux-slot`、`/proc/cmdline` | OpenWrt 运行态为 A；Android 运行态由 ADB slot 证明 | 本轮 A |
+| A10 | `misc` 设备身份 | `/run/e5linux/misc-dev` 与 by-name 链接 | 路径为块设备，目标一致 | `/dev/sda3` |
 | A11 | Android B image | `boot_b` 前 48 MiB `dd bs=4096 count=12288` | 摘要等于本机备份，B 分区未变 | `60340ff1...403ea` |
 | A12 | Android A image | `boot_a` 前 48 MiB | 摘要与本轮候选和备份一致 | `c8c6eb2d...08cd` |
-| A13 | 已部署启动组件 | 10 个固定路径摘要和相对链接 | 等于 `boot-compat/README.md` 审阅值 | 通过 |
+| A13 | 已部署启动组件 | 9 个固定路径摘要和相对链接 | 等于 `boot-compat/README.md` 审阅值 | 通过 |
 | A14 | 救援素材 | `spd_dump_full.exe`、FDL1、FDL2、恢复页、脚本 | 长度与 SHA256 匹配 | 通过 |
 | A15 | 救援恢复页 | 4096 字节页 | 前 32 字节为零，`0x800` 为 Android B `1e/9f` 页 | 通过 |
 | A16 | 本机备份 | `misc.bin`、`gpt.bin`、`boot_b.bin` | 摘要匹配 | 通过 |

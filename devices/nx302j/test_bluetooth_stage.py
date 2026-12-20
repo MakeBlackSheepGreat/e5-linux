@@ -61,8 +61,14 @@ class BoardBluetooth(unittest.TestCase):
         self.marker.write_text('m8')
         with self.assertRaises(ValueError): self.stage()
         self.marker.write_text('nx302j')
-        self.rf = self.rf.rename(self.root/'bt_configure_rf_aa.ini')
+        old_rf = self.rf
+        self.rf = self.root/'bt_configure_rf_aa.ini'
+        self.rf.write_bytes(old_rf.read_bytes())
+        old_rf.unlink()
         with self.assertRaises(ValueError): self.stage()
-        self.ps = self.ps.rename(self.root/'bt_configure_pskey_aa.ini')
+        old_ps = self.ps
+        self.ps = self.root/'bt_configure_pskey_aa.ini'
+        self.ps.write_bytes(old_ps.read_bytes())
+        old_ps.unlink()
         self.stage()
 

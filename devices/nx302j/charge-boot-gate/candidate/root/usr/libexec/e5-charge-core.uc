@@ -13,14 +13,13 @@ export function controller(root, config) {
 
     const cfg = uci.cursor(config);
     const PKG = 'e5-charge';
-    const SYS = getenv('E5_CHARGE_SYS') || getenv('MU300_CHARGE_SYS') ||
+    const SYS = getenv('E5_CHARGE_SYS') ||
         (root ? root + '/sys/class/power_supply' : '/sys/class/power_supply');
-    const STATE = getenv('E5_CHARGE_STATE') || getenv('MU300_CHARGE_STATE') ||
+    const STATE = getenv('E5_CHARGE_STATE') ||
         (root ? root + '/run/e5-charge.json' : '/run/e5-charge.json');
-    const BOARD = getenv('E5_CHARGE_DEVICE') || getenv('MU300_CHARGE_DEVICE') ||
-        trim(fs.readfile(root + '/run/mu300/device') || '') ||
+    const BOARD = getenv('E5_CHARGE_DEVICE') ||
         trim(fs.readfile(root + '/etc/e5/device-profile') || '');
-    const TYPEC = getenv('E5_CHARGE_TYPEC') || getenv('MU300_CHARGE_TYPEC') ||
+    const TYPEC = getenv('E5_CHARGE_TYPEC') ||
         (root ? root + '/sys/class/typec' : '/sys/class/typec');
     const BAT = SYS + '/sc27xx-fgu';
     const CHG = SYS + '/bq256xx-charger';

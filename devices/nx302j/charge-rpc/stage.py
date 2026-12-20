@@ -1,9 +1,8 @@
 """Stage the single native NX302J e5-charge backend.
 
-The controller is installed as ``/usr/libexec/e5-charge-core.uc`` and reads
-UCI package ``e5-charge`` (``/etc/config/e5-charge``).  The native daemon,
-RPC helpers and UI use one policy implementation.  ``mu300-charge`` is kept
-only as a thin RPC object-name compatibility alias.
+The NX302J board policy is installed as ``/usr/libexec/e5-charge-core.uc`` and
+reads UCI package ``e5-charge`` (``/etc/config/e5-charge``).  The native
+daemon, the UFI/UI RPC helper and the screen UI use that one policy.
 """
 from __future__ import annotations
 
@@ -42,8 +41,8 @@ def render_policy(policy: bytes) -> bytes:
         raise ValueError("charge policy lacks the native e5-charge controller")
     if "PKG = 'e5-charge'" not in text:
         raise ValueError("charge policy must use UCI e5-charge")
-    if "/etc/config/mu300-charge" in text or "PKG = 'mu300-charge'" in text:
-        raise ValueError("charge policy still owns the legacy mu300-charge backend")
+    if "MU300_CHARGE_" in text or "/run/mu300/" in text:
+        raise ValueError("charge policy still contains legacy MU300 paths")
     return policy
 
 
@@ -93,18 +92,17 @@ def _render_cli() -> bytes:
 
 
 def files(policy: bytes) -> dict[str, tuple[bytes, int]]:
-    """Return native e5-charge files plus the two RPC object-name aliases."""
+    """Return the native e5-charge files with the unique ``e5-charge`` RPC."""
     policy = render_policy(policy)
     cli = _render_cli()
     view = runpy.run_path(str(NX_DIR / "charge-view.py"))
     acl = {
         "luci-app-nx-charge": {
             "description": "NX302J battery controls",
-            "read": {"ubus": {"e5-charge": ["get"], "mu300-charge": ["get"]}},
+            "read": {"ubus": {"e5-charge": ["get"]}},
             "write": {
                 "ubus": {
                     "e5-charge": ["configure", "full_once", "pause", "resume"],
-                    "mu300-charge": ["configure", "full_once", "pause", "resume"],
                 }
             },
         }
@@ -121,7 +119,6 @@ def files(policy: bytes) -> dict[str, tuple[bytes, int]]:
             0o644,
         ),
         "usr/libexec/rpcd/e5-charge": (dispatch, 0o755),
-        "usr/libexec/rpcd/mu300-charge": (dispatch, 0o755),
         VIEW_PATH: (view["render"](), 0o644),
     }
     return items

@@ -117,7 +117,6 @@ class NxStageUfiTests(unittest.TestCase):
 
         replacements = {
             "stage_identity": lambda target: calls.append("identity"),
-            "stage_panel_status": lambda target: {"root": str(target)},
             "stage_battery_history": lambda target: None,
             "stage_screen": lambda target: None,
             "stage_luci_screen": lambda target: {},
@@ -334,7 +333,6 @@ class NxStageUfiTests(unittest.TestCase):
                 set(first["changed"]),
                 {
                     "usr/libexec/nx302j/ufi-hotspot.uc",
-                    "usr/libexec/unisoc-modem/hotspot-ufi.uc",
                     "usr/lib/ufi-tools/ufitools/api/nx_ufi.py",
                     "usr/libexec/nx302j/ufi-device.uc",
                     "usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py",

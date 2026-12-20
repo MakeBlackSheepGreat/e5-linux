@@ -246,7 +246,7 @@ class SourceAndRootTests(unittest.TestCase):
                 runtime_stage.stage(no_profile, token_hash=TEST_TOKEN_HASH)
 
             wrong = make_root(base / "wrong")
-            (wrong / "etc/e5/device-profile").write_text("mu300\n", encoding="ascii")
+            (wrong / "etc/e5/device-profile").write_text("changxing60\n", encoding="ascii")
             with self.assertRaisesRegex(ValueError, "expected nx302j"):
                 runtime_stage.stage(wrong, token_hash=TEST_TOKEN_HASH)
 

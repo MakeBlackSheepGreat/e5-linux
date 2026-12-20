@@ -5,6 +5,8 @@
 'use strict';
 
 import * as fs from 'fs';
+import { cursor } from 'uci';
+import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';
 
 const SCHEMA = 'nx302j-ufi-device-v1';
 const MAX_SOURCE_BYTES = 262144;
@@ -13,8 +15,11 @@ const UBUS_TIMEOUT = 4;
 const RAW_ROOT = getenv('UFI_DEVICE_ROOT') || '/';
 const ROOT = RAW_ROOT == '/' ? '/' : replace(RAW_ROOT, /\/+$/, '');
 const STORAGE_PATH = getenv('UFI_DEVICE_STORAGE_PATH') || '/';
-const HOTSPOT_OWNER = '/usr/libexec/unisoc-modem/hotspot-ufi.uc';
-const HOTSPOT_SOURCE = 'nx-hotspot.snapshot';
+const HOTSPOT_SOURCE = 'hotspot.uc';
+const HOTSPOT_IFACE = 'default_radio0';
+const HOTSPOT_RADIO = 'radio0';
+const HOTSPOT_OWNER = 'hostapd.wlan0';
+const HOTSPOT_MANAGER = 'netifd';
 const DEVICE_USB = '/usr/libexec/unisoc-modem/device-usb';
 
 const ALLOWED_UBUS = {
@@ -1227,10 +1232,10 @@ function unavailableHotspot(code, detail) {
 		configured:false,
 		enabled:false,
 		up:false,
-		iface:'wlan0',
-		radio:'wlan0',
-		owner:'hostapd.wlan0',
-		manager:'nx-e5',
+		iface:HOTSPOT_IFACE,
+		radio:HOTSPOT_RADIO,
+		owner:HOTSPOT_OWNER,
+		manager:HOTSPOT_MANAGER,
 		ssid:'',
 		secured:false,
 		hidden:false,
@@ -1266,11 +1271,12 @@ function normalizeHotspotBand(value) {
 	if (type(value) != 'string')
 		return { valid:false, value:'' };
 	let cleaned = trim(value);
+	let lowered = lc(cleaned);
 	if (!length(cleaned))
 		return { valid:true, value:'' };
-	if (cleaned == '2G' || cleaned == '2.4G')
+	if (lowered == '2g' || lowered == '2.4g' || lowered == '24g')
 		return { valid:true, value:'2G' };
-	if (cleaned == '5G')
+	if (lowered == '5g' || lowered == '5ghz')
 		return { valid:true, value:'5G' };
 	return { valid:false, value:'' };
 }
@@ -1293,103 +1299,86 @@ function hotspotContractInvalid(errors, detail) {
 }
 
 function readHotspotState(errors) {
-	let factory = null;
-	let owner = null;
-	let reply = null;
+	let state = null;
 	try {
-		factory = loadfile(rootPath(HOTSPOT_OWNER), { raw_mode:true });
+		state = hotspot.snapshot(cursor());
 	}
 	catch (error) {
-		factory = null;
+		state = null;
 	}
-	if (type(factory) != 'function') {
-		addProblem(errors, 'hotspot-owner', 'hotspot_unavailable', '独立热点所有者不可用');
-		return unavailableHotspot('hotspot_unavailable', '独立热点所有者不可用');
+	if (type(state) != 'object' || state == null || type(state) == 'array') {
+		addProblem(errors, 'hotspot-owner', 'hotspot_unavailable',
+			'标准 UCI 热点状态不可读');
+		return unavailableHotspot('hotspot_unavailable',
+			'标准 UCI 热点状态不可读');
 	}
-	try {
-		owner = factory();
-	}
-	catch (error) {
-		owner = null;
-	}
-	if (type(owner) != 'function') {
-		owner = null;
-	}
-	if (owner == null) {
-		addProblem(errors, 'hotspot-owner', 'hotspot_unavailable', '独立热点所有者不可用');
-		return unavailableHotspot('hotspot_unavailable', '独立热点所有者不可用');
-	}
-	try {
-		// The sole owner exposes a read-only sanitized snapshot. This module
-		// never requests the secret key endpoint, UCI wireless, or writes.
-		reply = owner('GET', '/snapshot', {});
-	}
-	catch (error) {
-		reply = null;
-	}
-	if (type(reply) != 'object' || reply == null || type(reply) == 'array') {
-		addProblem(errors, 'hotspot-owner', 'hotspot_unavailable', '独立热点所有者状态不可读');
-		return unavailableHotspot('hotspot_unavailable', '独立热点所有者状态不可读');
-	}
-
-	let known = false;
-	if (exists(reply, 'known')) {
-		if (type(reply.known) != 'bool')
-			return hotspotContractInvalid(errors, '热点所有者 known 字段无效');
-		known = reply.known;
-	}
-	let wifi = reply.wifi;
-	if (type(wifi) != 'object' || wifi == null || type(wifi) == 'array') {
-		if (known === false) {
-			addProblem(errors, 'hotspot-owner', 'hotspot_unavailable', '热点配置不可读');
-			return unavailableHotspot('hotspot_unavailable', '热点配置不可读');
+	if (type(state.available) != 'bool')
+		return hotspotContractInvalid(errors, '热点 available 字段无效');
+	if (state.available !== true) {
+		let detail = '热点配置不可读';
+		if (state.error != null) {
+			if (type(state.error) != 'string')
+				return hotspotContractInvalid(errors, '热点错误字段无效');
+			detail = cleanText(state.error, 160);
+			if (!length(detail))
+				detail = '热点配置不可读';
 		}
-		return hotspotContractInvalid(errors, '热点所有者缺少 wifi 对象');
+		addProblem(errors, 'hotspot-owner', 'hotspot_unavailable', detail);
+		return unavailableHotspot('hotspot_unavailable', detail);
 	}
-
-	if (type(wifi.ssid) != 'string')
-		return hotspotContractInvalid(errors, '热点名称字段无效');
-	let ssid = cleanText(wifi.ssid, 32);
+	let boolean_fields = [
+		'configured', 'enabled', 'up', 'secured', 'hidden', 'clients_known'
+	];
+	for (let offset = 0; offset < length(boolean_fields); offset++) {
+		let name = boolean_fields[offset];
+		if (type(state[name]) != 'bool')
+			return hotspotContractInvalid(errors,
+				'热点布尔字段无效: ' + name);
+	}
+	let text_fields = ['iface', 'radio', 'owner', 'manager', 'ssid', 'encryption'];
+	for (let offset = 0; offset < length(text_fields); offset++) {
+		let name = text_fields[offset];
+		if (type(state[name]) != 'string' || !length(state[name]) ||
+		    hasControl(state[name]))
+			return hotspotContractInvalid(errors,
+				'热点文本字段无效: ' + name);
+	}
+	if (state.iface != HOTSPOT_IFACE || state.radio != HOTSPOT_RADIO ||
+	    state.owner != HOTSPOT_OWNER || state.manager != HOTSPOT_MANAGER)
+		return hotspotContractInvalid(errors, '热点标准 UCI 合同不一致');
+	if (state.enabled !== state.up)
+		return hotspotContractInvalid(errors, '热点 enabled 与 up 不一致');
+	let ssid = cleanText(state.ssid, 32);
 	if (!length(ssid))
 		return hotspotContractInvalid(errors, '热点名称字段无效');
-	if (type(wifi.up) != 'bool' || type(wifi.secured) != 'bool' ||
-	    type(wifi.hidden) != 'bool')
-		return hotspotContractInvalid(errors, '热点布尔字段无效');
-	if (exists(wifi, 'enabled') && type(wifi.enabled) != 'bool')
-		return hotspotContractInvalid(errors, '热点 enabled 字段无效');
-	if (exists(wifi, 'pending') && type(wifi.pending) != 'bool')
-		return hotspotContractInvalid(errors, '热点 pending 字段无效');
-	if (exists(wifi, 'state') &&
-	    (type(wifi.state) != 'string' || !length(cleanText(wifi.state, 16))))
-		return hotspotContractInvalid(errors, '热点 state 字段无效');
 
-	let channel = normalizeHotspotChannel(wifi.channel);
+	let channel = normalizeHotspotChannel(state.channel);
 	if (!channel.valid)
 		return hotspotContractInvalid(errors, '热点信道字段无效');
-	let band = normalizeHotspotBand(wifi.band);
+	let band = normalizeHotspotBand(state.band);
 	if (!band.valid)
 		return hotspotContractInvalid(errors, '热点频段字段无效');
 	let freq = null;
-	if (wifi.freq != null) {
-		if ((type(wifi.freq) != 'int' && type(wifi.freq) != 'double') ||
-		    wifi.freq <= 0 || wifi.freq > 100000)
+	if (state.freq != null) {
+		if ((type(state.freq) != 'int' && type(state.freq) != 'double') ||
+		    state.freq <= 0 || state.freq > 100000)
 			return hotspotContractInvalid(errors, '热点频率字段无效');
-		freq = wifi.freq;
+		freq = state.freq;
 	}
 	let qrRevision = null;
-	if (wifi.qr_revision != null) {
-		if (type(wifi.qr_revision) != 'string' ||
-		    !length(wifi.qr_revision) || length(wifi.qr_revision) > 128 ||
-		    hasControl(wifi.qr_revision))
+	if (state.qr_revision != null) {
+		if (type(state.qr_revision) != 'string' ||
+		    !length(state.qr_revision) || length(state.qr_revision) > 128 ||
+		    hasControl(state.qr_revision))
 			return hotspotContractInvalid(errors, '热点二维码版本字段无效');
-		qrRevision = wifi.qr_revision;
+		qrRevision = state.qr_revision;
 	}
 	let ownerError = '';
-	if (wifi.error != null) {
-		if (type(wifi.error) != 'string')
+	if (state.error != null) {
+		if (type(state.error) != 'string')
 			return hotspotContractInvalid(errors, '热点错误字段无效');
-		if (length(wifi.error)) {
-			ownerError = cleanText(wifi.error, 160);
+		if (length(state.error)) {
+			ownerError = cleanText(state.error, 160);
 			if (!length(ownerError))
 				return hotspotContractInvalid(errors, '热点错误字段无效');
 		}
@@ -1397,36 +1386,34 @@ function readHotspotState(errors) {
 
 	let clientsKnown = false;
 	let clientCount = null;
-	if (exists(reply, 'clients')) {
-		if (type(reply.clients) != 'array')
-			return hotspotContractInvalid(errors, '热点客户端字段无效');
-		if (known === true && wifi.up === true) {
-			let valid = true;
-			let seen = {};
-			let count = 0;
-			for (let offset = 0; offset < length(reply.clients); offset++) {
-				let item = reply.clients[offset];
-				if (type(item) != 'object' || item == null || type(item) == 'array') {
-					valid = false;
-					break;
-				}
-				let mac = type(item.mac) == 'string' ? lc(trim(item.mac)) : '';
-				// libucode's regex parser rejects non-capturing groups. Keep
-				// the equivalent MAC expression portable across target ucode.
-				if (!match(mac, /^[0-9a-f][0-9a-f](:[0-9a-f][0-9a-f]){5}$/) ||
-				    item.via != 'wifi') {
-					valid = false;
-					break;
-				}
-				if (!exists(seen, mac)) {
-					seen[mac] = true;
-					count++;
-				}
+	if (type(state.clients) != 'array')
+		return hotspotContractInvalid(errors, '热点客户端字段无效');
+	if (state.up === true && state.clients_known === true) {
+		let valid = true;
+		let seen = {};
+		let count = 0;
+		for (let offset = 0; offset < length(state.clients); offset++) {
+			let item = state.clients[offset];
+			if (type(item) != 'object' || item == null || type(item) == 'array') {
+				valid = false;
+				break;
 			}
-			if (valid) {
-				clientsKnown = true;
-				clientCount = count;
+			let mac = type(item.mac) == 'string' ? lc(trim(item.mac)) : '';
+			// libucode's regex parser rejects non-capturing groups. Keep
+			// the equivalent MAC expression portable across target ucode.
+			if (!match(mac, /^[0-9a-f][0-9a-f](:[0-9a-f][0-9a-f]){5}$/) ||
+			    item.via != 'wifi') {
+				valid = false;
+				break;
 			}
+			if (!exists(seen, mac)) {
+				seen[mac] = true;
+				count++;
+			}
+		}
+		if (valid) {
+			clientsKnown = true;
+			clientCount = count;
 		}
 	}
 
@@ -1440,18 +1427,18 @@ function readHotspotState(errors) {
 		source:HOTSPOT_SOURCE,
 		source_ok:true,
 		available:true,
-		configured:true,
-		enabled:wifi.up,
-		up:wifi.up,
-		iface:'wlan0',
-		radio:'wlan0',
-		owner:'hostapd.wlan0',
-		manager:'nx-e5',
+		configured:state.configured,
+		enabled:state.enabled,
+		up:state.up,
+		iface:state.iface,
+		radio:state.radio,
+		owner:state.owner,
+		manager:state.manager,
 		ssid:ssid,
-		secured:wifi.secured,
-		hidden:wifi.hidden,
-		encryption:wifi.secured ? 'psk2' : 'none',
-		auth_mode:wifi.secured ? 'WPA2PSK' : 'OPEN',
+		secured:state.secured,
+		hidden:state.hidden,
+		encryption:state.secured ? 'psk2' : 'none',
+		auth_mode:state.secured ? 'WPA2PSK' : 'OPEN',
 		channel:channel.value,
 		band:effectiveBand,
 		freq:freq,
@@ -1469,8 +1456,6 @@ function buildSnapshot() {
 
 	let e5Charge = readChargeSource('e5-charge', errors);
 	sources['e5-charge'] = e5Charge.record;
-	// Keep the old source key as a record-only alias for older consumers.
-	sources['mu300-charge'] = e5Charge.record;
 
 	let charge = null;
 	if (e5Charge.valid)
@@ -1501,7 +1486,7 @@ function buildSnapshot() {
 
 	let hotspot = readHotspotState(errors);
 	sources['hotspot-owner'] = hotspot.source_ok ?
-		sourceOk() : sourceFail(hotspot.error || 'hotspot_unavailable', '独立热点所有者状态不可用');
+		sourceOk() : sourceFail(hotspot.error || 'hotspot_unavailable', '标准 UCI 热点状态不可用');
 
 	let selinux = readSelinuxStatus();
 	sources.selinux = {

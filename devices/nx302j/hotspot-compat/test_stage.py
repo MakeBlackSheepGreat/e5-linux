@@ -111,24 +111,20 @@ class UpstreamRecognition(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'e5 dash.uc hotspot marker has unknown content'):
             stage.patch_e5_dash(dash)
 
-    def test_pinned_e5_and_vendored_mu300_sources_are_accepted_and_staged_standard(self):
-        expected = {
-            E5_UPSTREAM: stage.UPSTREAM_HOTSPOT_SHA256,
-        }
-        for source in expected:
-            with self.subTest(source=source.name):
-                raw = source.read_bytes()
-                normalized = hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()
-                self.assertIn(normalized, stage.UPSTREAM_HOTSPOT_SHA256)
-                with tempfile.TemporaryDirectory() as directory:
-                    root = make_root(Path(directory), hotspot=source.read_bytes())
-                    report = stage.stage(root)
-                    self.assertIn(stage.HOTSPOT, report['changed'])
-                    self.assertEqual((root / stage.HOTSPOT).read_bytes(), stage._template_bytes())
+    def test_pinned_e5_source_is_accepted_and_staged_standard(self):
+        raw = E5_UPSTREAM.read_bytes()
+        normalized = hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()
+        self.assertIn(normalized, stage.UPSTREAM_HOTSPOT_SHA256)
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(Path(directory), hotspot=raw)
+            report = stage.stage(root)
+            self.assertIn(stage.HOTSPOT, report['changed'])
+            self.assertEqual((root / stage.HOTSPOT).read_bytes(), stage._template_bytes())
 
     def test_legacy_standalone_template_is_replaced_with_standard_uci(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = make_root(Path(directory), hotspot=(HERE / 'hotspot.uc').read_bytes())
+            legacy = b'// NX302J_HOTSPOT_COMPAT_V1\n// retired standalone hostapd\n'
+            root = make_root(Path(directory), hotspot=legacy)
             report = stage.stage(root)
             self.assertEqual(set(report['changed']), {stage.HOTSPOT})
             text = (root / stage.HOTSPOT).read_text('utf8')

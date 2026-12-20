@@ -40,7 +40,6 @@ HOTSPOT_STAGE = HERE / 'hotspot-compat' / 'stage.py'
 HOTSPOT_UFI_STAGE = HERE / 'hotspot-compat' / 'stage_ufi.py'
 UFI_RUNTIME_STAGE = HERE / 'ufi-compat' / 'runtime-stage.py'
 BOOT_COMPAT_ROOT = HERE / 'boot-compat' / 'root'
-PANEL_STATUS_STAGE = HERE / 'panel-status' / 'generate.py'
 SCREEN_CONTROLS_STAGE = HERE / 'screen-controls' / 'generate.py'
 SCREEN_RECOVERY_STAGE = HERE / 'screen-recovery' / 'generate.py'
 CHARGE_RPC_STAGE = HERE / 'charge-rpc' / 'stage.py'
@@ -49,57 +48,6 @@ STAGE_RUNTIME_PATH = HERE / 'stage-runtime.py'
 CHARGE_POLICY_BUILDER = WORKSPACE / 'tools' / 'nx-display' / 'build_native_ui.py'
 UFI_TOOLS_PACKAGE = Path('usr/lib/ufi-tools/ufitools')
 UFI_LEGACY_CONFIG = Path('var/lib/ufi-tools/config.json')
-
-# A legacy unit is retired only after an upstream E5 replacement is present.
-# The extra candidates cover E5's split services (identity, CPU policies, etc.).
-LEGACY_SERVICE_REPLACEMENTS = {
-    'mu300-cpu-driver': ('etc/init.d/e5-cpu',),
-    'mu300-vendor': ('etc/init.d/e5-vendor',),
-    'mu300-accounts': (
-        'etc/init.d/e5-board-identity',
-        'etc/init.d/e5-hw',
-    ),
-    'mu300-hw': ('etc/init.d/e5-hw',),
-    'mu300-wifi-client': (
-        'etc/init.d/e5-hw',
-        'etc/init.d/e5-first-wireless',
-        'etc/init.d/e5-sipc-wwan',
-    ),
-    'mu300-modem-log': ('etc/init.d/e5-modem-log',),
-    'mu300-service-cpus': (
-        'etc/init.d/e5-cpu',
-        'etc/init.d/unisoc-cpu-cores',
-        'etc/init.d/unisoc-cpu-idle',
-    ),
-    'mu300-sysd': (
-        'etc/init.d/e5-hw',
-        'etc/init.d/e5-mm-state',
-        'etc/init.d/nx-keys',
-    ),
-    'mu300-user-packages': (
-        'etc/init.d/e5-hw',
-        'usr/bin/apk',
-        'usr/bin/opkg',
-    ),
-}
-
-LEGACY_BINARY_REPLACEMENTS = {
-    'opt/mu300/bin/logdw': ('opt/e5/bin/logdw',),
-    'opt/mu300/bin/modem-log-drain': ('etc/init.d/e5-modem-log',),
-    'opt/mu300/bin/mu300-sysd': (
-        'etc/init.d/e5-hw',
-        'etc/init.d/e5-mm-state',
-    ),
-    'opt/mu300/bin/mu300-keys': (
-        'etc/init.d/e5-hw',
-        'etc/init.d/nx-keys',
-        'opt/nx-e5/nx-keys',
-    ),
-    'opt/mu300/bin/mu300-sms-mm': (
-        'usr/libexec/e5-sms',
-        'usr/libexec/e5-sms-send',
-    ),
-}
 
 # Source paths are relative to e5-linux/.  The third item is an optional
 # marker that protects an already staged M8/NV-safe variant from replacement.
@@ -116,6 +64,10 @@ UPSTREAM_E5_FILES = {
         'openwrt/overlay/etc/init.d/e5-sms-notify', 0o755, None),
     'usr/libexec/e5-sms': (
         'openwrt/overlay/usr/libexec/e5-sms', 0o755, None),
+    'usr/libexec/e5-sms-send': (
+        'openwrt/overlay/usr/libexec/e5-sms-send', 0o755, None),
+    'usr/libexec/e5-sms-receive': (
+        'openwrt/overlay/usr/libexec/e5-sms-receive', 0o755, None),
     'usr/libexec/e5-sms-notify': (
         'openwrt/overlay/usr/libexec/e5-sms-notify', 0o755, None),
     'usr/lib/e5/sms_pdu.py': (
@@ -191,7 +143,7 @@ UPSTREAM_E5_SERVICES = (
 
 IDENTITY_MODEL = '努比亚小牛 NX302J'
 IDENTITY_HOSTNAME = 'Xiaoniu'
-LEGACY_HOSTNAMES = {'openwrt', 'mu300', 'm300', 'u30air', 'nx302j'}
+LEGACY_HOSTNAMES = {'openwrt', 'm300', 'u30air', 'nx302j'}
 IDENTITY_HOOKS = (
     ('etc/init.d/e5-board-identity', 'openwrt/overlay/etc/init.d/e5-board-identity'),
     ('etc/uci-defaults/97-e5-hostname', 'openwrt/overlay/etc/uci-defaults/97-e5-hostname'),
@@ -199,7 +151,7 @@ IDENTITY_HOOKS = (
 
 BOOT_COMPAT_FILES = {
     'usr/libexec/nx-boot-compat/nx-next-boot': (
-        '851890c5abf6d30349075287aa24619b6a3aa8954c61c37f955d5260001ef3f5',
+        '6ab02375614690680be2e44bd7f5b68f2d45937562daf14ce585895f683dc088',
         0o755,
     ),
     'usr/libexec/nx-boot-compat/nxboot.uc': (
@@ -207,7 +159,7 @@ BOOT_COMPAT_FILES = {
         0o644,
     ),
     'usr/libexec/nx-boot-compat/boot-default.uc': (
-        'd658f475a33b73f040322a0e8add293670ad566c5ec9ce1ea4fed129d7f2f33a',
+        '03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5',
         0o644,
     ),
     'usr/libexec/rpcd/nxboot': (
@@ -248,9 +200,6 @@ resolve_misc_dev() {
                 [ -z "$node" ] || target="/dev/$node"
             fi
         fi
-    fi
-    if [ -z "$target" ] && [ -r /run/mu300/misc-dev ]; then
-        target=$(sed -n '1p' /run/mu300/misc-dev 2>/dev/null | tr -d '\\r\\n')
     fi
     case "$target" in
         /dev/*) ;;
@@ -610,7 +559,6 @@ def stage_boot_compat(root):
         'enabled': True,
         'service_mode': 'auto_default_and_rearm',
         'misc_source': '/run/e5linux/misc-dev',
-        'misc_fallback': '/run/mu300/misc-dev',
         'rc_link': BOOT_DEFAULT_RC_LINK,
         'changed': changed,
     }
@@ -811,23 +759,6 @@ def _stage_ufi_overlay(root):
     }
 
 
-def stage_panel_status(root):
-    """Replace the pinned generic e5status source with the NX data adapter."""
-    generator = runpy.run_path(str(PANEL_STATUS_STAGE))
-    changed = generator['stage'](Path(root))
-    resolved_root = Path(root).resolve()
-    relative = tuple(
-        Path(path).resolve().relative_to(resolved_root).as_posix()
-        for path in changed
-    )
-    return {
-        'status': 'integrated',
-        'changed': relative,
-        'methods': generator['ACL_METHODS'],
-        'upstream_baseline_sha256': generator['UPSTREAM_PLUGIN_SHA256'],
-    }
-
-
 def stage_luci_screen(root):
     """Install the complete C13-managed LuCI screen controls."""
     installer = runpy.run_path(str(LUCI_SCREEN_STAGE))
@@ -944,34 +875,6 @@ def _relative_paths(root, values):
                 path = Path(os.path.relpath(path.resolve(), resolved_root))
         result.append(path.as_posix())
     return tuple(result)
-
-
-def _has_any_path(root, relatives):
-    root = Path(root)
-    for relative in relatives:
-        path = root.joinpath(*Path(relative).parts)
-        if os.path.lexists(path) and not path.is_dir():
-            return True
-    return False
-
-
-def _checked_legacy_path(root, relative):
-    root = Path(root).resolve()
-    path = Path(relative)
-    if path.is_absolute() or not path.parts or '..' in path.parts:
-        raise ValueError('Unsafe legacy MU300 path: ' + relative)
-    current = root
-    for part in path.parts[:-1]:
-        current = current / part
-        if current.is_symlink():
-            raise ValueError(
-                'Refusing symlink in legacy MU300 path: ' + relative
-            )
-        if current.exists() and not current.is_dir():
-            raise ValueError(
-                'Legacy MU300 path parent is not a directory: ' + relative
-            )
-    return root.joinpath(*path.parts)
 
 
 def _ensure_link(root, relative, target, *, replace=False):
@@ -1113,7 +1016,7 @@ def _sync_upstream_service_links(root, service):
 
 
 def stage_upstream_services(root):
-    """Install the upstream E5 runtime that replaces the legacy MU300 units."""
+    """Install the upstream E5 runtime units."""
     root = Path(root).resolve()
     if not root.is_dir():
         raise ValueError('Offline root is not a directory: ' + str(root))
@@ -1132,11 +1035,10 @@ def stage_upstream_services(root):
             root, target, source, mode, preserve_marker=preserve_marker
         ):
             changed.append(target)
-    # NX302J-specific runtime behavior is carried by the board overlay instead
-    # of modifying the shared upstream scripts.
+    # NX302J-specific runtime behavior stays in the board overlay only where
+    # the shared upstream implementation cannot be used unchanged.
     for target, source in (
         ('usr/libexec/e5-sms-receive', HERE / 'overlay' / 'e5-sms-receive'),
-        ('usr/libexec/unisoc-modem/call-notify', HERE / 'overlay' / 'call-notify'),
         ('etc/init.d/e5-audio', HERE / 'overlay' / 'e5-audio'),
     ):
         if source.is_file():
@@ -1180,109 +1082,6 @@ def stage_upstream_services(root):
         'files': tuple(sorted(set(files))),
         'changed': tuple(sorted(set(changed))),
     }
-
-
-def _remove_legacy_file(root, relative, removed):
-    path = _checked_legacy_path(root, relative)
-    if not os.path.lexists(path):
-        return False
-    info = os.lstat(path)
-    if stat.S_ISDIR(info.st_mode):
-        raise ValueError('Legacy MU300 path is a directory: ' + relative)
-    path.unlink()
-    removed.append(relative)
-    return True
-
-
-def _remove_legacy_tree(root, relative, removed):
-    base = _checked_legacy_path(root, relative)
-    if not os.path.lexists(base):
-        return False
-
-    def remove(path, rel):
-        info = os.lstat(path)
-        if stat.S_ISDIR(info.st_mode):
-            with os.scandir(path) as iterator:
-                entries = sorted(iterator, key=lambda item: item.name)
-            for entry in entries:
-                remove(Path(entry.path), rel + '/' + entry.name)
-            path.rmdir()
-            removed.append(rel)
-            return
-        if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
-            path.unlink()
-            removed.append(rel)
-            return
-        raise ValueError('Unsupported legacy MU300 entry: ' + rel)
-
-    remove(base, relative)
-    return True
-
-
-def _legacy_rc_paths(root, service):
-    rc_dir = root / 'etc/rc.d'
-    if not os.path.lexists(rc_dir) or rc_dir.is_symlink() or not rc_dir.is_dir():
-        return []
-    pattern = re.compile(r'^[SK][0-9]+' + re.escape(service) + r'$', re.ASCII)
-    found = []
-    for entry in sorted(os.scandir(rc_dir), key=lambda item: item.name):
-        if not pattern.fullmatch(entry.name):
-            continue
-        path = Path(entry.path)
-        if path.is_dir() and not path.is_symlink():
-            raise ValueError(
-                'Legacy MU300 service link is a directory: '
-                + 'etc/rc.d/' + entry.name
-            )
-        found.append('etc/rc.d/' + entry.name)
-    return found
-
-
-def stage_legacy_cleanup(root):
-    """Retire legacy MU300 runtime entries after E5 equivalents are present."""
-    root = Path(root).resolve()
-    if not root.is_dir():
-        raise ValueError('Offline root is not a directory: ' + str(root))
-    marker = root / 'etc/e5/device-profile'
-    if marker.is_file():
-        try:
-            profile = marker.read_text(encoding='utf-8').strip()
-        except (OSError, UnicodeDecodeError) as exc:
-            raise ValueError('Cannot read NX302J device profile') from exc
-        if profile != 'nx302j':
-            raise ValueError('Legacy cleanup profile belongs to another board')
-
-    removed = []
-    for service, replacements in LEGACY_SERVICE_REPLACEMENTS.items():
-        if not _has_any_path(root, replacements):
-            continue
-        _remove_legacy_file(root, 'etc/init.d/' + service, removed)
-        for relative in _legacy_rc_paths(root, service):
-            _remove_legacy_file(root, relative, removed)
-
-    for relative, replacements in LEGACY_BINARY_REPLACEMENTS.items():
-        if _has_any_path(root, replacements):
-            _remove_legacy_file(root, relative, removed)
-
-    if _has_any_path(root, ('usr/libexec/e5-sms', 'usr/libexec/e5-sms-send')):
-        _remove_legacy_file(root, 'opt/mu300/bin/mu300-sms-mm', removed)
-        _remove_legacy_tree(root, 'etc/mu300/sms', removed)
-    if (root / 'usr/libexec/unisoc-modem/sml-voltage-check').is_file():
-        _remove_legacy_file(
-            root, 'opt/mu300/bin/sml-voltage-check', removed
-        )
-
-    return {
-        'status': 'integrated',
-        'root': str(root),
-        'removed': tuple(sorted(set(removed))),
-        'changed': tuple(sorted(set(removed))),
-    }
-
-
-cleanup_legacy_mu300_runtime = stage_legacy_cleanup
-stage_legacy_runtime_cleanup = stage_legacy_cleanup
-
 
 
 def stage_screen_controls(root):
@@ -1359,7 +1158,7 @@ def stage_screen_recovery(root):
 
 
 def stage_charge_rpc(root):
-    """Stage both charge RPC entry points and the shared NX302J policy."""
+    """Stage the native e5-charge RPC and the shared NX302J policy."""
     builder = _load_charge_policy_builder()
     generator = _load_component(CHARGE_RPC_STAGE)
     outputs = generator['files'](builder['charge_policy']())
@@ -1793,8 +1592,6 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
                                           if 'option lte_supported_bands ' not in line))
         stage_identity(planned_root)
         upstream_services = stage_upstream_services(planned_root)
-        legacy_cleanup = stage_legacy_cleanup(planned_root)
-        panel_status = stage_panel_status(planned_root)
         stage_battery_history(planned_root)
         stage_screen(planned_root)
         luci_screen = stage_luci_screen(planned_root)
@@ -1834,14 +1631,12 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         'profile': profile,
         'root': str(real_root),
         'upstream_services': upstream_services,
-        'legacy_cleanup': legacy_cleanup,
         'aurora': aurora,
         'boot_compat': boot_compat,
         'screen_controls': screen_controls,
         'screen_recovery': screen_recovery,
         'nv_compat': nv_compat,
         'charge_rpc': charge_rpc,
-        'panel_status': panel_status,
         'luci_screen': luci_screen,
         'ufi_overlay': ufi_overlay,
     }

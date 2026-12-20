@@ -154,30 +154,40 @@ def make_boot(**overrides):
     return value
 
 
-def make_hotspot_owner(**overrides):
+def make_hotspot_snapshot(**overrides):
     value = {
-        "known": True,
-        "wifi": {
-            "ssid": "NX302J-Fixture",
-            "enabled": True,
-            "up": True,
-            "pending": False,
-            "state": "on",
-            "error": None,
-            "channel": "36",
-            "freq": 5180,
-            "band": "5G",
-            "secured": True,
-            "hidden": False,
-            "qr_revision": "fixture-5g",
-        },
+        "available": True,
+        "configured": True,
+        "enabled": True,
+        "up": True,
+        "iface": "default_radio0",
+        "radio": "radio0",
+        "device": "wlan0",
+        "section": "default_radio0",
+        "ifname": "wlan0",
+        "owner": "hostapd.wlan0",
+        "manager": "netifd",
+        "ssid": "NX302J-Fixture",
+        "secured": True,
+        "hidden": False,
+        "encryption": "psk2+ccmp",
+        "auth_mode": "WPA2PSK",
+        "max_clients": 8,
+        "isolated": False,
+        "channel": "36",
+        "band": "5g",
+        "htmode": "VHT80",
+        "country": "CN",
+        "freq": 5180,
+        "qr_revision": "fixture-5g",
+        "revision": "fixture-5g",
+        "error": None,
+        "clients_known": True,
         "clients": [
             {"via": "wifi", "mac": "02:00:00:00:00:01"},
         ],
     }
-    wifi = dict(overrides.pop("wifi", {}))
     value.update(overrides)
-    value["wifi"] = dict(value["wifi"], **wifi)
     return value
 
 
@@ -241,12 +251,11 @@ def default_scenario(root: Path, trace_file: Path | None = None):
     scenario = {
         "root": root.as_posix(),
         "ubus": {
-            "mu300-charge.get": {"stdout": make_charge()},
             "e5-charge.get": {"stdout": e5},
             "device-usb.get": {"stdout": make_usb()},
             "nxboot.status": {"stdout": make_boot()},
         },
-        "hotspotOwner": make_hotspot_owner(),
+        "hotspotSnapshot": make_hotspot_snapshot(),
         "df": {"exit": 0, "stdout": DF_OUTPUT},
     }
     if trace_file is not None:
@@ -402,16 +411,16 @@ class AggregatorTests(unittest.TestCase):
             data["hotspot"],
             {
                 "ok": True,
-                "source": "nx-hotspot.snapshot",
+                "source": "hotspot.uc",
                 "source_ok": True,
                 "available": True,
                 "configured": True,
                 "enabled": True,
                 "up": True,
-                "iface": "wlan0",
-                "radio": "wlan0",
+                "iface": "default_radio0",
+                "radio": "radio0",
                 "owner": "hostapd.wlan0",
-                "manager": "nx-e5",
+                "manager": "netifd",
                 "ssid": "NX302J-Fixture",
                 "secured": True,
                 "hidden": False,
@@ -471,7 +480,11 @@ class AggregatorTests(unittest.TestCase):
         )
         self.assertIs(data["sources"]["e5-charge"]["ok"], True)
         self.assertEqual(
-            data["sources"]["mu300-charge"], data["sources"]["e5-charge"]
+            set(data["sources"]),
+            {
+                "e5-charge", "device-usb", "nx-boot", "hotspot-owner",
+                "selinux", "storage", "device",
+            },
         )
         self.assertIs(data["sources"]["device-usb"]["ok"], True)
         self.assertIs(data["sources"]["nx-boot"]["ok"], True)
@@ -490,23 +503,17 @@ class AggregatorTests(unittest.TestCase):
             ],
         )
         self.assertTrue(all(call["mode"] == "r" for call in trace["popenCalls"]))
-        self.assertEqual(
-            trace["loadfileCalls"],
-            [
-                {
-                    "path": (self.root / "usr/libexec/unisoc-modem/hotspot-ufi.uc").as_posix(),
-                    "options": {"raw_mode": True},
-                }
-            ],
-        )
-        self.assertEqual(
-            trace["hotspotCalls"],
-            [{"method": "GET", "path": "/snapshot", "body": {}}],
-        )
+        self.assertNotIn("loadfileCalls", trace)
+        self.assertEqual(trace["hotspotCalls"], [{"method": "snapshot"}])
+        self.assertEqual(len(trace["cursorCalls"]), 1)
         source = UCODE_SOURCE.read_text(encoding="utf-8")
+        self.assertIn(
+            "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';",
+            source,
+        )
         for forbidden in (
             "fs.writefile", "fs.unlink", "fs.rename", "fs.mkdir", "fs.rmdir",
-            "fs.chmod", "fs.chown", "fs.symlink", "from 'uci'", "import * as uci",
+            "fs.chmod", "fs.chown", "fs.symlink", "import * as uci",
             "setenforce", "set-role", "default-openwrt", "android-switch",
             "android-once", "umount", "fastboot",
             "/etc/config/wireless", "network.wireless", "wifi reload",
@@ -1006,14 +1013,18 @@ class AggregatorTests(unittest.TestCase):
                 self.assertIs(data[group]["source_ok"], False)
                 self.assertNotIn("simulated", json.dumps(data))
 
-    def test_hotspot_discovery_is_sanitized_and_uses_only_owner_snapshot(self):
+    def test_hotspot_discovery_is_sanitized_and_uses_standard_uci_snapshot(self):
         secret = "ShouldNeverEscape-Key"
-        self.scenario["hotspotOwner"]["wifi"]["key"] = secret
+        snapshot = make_hotspot_snapshot()
+        snapshot["key"] = secret
+        self.scenario["hotspotSnapshot"] = snapshot
         data, trace = self.run_snapshot()
         self.assertIs(data["ok"], True)
-        self.assertEqual(data["hotspot"]["source"], "nx-hotspot.snapshot")
+        self.assertEqual(data["hotspot"]["source"], "hotspot.uc")
+        self.assertEqual(data["hotspot"]["iface"], "default_radio0")
+        self.assertEqual(data["hotspot"]["radio"], "radio0")
         self.assertEqual(data["hotspot"]["owner"], "hostapd.wlan0")
-        self.assertEqual(data["hotspot"]["manager"], "nx-e5")
+        self.assertEqual(data["hotspot"]["manager"], "netifd")
         self.assertIs(data["hotspot"]["up"], True)
         self.assertEqual(data["hotspot"]["ssid"], "NX302J-Fixture")
         self.assertEqual(data["hotspot"]["auth_mode"], "WPA2PSK")
@@ -1025,19 +1036,15 @@ class AggregatorTests(unittest.TestCase):
         serialized = json.dumps(data, ensure_ascii=False)
         self.assertNotIn(secret, serialized)
         self.assertNotIn("02:00:00:00:00:01", serialized)
-        self.assertEqual(
-            trace["hotspotCalls"],
-            [{"method": "GET", "path": "/snapshot", "body": {}}],
-        )
-        self.assertTrue(all(
-            call["path"] != "/wifi-key" for call in trace["hotspotCalls"]
-        ))
+        self.assertEqual(trace["hotspotCalls"], [{"method": "snapshot"}])
+        self.assertEqual(len(trace["cursorCalls"]), 1)
 
         self.scenario = default_scenario(self.root)
-        self.scenario["hotspotOwner"] = make_hotspot_owner(
-            known=False,
+        self.scenario["hotspotSnapshot"] = make_hotspot_snapshot(
+            enabled=False,
+            up=False,
+            clients_known=False,
             clients=[],
-            wifi={"up": False, "enabled": False, "state": "off"},
         )
         data, _trace = self.run_snapshot()
         self.assertIs(data["hotspot"]["source_ok"], True)
@@ -1049,19 +1056,18 @@ class AggregatorTests(unittest.TestCase):
         self.assertEqual(data["ufi"]["fields"]["WiFiModuleSwitch"], "0")
 
         self.scenario = default_scenario(self.root)
-        owner = make_hotspot_owner(
-            wifi={
-                "ssid": "NX302J-Open",
-                "channel": 6,
-                "freq": 2437,
-                "band": "2G",
-                "secured": False,
-                "hidden": True,
-            },
+        self.scenario["hotspotSnapshot"] = make_hotspot_snapshot(
+            ssid="NX302J-Open",
+            channel=6,
+            freq=2437,
+            band="2g",
+            secured=False,
+            hidden=True,
+            encryption="none",
+            auth_mode="OPEN",
+            clients_known=False,
+            clients=[],
         )
-        owner.pop("known")
-        owner.pop("clients")
-        self.scenario["hotspotOwner"] = owner
         data, _trace = self.run_snapshot()
         self.assertIs(data["hotspot"]["available"], True)
         self.assertIs(data["hotspot"]["hidden"], True)
@@ -1073,7 +1079,7 @@ class AggregatorTests(unittest.TestCase):
         self.assertIsNone(data["hotspot"]["client_count"])
 
         self.scenario = default_scenario(self.root)
-        self.scenario["hotspotOwner"]["clients"] = [
+        self.scenario["hotspotSnapshot"]["clients"] = [
             {"via": "wifi", "mac": "not-a-mac"}
         ]
         data, _trace = self.run_snapshot()
@@ -1083,7 +1089,7 @@ class AggregatorTests(unittest.TestCase):
         self.assertIsNone(data["hotspot"]["client_count"])
 
         self.scenario = default_scenario(self.root)
-        self.scenario.pop("hotspotOwner")
+        self.scenario.pop("hotspotSnapshot")
         data, _trace = self.run_snapshot()
         self.assertIs(data["hotspot"]["source_ok"], False)
         self.assertIs(data["hotspot"]["available"], False)
@@ -1097,29 +1103,45 @@ class AggregatorTests(unittest.TestCase):
         )
         self.assertIs(data["sources"]["hotspot-owner"]["ok"], False)
 
+        self.scenario = default_scenario(self.root)
+        self.scenario["hotspotSnapshot"] = make_hotspot_snapshot(
+            available=False,
+            error="热点配置不可读",
+        )
+        data, _trace = self.run_snapshot()
+        self.assertIs(data["hotspot"]["source_ok"], False)
+        self.assertEqual(data["hotspot"]["error"], "hotspot_unavailable")
+        self.assertEqual(data["hotspot"]["detail"], "热点配置不可读")
+
         for label, mutate in (
-            ("missing-wifi", lambda owner: owner.pop("wifi")),
-            ("missing-ssid", lambda owner: owner["wifi"].pop("ssid")),
-            ("bad-ssid-length", lambda owner: owner["wifi"].__setitem__(
-                "ssid", "x" * 33
+            ("missing-ssid", lambda snap: snap.pop("ssid")),
+            ("bad-ssid-length", lambda snap: snap.__setitem__("ssid", "x" * 33)),
+            ("bad-up", lambda snap: snap.__setitem__("up", "yes")),
+            ("bad-enabled", lambda snap: snap.__setitem__("enabled", "yes")),
+            ("bad-configured", lambda snap: snap.__setitem__("configured", "yes")),
+            ("bad-secured", lambda snap: snap.__setitem__("secured", 1)),
+            ("bad-hidden", lambda snap: snap.__setitem__("hidden", None)),
+            ("bad-clients-known", lambda snap: snap.__setitem__(
+                "clients_known", "yes"
             )),
-            ("bad-up", lambda owner: owner["wifi"].__setitem__("up", "yes")),
-            ("bad-secured", lambda owner: owner["wifi"].__setitem__("secured", 1)),
-            ("bad-hidden", lambda owner: owner["wifi"].__setitem__("hidden", None)),
-            ("bad-channel", lambda owner: owner["wifi"].__setitem__(
-                "channel", "abc"
+            ("bad-iface", lambda snap: snap.__setitem__("iface", "wlan0")),
+            ("bad-radio", lambda snap: snap.__setitem__("radio", "wlan0")),
+            ("bad-owner", lambda snap: snap.__setitem__("owner", "netifd")),
+            ("bad-manager", lambda snap: snap.__setitem__("manager", "nx-e5")),
+            ("bad-encryption", lambda snap: snap.__setitem__("encryption", "")),
+            ("bad-channel", lambda snap: snap.__setitem__("channel", "abc")),
+            ("bad-freq", lambda snap: snap.__setitem__("freq", -1)),
+            ("bad-band", lambda snap: snap.__setitem__("band", "6G")),
+            ("bad-qr", lambda snap: snap.__setitem__("qr_revision", "")),
+            ("bad-error", lambda snap: snap.__setitem__("error", 7)),
+            ("bad-clients", lambda snap: snap.__setitem__("clients", {})),
+            ("enabled-up-mismatch", lambda snap: snap.__setitem__(
+                "enabled", False
             )),
-            ("bad-freq", lambda owner: owner["wifi"].__setitem__("freq", -1)),
-            ("bad-band", lambda owner: owner["wifi"].__setitem__("band", "6G")),
-            ("bad-qr", lambda owner: owner["wifi"].__setitem__("qr_revision", "")),
-            ("bad-error", lambda owner: owner["wifi"].__setitem__("error", 7)),
-            ("bad-state", lambda owner: owner["wifi"].__setitem__("state", "")),
-            ("bad-known", lambda owner: owner.__setitem__("known", "true")),
-            ("bad-clients", lambda owner: owner.__setitem__("clients", {})),
         ):
             with self.subTest(label=label):
                 self.scenario = default_scenario(self.root)
-                mutate(self.scenario["hotspotOwner"])
+                mutate(self.scenario["hotspotSnapshot"])
                 data, _trace = self.run_snapshot()
                 self.assertIs(data["hotspot"]["source_ok"], False)
                 self.assertEqual(
@@ -1132,9 +1154,8 @@ class AggregatorTests(unittest.TestCase):
                 )
 
         for label, failure in (
-            ("loadfile-failure", {"loadfileFailure": True}),
-            ("factory-failure", {"hotspotFactoryFailure": True}),
-            ("call-failure", {"hotspotCallFailure": True}),
+            ("snapshot-failure", {"hotspotSnapshotFailure": True}),
+            ("snapshot-throw", {"hotspotThrow": True}),
         ):
             with self.subTest(label=label):
                 self.scenario = default_scenario(self.root)
@@ -1145,7 +1166,7 @@ class AggregatorTests(unittest.TestCase):
                 self.assertIs(data["partial"], True)
 
         self.scenario = default_scenario(self.root)
-        self.scenario["hotspotOwner"]["wifi"]["error"] = "temporarily busy"
+        self.scenario["hotspotSnapshot"]["error"] = "temporarily busy"
         data, _trace = self.run_snapshot()
         self.assertIs(data["hotspot"]["source_ok"], True)
         self.assertEqual(data["hotspot"]["detail"], "temporarily busy")
@@ -1427,9 +1448,9 @@ class PythonAdapterTests(unittest.TestCase):
             "ufi-selinux-mismatch": mutate(("ufi", "selinux", "selinux"), "Enforcing"),
             "charge-string-ok": mutate(("charge", "ok"), "yes"),
             "charge-source": mutate(("charge", "source"), "unknown"),
-            "charge-legacy-source": mutate(("charge", "source"), "mu300-charge"),
-            "charge-source-alias-mismatch": mutate(
-                ("sources", "mu300-charge", "ok"), False
+            "charge-legacy-source": mutate(("charge", "source"), "legacy-charge"),
+            "charge-source-extra": lambda data: data["sources"].__setitem__(
+                "legacy-charge", {"ok": True, "state": "ok", "error": "", "detail": ""}
             ),
             "charge-limit-active": mutate(
                 ("charge", "limit", "active"), False

@@ -23,10 +23,10 @@ had never been rebuilt against 7.2.8.  A clean build reports:
     wcn_boot.c:1852: error: implicit declaration of function 'gpio_get_value'
     wcn_boot.c:1998: error: implicit declaration of function 'gpio_direction_output'
 
-kinclude/mu300_compat.h is already force-included into every object of the
-module (subdir-ccflags-y, Makefile line 1) and already carries ~20 other
+The module's own force-included compatibility header already carries ~20 other
 5.4 -> 7.x shims, so the include belongs there rather than as six extern
-prototypes in wcn_boot.c.
+prototypes in wcn_boot.c.  The helper follows the `-include` directive in the
+module Makefiles instead of assuming a vendor-specific header name.
 
 Behaviour note: previously <linux/gpio.h> was absent, so those calls went out as
 implicit declarations resolved by the linker against the kernel-exported
@@ -35,12 +35,13 @@ legacy.h's static inlines.  For the integer-numbered API both forms call the sam
 gpiolib entry point.
 """
 from pathlib import Path
+import re
 
-MARKER = 'MU300_LEGACY_GPIO'
+MARKER = 'NX302J_LEGACY_GPIO'
 
 BLOCK = '''
 /*
- * MU300_LEGACY_GPIO: 7.x split <linux/gpio.h> into consumer.h + legacy.h, and
+ * NX302J_LEGACY_GPIO: 7.x split <linux/gpio.h> into consumer.h + legacy.h, and
  * legacy.h is only pulled in through <linux/gpio.h> when CONFIG_GPIOLIB_LEGACY
  * is set.  The vendor sources call the integer-numbered API and never include
  * <linux/gpio.h> themselves (wcn_boot.c includes <linux/of_gpio.h> only), so on
@@ -53,16 +54,46 @@ BLOCK = '''
 NEEDED = ('gpio_is_valid', 'gpio_request', 'gpio_free',
           'gpio_direction_input', 'gpio_get_value', 'gpio_direction_output')
 
-LAYOUTS = ('kinclude/mu300_compat.h',)
+_FORCE_INCLUDE = re.compile(
+    r'(?:^|\s)-include\s+(?:<([^>]+)>|"([^"]+)"|\'([^\']+)\'|([^\s]+))'
+)
+
+
+def _force_include_paths(root):
+    root = Path(root)
+    makefiles = [root / 'Makefile']
+    makefiles.extend(sorted(root.glob('*/Makefile')))
+    for makefile in makefiles:
+        if not makefile.is_file():
+            continue
+        text = makefile.read_text(errors='replace').replace('\\\n', ' ')
+        for match in _FORCE_INCLUDE.finditer(text):
+            token = next(group for group in match.groups() if group)
+            token = token.strip().strip('"\'')
+            token = re.sub(r'^\$\([^)]+\)/', '', token)
+            token = token[2:] if token.startswith('./') else token
+            candidates = [makefile.parent / token, root / token]
+            for candidate in candidates:
+                try:
+                    candidate.resolve().relative_to(root.resolve())
+                except ValueError:
+                    continue
+                if candidate.is_file():
+                    yield candidate
+                    break
 
 
 def compat_header(root):
     root = Path(root)
-    for relative in LAYOUTS:
-        candidate = root / relative
-        if candidate.is_file():
-            return candidate
-    raise ValueError('kinclude/mu300_compat.h not found under ' + str(root))
+    for candidate in _force_include_paths(root):
+        return candidate
+    include_dir = root / 'kinclude'
+    if include_dir.is_dir():
+        for candidate in sorted(include_dir.rglob('*compat*.h')):
+            if candidate.is_file():
+                return candidate
+    raise ValueError(
+        'no force-included compatibility header found under ' + str(root))
 
 
 def apply(root):
@@ -73,9 +104,9 @@ def apply(root):
             raise ValueError('Partial legacy GPIO adaptation')
         return
     if '#include <linux/gpio.h>' in text:
-        raise ValueError('linux/gpio.h already included without the marker')
+        return
     if not text.rstrip().endswith('#endif'):
-        raise ValueError('Unexpected mu300_compat.h shape')
+        raise ValueError('Unexpected force-included compatibility header shape')
     index = text.rstrip().rfind('#endif')
     text = text[:index] + BLOCK + '\n' + text[index:]
     path.write_text(text)

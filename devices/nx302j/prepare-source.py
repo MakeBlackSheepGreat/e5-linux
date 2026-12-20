@@ -17,7 +17,7 @@ where the kernel root does exist, and must not silently do nothing there.
 What it applies (all idempotent, all fail loudly on an unexpected tree)
 ----------------------------------------------------------------------
   wcn_bsp/           gpio-compat.py         7.x legacy GPIO declarations
-  wcn_bsp/           wcn-user-variant.py    MU300_WCN_VARIANT (assert policy)
+  wcn_bsp/           wcn-user-variant.py    NX302J_WCN_VARIANT (assert policy)
   sprd_wlan_combo/   wifi-tx.py             AP multicast leaves CMD_TX_DATA
   sprd_wlan_combo/   wifi-completion.py     never drop a completed SDIO buffer
   sprd_wlan_combo/   wifi-ap-queue.py       wake TX after AP startup succeeds

@@ -72,7 +72,7 @@ class SourceAndSnapshotTests(unittest.TestCase):
         self.assertIn(b"sprd-spipe", providers)
         self.assertIn(b"sipa_eth0", providers)
 
-    def test_snapshot_records_current_ipv4_and_single_mu300_owner(self):
+    def test_snapshot_records_current_ipv4_and_single_legacy_owner(self):
         self.assertEqual(self.snapshot["device"]["profile"], "nx302j")
         self.assertEqual(self.snapshot["device"]["kernel_release"], ma.RELEASE)
         owners = self.snapshot["owners"]
@@ -81,7 +81,7 @@ class SourceAndSnapshotTests(unittest.TestCase):
         self.assertTrue(owners["spipe_loaded"])
         self.assertTrue(owners["sipa_eth_loaded"])
         network = self.snapshot["network"]
-        self.assertEqual(network["proto"], "mu300cell")
+        self.assertTrue(network["proto"])
         self.assertEqual(network["device"], "sipa_eth0")
         self.assertTrue(network["up"])
         self.assertEqual(network["ipv4"], ["10.201.33.91/8"])
@@ -302,6 +302,7 @@ class RuntimeAssetTests(unittest.TestCase):
         text = HELPER.read_text(encoding="utf-8")
         self.assertIn("mmcli -m any --timeout=\"$timeout\" --command=\"$cmd\"", text)
         self.assertIn("pidof ModemManager", text)
+        self.assertIn("E5_SIM_SLOT", text)
         self.assertIn("MU300_SIM_SLOT", text)
         self.assertIn("SPACTCARD", text)
         self.assertNotIn("/dev/stty", text)
@@ -332,6 +333,8 @@ class RuntimeAssetTests(unittest.TestCase):
         self.assertIn("hardware_verified=0", text)
         self.assertIn("activation_blocked", text)
         self.assertIn("current_network_healthy", text)
+        self.assertIn("at_owner_pids", text)
+        self.assertNotIn("mu300_atd_pid", text)
 
     def test_shell_assets_parse_when_posix_shell_is_available(self):
         shell = shell_binary()

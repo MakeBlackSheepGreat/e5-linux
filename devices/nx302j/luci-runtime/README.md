@@ -74,7 +74,7 @@ read from its checked-in expectations.
 | Baseline route | Recorded NX state | Treatment |
 | --- | --- | --- |
 | `admin/modem/nv` | missing | safe read-only view and status-only ACL are supplied by this tool |
-| `admin/modem/sounds` | missing | safe unavailable/read-only probe view and status-only ACL are supplied by this tool |
+| `admin/modem/sounds` | missing | upstream public sounds view and ACL are deployed by this tool |
 | `admin/system/android` | missing | upstream permanent/temporary boot is not deployed; `luci-align` supplies `admin/system/nxboot` as the bounded substitution |
 | `admin/services/e5-bluetooth` | substituted | NX `admin/services/bluetooth` -> `unisoc-bluetooth/settings` is active; duplicate E5 Bluetooth settings are skipped |
 | `admin/services/bluetooth` | extra | NX vendor ubus Bluetooth page |
@@ -84,17 +84,17 @@ The three infoscreen routes are all matched in the recorded inventory:
 `.../wallpapers`. Settings is intentionally divergent in content because the
 NX page trims desktop-only controls; navigation and wallpapers are exact.
 
-## NX-safe adaptations
+## NX board adaptation
 
 - `view/mu300/nv.js` is replaced by `assets/mu300/nv-readonly.js`. It declares
   only `e5-nv.status`, refuses to display data unless the backend returns
   `ok=true` and `read_only=true`, and shows an explicit unavailable state when
   the object is absent. `e5-nv.json` grants only `status` read access and an
   empty `write` object.
-- `view/mu300/sounds.js` is replaced by `assets/mu300/sounds.js`. It declares
-  only `e5-sounds.status`, exposes no configure/upload/preview/reset controls,
-  and displays an explicit unavailable state when the backend is absent.
-  `e5-sounds.json` grants only `status` read access and no writes.
+- `view/mu300/sounds.js` and `e5-sounds.json` follow the upstream public
+  changxing60 implementation. The retired NX read-only availability stub is
+  replaced when it matches the recorded digest, and an old status-only
+  `e5-sounds` ACL is merged up to the upstream public grants.
 - Upstream `view/mu300/boot.js`, `mu300/boot-controls.js` and the
   `admin/system/android` menu entry are never deployed. When the `luci-align`
   `admin/system/nxboot` menu, `luci-app-nxboot` ACL and `nxboot/switch` view
@@ -106,9 +106,12 @@ NX page trims desktop-only controls; navigation and wallpapers are exact.
 - 当前 NX302J `bt-lts.py` 已部署上游 `admin/services/e5-bluetooth` 菜单、ACL
   和视图，并将厂商 `admin/services/bluetooth` 菜单内容置为 `{}`。新候选会
   因厂商菜单路由消失而自动选择上游蓝牙页面，厂商 RPC 和视图文件继续保留。
-- Known upstream NV/sound views and their shared ACL roles are upgraded to the
-  safe versions above. Unknown divergent NV/sound view files block `--apply`
+- The known upstream NV view and its shared ACL role are upgraded to the
+  read-only version above. Unknown divergent NV view files block `--apply`
   for manual review. Foreign roles in the same ACL file are retained.
+- The retired NX sounds probe view is replaced by the upstream public
+  `view/mu300/sounds.js`, while the public `e5-sounds` ACL grants are merged
+  without removing foreign roles.
 
 ## Commands
 
@@ -156,16 +159,19 @@ invokes rpcd, writes a block device or modifies package state.
 ## Merge policy
 
 - A missing ordinary page or resource is copied from the contract source.
-- Known upstream NV/sound pages and their shared ACL roles are replaced with
-  the read-only safe versions in `assets/`. Unknown divergent safe-page views
-  block the transaction.
+- The known upstream NV page and its shared ACL role are replaced with the
+  read-only adapter in `assets/`. Unknown divergent NV views block the
+  transaction.
+- The retired NX sounds availability stub is replaced with the upstream public
+  sounds view. The public `e5-sounds` ACL receives its upstream read and write
+  grants; existing custom grants are preserved.
 - An existing menu file receives only absent route keys. Every foreign or
   divergent key remains unchanged. The unsafe `admin/system/android` route is
   excluded from generated menus.
 - Ordinary ACL files receive a recursive union of missing grants and roles.
   Existing custom methods and permissions are retained. The dedicated
-  `e5-nv` and `e5-sounds` roles are normalized to status-only read access with
-  `write: {}`.
+  `e5-nv` role is normalized to status-only read access with `write: {}`;
+  `e5-sounds` follows the upstream public ACL.
 - `mu300/boot.js` and `mu300/boot-controls.js` are always skipped. Install the
   bounded `luci-align` `nxboot` substitution for Android switching.
 - Target-only modules and pages are retained. This includes NX `buttons.js`,
@@ -178,9 +184,9 @@ invokes rpcd, writes a block device or modifies package state.
 
 Recommended offline order for a complete NX candidate: run
 `luci-align/stage.py --root ROOT` first for `e5-nv`, `e5-cpu` and `nxboot`, then
-run `luci-runtime.py deploy --target ROOT --apply` for remaining routes and the
-read-only NV/sound upgrades. Both commands operate only on an explicitly
-selected offline root.
+run `luci-runtime.py deploy --target ROOT --apply` for remaining routes, the
+read-only NV upgrade and any retired sounds probe migration. Both commands
+operate only on an explicitly selected offline root.
 
 ## Runtime-only checks
 
@@ -190,7 +196,7 @@ these checks pending:
 - authenticated route resolution and page rendering
 - HTTP 200 and correct MIME type for each local resource
 - rpcd/ubus presence and methods for `e5-cpu`, `e5-nv` and `e5-sounds`
-- ACL enforcement: `e5-cpu` read/write; `e5-nv` and `e5-sounds` status read
+- ACL enforcement: `e5-cpu` and `e5-sounds` read/write; `e5-nv` status read
   with no write grant
 
 An optional `--runtime-evidence` JSON document can mark checks verified. Its

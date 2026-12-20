@@ -29,7 +29,6 @@ WORKSPACE = HERE.parents[3]
 POLICY_PATH = WORKSPACE / "tools/nx-display/nxbootpolicy.py"
 GUARD_BUILDER = WORKSPACE / "tools/nx-display/build-c13-trial.py"
 SERVICE_FILE = HERE / "root/etc/init.d/nx-boot-default"
-STUB_FILE = HERE / "root/opt/mu300/bin/mu300-next-boot"
 STAGE_PATH = HERE.parent / "stage.py"
 NODE = shutil.which("node")
 
@@ -249,10 +248,15 @@ class Fixture:
         self.once_marker = self.runtime / "android-once"
         self.misc = root / "misc.bin"
         self.cmdline = root / "cmdline"
+        self.bootargs = root / "bootargs"
         self.failsafe = root / "failsafe"
-        self.charging = root / "charging-boot.json"
+        self.profile = root / "etc/e5/device-profile"
+        self.slot_file = root / "etc/e5/linux-slot"
         self.log_dir = root / "log"
 
+        self.profile.parent.mkdir(parents=True)
+        self.profile.write_text("nx302j\n", encoding="ascii", newline="\n")
+        self.slot_file.write_text("a\n", encoding="ascii", newline="\n")
         self.conf.parent.mkdir(parents=True)
         self.runtime.mkdir(parents=True)
         self.fake_bin.mkdir(parents=True)
@@ -296,8 +300,10 @@ class Fixture:
                 "NX_BOOT_MISC_FILE": shell_path(self.root / "missing-misc-dev"),
                 "NX_BOOT_ONCE_MARKER": shell_path(self.once_marker),
                 "NX_BOOT_CMDLINE": shell_path(self.cmdline),
+                "NX_BOOT_BOOTARGS": shell_path(self.bootargs),
                 "NX_BOOT_FAILSAFE": shell_path(self.failsafe),
-                "NX_BOOT_CHARGING": shell_path(self.charging),
+                "NX_BOOT_PROFILE_FILE": shell_path(self.profile),
+                "NX_BOOT_SLOT_FILE": shell_path(self.slot_file),
             }
         )
         env.update({key: str(value) for key, value in extra.items()})
@@ -423,6 +429,8 @@ def run_boot_default(
     intent: str | None = "android",
     uptime: str | None = "12.345 0\n",
     cmdline: str = "console=ttyS0 normal boot\n",
+    profile: str | None = "nx302j",
+    charge_state: str | None = None,
     extra_stats: list[str] | None = None,
     process_codes: list[int] | None = None,
 ) -> dict:
@@ -433,12 +441,17 @@ def run_boot_default(
     cmdline_path = "/virtual/proc/cmdline"
     failsafe = "/virtual/tmp/.failsafe"
     manual = "/virtual/run/openwrt-boot-manual"
-    charging = "/virtual/run/mu300/charging-boot.json"
+    profile_path = "/virtual/etc/e5/device-profile"
+    charge_state_path = "/virtual/run/e5-charge.json"
     files: dict[str, str] = {cmdline_path: cmdline}
+    if profile is not None:
+        files[profile_path] = profile + "\n"
     if intent is not None:
         files[conf] = intent + "\n"
     if uptime is not None:
         files[uptime_path] = uptime
+    if charge_state is not None:
+        files[charge_state_path] = charge_state
     stats = list(files)
     stats.extend(extra_stats or [])
     scenario = {
@@ -448,7 +461,8 @@ def run_boot_default(
             "NX_BOOT_CONF": conf,
             "NX_BOOT_CMDLINE": cmdline_path,
             "NX_BOOT_UPTIME": uptime_path,
-            "NX_BOOT_CHARGING": charging,
+            "NX_BOOT_PROFILE": profile_path,
+            "NX_BOOT_CHARGE_STATE": charge_state_path,
             "NX_BOOT_MANUAL": manual,
             "NX_BOOT_FAILSAFE": failsafe,
         },
@@ -606,21 +620,37 @@ class RuntimeTransactionTests(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "android")
         self.assertFalse(fixture.conf.parent.exists())
 
-    def test_misc_resolver_uses_mu300_runtime_path_when_e5_path_is_missing(self) -> None:
+    def test_misc_resolver_reads_e5linux_runtime_path(self) -> None:
         fixture = self.fixture
         fixture.seed(ANDROID_BLOCK, intent=None)
-        fallback = self.root / "run/mu300/misc-dev"
-        fallback.parent.mkdir(parents=True, exist_ok=True)
-        fallback.write_text(shell_path(fixture.misc) + "\n", encoding="utf-8")
+        source = fixture.runtime / "misc-dev"
+        source.write_text(shell_path(fixture.misc) + "\n", encoding="utf-8")
         result = fixture.run(
             "status", "--json",
             NX_BOOT_MISC="",
-            NX_BOOT_MISC_FALLBACK_FILE=shell_path(fallback),
+            NX_BOOT_MISC_FILE=shell_path(source),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         state = json.loads(result.stdout)
         self.assertEqual(state["next_boot"], "android")
         self.assertEqual(state["control_hex"], ANDROID_HEX)
+
+    def test_wrong_profile_or_linux_slot_is_rejected_without_writes(self) -> None:
+        fixture = self.fixture
+        fixture.seed(ANDROID_BLOCK, intent="linux")
+        before = fixture.misc.read_bytes()
+        fixture.profile.write_text("changxing60\n", encoding="ascii", newline="\n")
+        result = fixture.run("default-openwrt")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("device profile is not nx302j", result.stderr)
+        self.assertEqual(fixture.misc.read_bytes(), before)
+
+        fixture.profile.write_text("nx302j\n", encoding="ascii", newline="\n")
+        fixture.slot_file.write_text("b\n", encoding="ascii", newline="\n")
+        result = fixture.run("default-openwrt")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Linux slot is not A", result.stderr)
+        self.assertEqual(fixture.misc.read_bytes(), before)
 
     def test_missing_or_non_file_misc_target_is_rejected_without_writes(self) -> None:
         fixture = self.fixture
@@ -950,7 +980,7 @@ class RuntimeTransactionTests(unittest.TestCase):
         cases = [
             ("manual", {"manual": True}, "manual_selection"),
             ("failsafe", {"failsafe": True}, "failsafe"),
-            ("charging", {"charging": True}, "charging_boot"),
+            ("charging", {"cmdline": "console=ttyS0 androidboot.mode=charger"}, "charging_boot"),
             ("trial", {"cmdline": "console=ttyS0 e5.openwrt=1"}, "trial_image"),
             ("unknown", {"intent": "mystery"}, "unknown_intent"),
         ]
@@ -963,8 +993,6 @@ class RuntimeTransactionTests(unittest.TestCase):
                     fixture.manual.write_bytes(b"manual\n")
                 if setup.get("failsafe"):
                     fixture.failsafe.write_bytes(b"failsafe\n")
-                if setup.get("charging"):
-                    fixture.charging.write_bytes(b"{}\n")
                 if setup.get("cmdline"):
                     fixture.cmdline.write_text(setup["cmdline"] + "\n", encoding="ascii")
                 before_page = fixture.misc.read_bytes()
@@ -2950,6 +2978,8 @@ class BootDefaultUcodeTests(unittest.TestCase):
             "linux": {"intent": "linux"},
             "openwrt": {"intent": "openwrt"},
             "unknown": {"intent": "mystery"},
+            "wrong-profile": {"profile": "changxing60"},
+            "missing-profile": {"profile": None},
             "trial": {"cmdline": "console=ttyS0 e5.openwrt=1\n"},
             "failsafe": {"extra_stats": ["/virtual/tmp/.failsafe"]},
             "manual": {"extra_stats": ["/virtual/run/openwrt-boot-manual"]},
@@ -2978,7 +3008,12 @@ class BootDefaultUcodeTests(unittest.TestCase):
             ("charging", {
                 "intent": "android",
                 "uptime": "12.345 0\n",
-                "extra_stats": ["/virtual/run/mu300/charging-boot.json"],
+                "cmdline": "console=ttyS0 androidboot.mode=charger\n",
+            }, 60000),
+            ("e5-charge-online", {
+                "intent": "android",
+                "uptime": "12.345 0\n",
+                "charge_state": '{"online":true}\n',
             }, 60000),
             ("elapsed", {
                 "intent": "android",
@@ -3084,7 +3119,7 @@ class PolicyAndStaticContractTests(unittest.TestCase):
         syntax_env = dict(os.environ)
         if GIT_USR_BIN.is_dir():
             syntax_env["PATH"] = str(GIT_USR_BIN) + os.pathsep + syntax_env.get("PATH", "")
-        for path in (HELPER, RPCD, SERVICE_FILE, STUB_FILE):
+        for path in (HELPER, RPCD, SERVICE_FILE):
             result = subprocess.run(
                 [SHELL, "-n", str(path)],
                 env=syntax_env,
@@ -3164,7 +3199,7 @@ class PolicyAndStaticContractTests(unittest.TestCase):
         )
 
     def test_runtime_sources_never_invoke_real_power_or_slot_commands(self) -> None:
-        sources = [HELPER, RPC_UC, AUTO_UC, RPCD, SERVICE_FILE, STUB_FILE]
+        sources = [HELPER, RPC_UC, AUTO_UC, RPCD, SERVICE_FILE]
         forbidden_patterns = [
             "/dev/block",
             "/sbin/reboot",
@@ -3222,15 +3257,22 @@ class PolicyAndStaticContractTests(unittest.TestCase):
         self.assertIn("return max(0, 60000 - int(uptime * 1000));", text)
         self.assertIn("after_charging", text)
         for gate in (
+            "profile_path",
             "command_line",
             "e5\\.openwrt=",
             "failsafe_path",
             "manual_path",
-            "charging_path",
+            "charge_state_path",
+            "charger_boot",
+            "external_power",
             "/usr/libexec/nx-boot-compat/nx-next-boot",
             "'--auto-default'",
         ):
             self.assertIn(gate, text)
+        self.assertNotIn("/run/mu300", text)
+        helper = HELPER.read_text(encoding="utf-8")
+        self.assertNotIn("/run/mu300", helper)
+        self.assertNotIn("MISC_FALLBACK", helper)
 
     def test_luci_menu_and_acl_expose_only_nxboot_contract(self) -> None:
         menu = json.loads(MENU_JSON.read_text(encoding="utf-8"))
@@ -3338,36 +3380,6 @@ class PolicyAndStaticContractTests(unittest.TestCase):
 
 
 class BootServiceAndGuardContractTests(unittest.TestCase):
-    def test_stub_refuses_all_legacy_boot_operations(self) -> None:
-        expected = (
-            "#!/bin/sh\n"
-            "# No re-arming or slot writes during NX validation.\n"
-            "exit 1\n"
-        )
-        self.assertEqual(
-            STUB_FILE.read_text(encoding="utf-8").replace("\r\n", "\n"),
-            expected,
-        )
-        if SHELL is None:
-            self.skipTest("requires a POSIX shell")
-        before = STUB_FILE.read_bytes()
-        for arguments in ([], ["status"], ["linux"], ["android"],
-                          ["--rearm"], ["--trial"]):
-            with self.subTest(arguments=arguments):
-                result = subprocess.run(
-                    [SHELL, str(STUB_FILE), *arguments],
-                    cwd=STUB_FILE.parent,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 1)
-                self.assertEqual(result.stdout, "")
-                self.assertEqual(result.stderr, "")
-        self.assertEqual(STUB_FILE.read_bytes(), before)
-
     def test_180_second_guard_owns_fallback_and_boot_compat_does_not_touch_it(self) -> None:
         guard = GUARD_BUILDER.read_text(encoding="utf-8")
         for required in (
@@ -3384,7 +3396,7 @@ class BootServiceAndGuardContractTests(unittest.TestCase):
                 self.assertIn(required, guard)
         import re
 
-        sources = [HELPER, RPC_UC, AUTO_UC, RPCD, SERVICE_FILE, STUB_FILE]
+        sources = [HELPER, RPC_UC, AUTO_UC, RPCD, SERVICE_FILE]
         for source in sources:
             text = source.read_text(encoding="utf-8")
             code = "\n".join(
@@ -3453,8 +3465,7 @@ class StageIntegrationTests(unittest.TestCase):
             self.assertEqual(
                 result["service_mode"], "auto_default_and_rearm")
             self.assertEqual(result["misc_source"], "/run/e5linux/misc-dev")
-            self.assertEqual(
-                result["misc_fallback"], "/run/mu300/misc-dev")
+            self.assertNotIn("misc_fallback", result)
             link = root / "etc/rc.d/S99nx-boot-default"
             self.assertTrue(link.is_symlink())
             self.assertEqual(
@@ -3465,7 +3476,7 @@ class StageIntegrationTests(unittest.TestCase):
                 encoding="utf-8")
             self.assertIn("/usr/lib/e5/storage.sh", service)
             self.assertIn("e5_storage_part misc", service)
-            self.assertIn("/run/mu300/misc-dev", service)
+            self.assertNotIn("/run/mu300/misc-dev", service)
             self.assertIn('export NX_BOOT_MISC="$target"', service)
             self.assertIn("status --json", service)
             self.assertIn("/usr/libexec/nx-boot-compat/boot-default.uc", service)
@@ -3491,25 +3502,16 @@ class StageIntegrationTests(unittest.TestCase):
         self.assertNotIn("/run/stay", source)
         self.assertNotIn(".trial-guard", source)
 
-    def test_boot_service_misc_fallback_executes_without_storage_sh(self) -> None:
+    def test_boot_service_fails_closed_without_storage_resolver(self) -> None:
         if SHELL is None:
             self.skipTest("requires a POSIX shell")
         module = runpy.run_path(str(STAGE_PATH))
         with tempfile.TemporaryDirectory(prefix="nx-boot-service-") as tmp:
             root = Path(tmp)
             runtime = root / "run/e5linux"
-            fallback = root / "run/mu300/misc-dev"
-            fallback.parent.mkdir(parents=True)
-            target = root / "dev/sda3"
-            target.parent.mkdir(parents=True)
-            target.write_bytes(FILL)
-            fallback.write_text(shell_path(target) + "\n", encoding="ascii")
-
             service = module["BOOT_DEFAULT_SERVICE"]
             service = service.replace(
                 "/usr/lib/e5/storage.sh", shell_path(root / "missing-storage.sh"))
-            service = service.replace(
-                "/run/mu300/misc-dev", shell_path(fallback))
             service = service.replace(
                 "/run/e5linux", shell_path(runtime))
             service = service.replace(
@@ -3538,12 +3540,9 @@ class StageIntegrationTests(unittest.TestCase):
                 errors="replace",
                 timeout=10,
             )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.strip(), shell_path(target))
-            self.assertEqual(
-                (runtime / "misc-dev").read_text(encoding="ascii").strip(),
-                shell_path(target),
-            )
+            self.assertEqual(result.returncode, 41, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertFalse(runtime.exists())
 
 
 if __name__ == "__main__":

@@ -937,16 +937,16 @@ class BtLtsOffline(unittest.TestCase):
             bytes.fromhex(EXPLICIT_ADDRESS.replace(':', ''))[::-1],
         )
 
-    def test_conflicting_mu300_and_unisoc_tty_owners_are_removed(self):
+    def test_conflicting_vendor_and_unisoc_tty_owners_are_removed(self):
         legacy_files = (
-            'etc/init.d/mu300-bt',
+            'etc/init.d/legacy-bt',
             'etc/init.d/unisoc-bt-transport',
-            'etc/systemd/system/mu300-bluetooth.service',
+            'etc/systemd/system/legacy-bluetooth.service',
             'etc/systemd/system/unisoc-bt-transport.service',
-            'opt/mu300/bin/bt-bringup',
-            'opt/mu300/bin/bluetooth-start',
-            'opt/mu300/bin/mu300-bt-init',
-            'opt/mu300/bin/h4-attach',
+            'opt/vendor/bin/bt-bringup',
+            'opt/vendor/bin/bluetooth-start',
+            'opt/vendor/bin/vendor-bt-init',
+            'opt/vendor/bin/h4-attach',
         )
         for relative in legacy_files:
             put(self.root, relative, 'legacy\n')
@@ -954,7 +954,7 @@ class BtLtsOffline(unittest.TestCase):
         rc_dir.mkdir(parents=True, exist_ok=True)
         rc_conflicts = []
         for name, target in (
-            ('S99mu300-bt', '../init.d/mu300-bt'),
+            ('S99legacy-bt', '../init.d/legacy-bt'),
             ('S64unisoc-bt-transport', '../init.d/unisoc-bt-transport'),
             ('S70e5-bt', '../init.d/e5-bt'),
         ):
@@ -967,8 +967,8 @@ class BtLtsOffline(unittest.TestCase):
         wants_links = []
         for directory, name in (
             ('multi-user.target.wants', 'unisoc-bt-transport.service'),
-            ('graphical.target.wants', 'mu300-bt.service'),
-            ('sysinit.target.wants', 'mu300-bluetooth.service'),
+            ('graphical.target.wants', 'legacy-bt.service'),
+            ('sysinit.target.wants', 'legacy-bluetooth.service'),
         ):
             wants = self.root / 'etc/systemd/system' / directory
             wants.mkdir(parents=True, exist_ok=True)
@@ -1010,7 +1010,7 @@ class BtLtsOffline(unittest.TestCase):
         }
         for relative, data in wifi_files.items():
             put(self.root, relative, data)
-        put(self.root, 'etc/init.d/mu300-bt', 'legacy\n')
+        put(self.root, 'etc/init.d/legacy-bt', 'legacy\n')
         put(self.root, 'etc/init.d/unisoc-bt-transport', 'legacy\n')
 
         def wifi_state():
@@ -1024,7 +1024,7 @@ class BtLtsOffline(unittest.TestCase):
 
         before = wifi_state()
         first = BT_LTS['stage'](self.root, candidate=self.candidate)
-        self.assertIn('etc/init.d/mu300-bt', first['removed_legacy'])
+        self.assertIn('etc/init.d/legacy-bt', first['removed_legacy'])
         self.assertIn('etc/init.d/unisoc-bt-transport', first['removed_legacy'])
         self.assertEqual(wifi_state(), before)
 

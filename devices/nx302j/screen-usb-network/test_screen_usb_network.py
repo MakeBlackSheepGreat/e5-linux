@@ -893,9 +893,6 @@ class GeneratorTest(unittest.TestCase):
         screen = self.root / 'usr/share/e5-infoscreen/settings.uc'
         screen.parent.mkdir(parents=True)
         shutil.copyfile(BASE_SETTINGS, screen)
-        dash = self.root / 'usr/libexec/rpcd/mu300dash'
-        dash.parent.mkdir(parents=True)
-        dash.write_text('# sentinel mu300dash\n', encoding='utf-8')
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
@@ -914,7 +911,6 @@ class GeneratorTest(unittest.TestCase):
         )
 
     def test_stage_patch_idempotence_and_no_rpc_edit(self):
-        before_dash = (self.root / 'usr/libexec/rpcd/mu300dash').read_bytes()
         before_screen = (self.root / 'usr/share/e5-infoscreen/settings.uc').read_bytes()
         check = self.run_generator('--check')
         self.assertEqual(check.returncode, 2)
@@ -941,10 +937,6 @@ class GeneratorTest(unittest.TestCase):
             self.assertIn(label, screen)
         self.assertIn('nxUsbNetworkAccess(s, \'usb_net_mode\')', screen)
         self.assertNotIn("type:s.net_available ? 'choice' : 'info'", screen)
-        self.assertEqual(
-            (self.root / 'usr/libexec/rpcd/mu300dash').read_bytes(),
-            before_dash,
-        )
 
         second_check = self.run_generator('--check')
         self.assertEqual(second_check.returncode, 0, second_check.stdout + second_check.stderr)

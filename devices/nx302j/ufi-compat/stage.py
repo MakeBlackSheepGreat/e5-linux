@@ -43,20 +43,23 @@ CONFIG = "var/lib/ufi-tools/config.json"
 TARGET_CONFIG = "etc/ufi-tools/config.json"
 ADAPTER = "usr/lib/ufi-tools/ufitools/api/nx_ufi.py"
 BRIDGE = "usr/libexec/nx302j/ufi-hotspot.uc"
-HOTSPOT_UFI = "usr/libexec/unisoc-modem/hotspot-ufi.uc"
+LEGACY_HOTSPOT_UFI = "usr/libexec/unisoc-modem/hotspot-ufi.uc"
 DEVICE_AGGREGATOR = "usr/libexec/nx302j/ufi-device.uc"
 DEVICE_ADAPTER = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py"
 DEVICE_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py"
 PROFILE = "etc/e5/device-profile"
 
 UPSTREAM_UI_SHA256 = "5dcd4f92c77111e7155fc87dbd7657ec3fcc61dafb963ec96876d2769a0c77d5"
-PATCHED_UI_SHA256 = "6503df63b7bcd427a7a35dc6bea93c4e064f76162213eccc0ce00963a6f78ee1"
+PATCHED_UI_SHA256 = "9f90caa86e05ad8d515e8927b838d77d298130cd7e9d597d0d99815782b4232c"
+PREVIOUS_PATCHED_UI_SHA256 = "6503df63b7bcd427a7a35dc6bea93c4e064f76162213eccc0ce00963a6f78ee1"
 LEGACY_PATCHED_UI_SHA256 = "e6d64933831899dfbdd4ea44693504de7ec2e1e20e89b9f3aa1cbfa3031ad70a"
 LEGACY_FILES_SHA256 = {
     "usr/libexec/unisoc-modem/hotspot-bridge.uc":
         "cd00b2d275b60effb7ec87a3eb2a0bcd57d011e00d0c0ff8100cda7fcfba723d",
     "usr/lib/ufi-tools/ufitools/api/nx_hotspot.py":
         "aa1c2030edccca9c95498f8125bf39715d62ede225252035a95fb3aecf2546ee",
+    LEGACY_HOTSPOT_UFI:
+        "18c03c3817e51888e9835239997ae1c99b36c3b83b0566091c164292b797a7d0",
 }
 WEAK_TOKEN_SHA256 = "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918"
 REQUIRED_UPSTREAM_SHA256 = {
@@ -67,18 +70,17 @@ REQUIRED_UPSTREAM_SHA256 = {
     UIFIELDS: "bccd6a302bfd27725fac6aef5a1b489d452a17c406390df057fef15e3f11aa15",
 }
 TEMPLATE_SHA256 = {
-    "hotspot-ufi.uc": "18c03c3817e51888e9835239997ae1c99b36c3b83b0566091c164292b797a7d0",
-    "nx-ufi-bridge.uc": "df9e87e43f0be90c8157d5c8eb1b356987bb22dd78c85ead47dea2ea880677cf",
-    "nx_ufi.py": "b88d644703449483c3d3cdcbb4d3c5546d796a6fad3b27c18d2c0bcd0edb9bbc",
+    "nx-ufi-bridge.uc": "51e9e984a05567a360fdab5cc125497fa17d8abdfdbf9ef074dd857c4e6a7da7",
+    "nx_ufi.py": "a05919156d22811ccf662f4cbfa15c9bf32c55313b57214cb8bfa885df082651",
     "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
-    "ufi-device.uc": "e37920f17da9c08de5adf06e3a4cd797a23907fa891f6c111813e6660c1c6fd5",
-    "nx_ufi_device.py": "622e107b4e21d63bc30d1542cd77e51b2c7bae4f9805a45bd6981b3b2db1addb",
+    "ufi-device.uc": "93099a5c0e5a2a09b0b0b646f5c01136bdf63f99afd75f028125f36e6a46a930",
+    "nx_ufi_device.py": "cdb2e0659b6440545eb4031b629267fbe6b200bd5ee91054b99cfcb5591dfe69",
 }
 
 IMPORT_ANCHOR = "from ..uifields import UiFields, qr_placeholder_svg\n"
 IMPORT_PATCH = (
     IMPORT_ANCHOR
-    + "\n# NX302J_UFI_COMPAT_V1: discover the standalone hostapd owner.\n"
+    + "\n# NX302J_UFI_COMPAT_V1: route hotspot fields/actions through standard UCI hotspot.\n"
     + "from . import nx_ufi as _nx_ufi\n"
     + "from . import nx_ufi_device_routes as _nx_ufi_device_routes\n"
 )
@@ -262,7 +264,20 @@ def patch_ui_compat(raw: bytes) -> bytes:
     if MARKER in text or LEGACY_MARKER in text:
         if text.count(MARKER) == 1 and LEGACY_MARKER not in text:
             if digest != PATCHED_UI_SHA256:
-                raise ValueError("unknown patched ui_compat.py content")
+                if digest != PREVIOUS_PATCHED_UI_SHA256:
+                    raise ValueError("unknown patched ui_compat.py content")
+                old_comment = (
+                    "# NX302J_UFI_COMPAT_V1: discover the standalone hostapd owner."
+                )
+                new_comment = (
+                    "# NX302J_UFI_COMPAT_V1: route hotspot fields/actions "
+                    "through standard UCI hotspot."
+                )
+                if text.count(old_comment) != 1:
+                    raise ValueError("unknown patched ui_compat.py content")
+                text = text.replace(old_comment, new_comment, 1)
+                if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
+                    raise ValueError("migrated ui_compat.py hash mismatch")
             return text.encode("utf-8")
         if text.count(LEGACY_MARKER) == 1 and MARKER not in text:
             if digest != LEGACY_PATCHED_UI_SHA256:
@@ -379,21 +394,19 @@ def _template(name: str, marker: str) -> bytes:
 def _outputs(root: Path) -> Dict[str, Tuple[bytes, int]]:
     compat = patch_ui_compat(_path(root, UI_COMPAT).read_bytes())
     bridge = _template("nx-ufi-bridge.uc", BRIDGE_MARKER)
-    hotspot_ufi = _template("hotspot-ufi.uc", "NX302J_UFI_HOTSPOT_PROJECTION_V1")
     adapter = _template("nx_ufi.py", MARKER)
     device_aggregator = _template("ufi-device.uc", "NX302J_UFI_DEVICE_V1")
     device_adapter = _template("nx_ufi_device.py", "NX302J_UFI_DEVICE_V1")
     device_routes = _template("nx_ufi_device_routes.py", "NX302J_UFI_DEVICE_ROUTES_V1")
     outputs = {
         BRIDGE: (bridge, 0o755),
-        HOTSPOT_UFI: (hotspot_ufi, 0o644),
         ADAPTER: (adapter, 0o644),
         DEVICE_AGGREGATOR: (device_aggregator, 0o755),
         DEVICE_ADAPTER: (device_adapter, 0o644),
         DEVICE_ROUTES: (device_routes, 0o644),
         UI_COMPAT: (compat, 0o644),
     }
-    for name in (BRIDGE, HOTSPOT_UFI, ADAPTER, DEVICE_AGGREGATOR, DEVICE_ADAPTER, DEVICE_ROUTES):
+    for name in (BRIDGE, ADAPTER, DEVICE_AGGREGATOR, DEVICE_ADAPTER, DEVICE_ROUTES):
         target = _path(root, name, output=True)
         if os.path.lexists(target) and target.read_bytes() != outputs[name][0]:
             raise ValueError("refusing to overwrite unknown file: " + name)
@@ -402,8 +415,7 @@ def _outputs(root: Path) -> Dict[str, Tuple[bytes, int]]:
 
 def _legacy_cleanup(root: Path) -> Tuple[str, ...]:
     ui_text = _normalized(_path(root, UI_COMPAT).read_bytes(), UI_COMPAT)
-    if LEGACY_MARKER not in ui_text:
-        return ()
+    legacy_ui = LEGACY_MARKER in ui_text
     obsolete = []
     for relative, expected in LEGACY_FILES_SHA256.items():
         target = _path(root, relative, output=True)
@@ -413,7 +425,9 @@ def _legacy_cleanup(root: Path) -> Tuple[str, ...]:
             raise ValueError("refusing to remove non-file legacy output: " + relative)
         digest = _sha256(_normalized(target.read_bytes(), relative).encode("utf-8"))
         if digest != expected:
-            raise ValueError("refusing to remove unknown legacy file: " + relative)
+            if legacy_ui or relative == LEGACY_HOTSPOT_UFI:
+                raise ValueError("refusing to remove unknown legacy file: " + relative)
+            continue
         obsolete.append(relative)
     return tuple(obsolete)
 

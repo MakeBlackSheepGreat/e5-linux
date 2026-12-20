@@ -158,8 +158,8 @@ if (scenario.storagePath !== undefined) {
 
 const commands = [];
 const popenCalls = [];
-const loadfileCalls = [];
 const hotspotCalls = [];
+const cursorCalls = [];
 const CONTROL_KEYS = [
     'stdout', 'exit', '__stdout', '__exit', '__readThrow', '__closeThrow',
     '__popenNull',
@@ -252,37 +252,25 @@ const fsModule = {
 };
 
 let capturedOutput = '';
-const sandbox = {
-    fs: fsModule,
-    loadfile(filePath, options) {
-        const requested = normalizePattern(filePath);
-        loadfileCalls.push({
-            path: requested,
-            options: clone(options || {}),
-        });
-        if (scenario.loadfileFailure === true
-            || !Object.prototype.hasOwnProperty.call(scenario, 'hotspotOwner')) {
+const hotspotModule = {
+    snapshot(cursorValue) {
+        hotspotCalls.push({ method: 'snapshot' });
+        cursorCalls.push(cursorValue || null);
+        if (scenario.hotspotThrow === true
+            || scenario.hotspotSnapshotFailure === true) {
+            throw new Error('simulated standard hotspot failure');
+        }
+        if (!Object.prototype.hasOwnProperty.call(scenario, 'hotspotSnapshot')) {
             return null;
         }
-        return function factory() {
-            if (scenario.hotspotFactoryFailure === true) {
-                throw new Error('simulated owner factory failure');
-            }
-            return function handler(method, path, body) {
-                hotspotCalls.push({
-                    method: String(method),
-                    path: String(path),
-                    body: clone(body || {}),
-                });
-                if (scenario.hotspotCallFailure === true) {
-                    throw new Error('simulated owner snapshot failure');
-                }
-                if (method === 'GET' && path === '/snapshot') {
-                    return clone(scenario.hotspotOwner);
-                }
-                return null;
-            };
-        };
+        return clone(scenario.hotspotSnapshot);
+    },
+};
+const sandbox = {
+    fs: fsModule,
+    hotspot: hotspotModule,
+    cursor() {
+        return { kind: 'uci-cursor' };
     },
     print(...values) {
         capturedOutput += values
@@ -372,8 +360,8 @@ if (traceFile) {
         raw: capturedOutput,
         commands,
         popenCalls,
-        loadfileCalls,
         hotspotCalls,
+        cursorCalls,
         executionError,
     }), 'utf8');
 }

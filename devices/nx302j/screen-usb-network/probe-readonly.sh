@@ -54,14 +54,12 @@ for master in /sys/class/net/*/master; do
     [ -L "$master" ] && echo "$master -> $(readlink -f "$master")"
 done
 echo "=== rpc ==="
-ubus -t 5 call mu300dash usb_get '{}' 2>&1 || :
+/usr/libexec/unisoc-modem/device-usb get 2>&1 || :
 echo "=== backend ==="
 for file in \
-    /usr/libexec/rpcd/mu300dash \
     /usr/libexec/unisoc-modem/device-usb \
     /usr/libexec/unisoc-modem/device-usb.nx302j-base \
     /usr/libexec/unisoc-modem/device-usb.nx302j-network-base \
-    /usr/libexec/unisoc-modem/hotspot-ufi.uc \
     /usr/libexec/unisoc-modem/screen-usb-role \
     /usr/libexec/unisoc-modem/screen-usb-network
 do

@@ -71,14 +71,24 @@ SERVICE_LINKS = (
     ("etc/rc.d/S96e5-apn-auto", "../init.d/e5-apn-auto"),
 )
 
-LEGACY_START_SERVICES = {
-    "mu300-atd",
-    "mu300cell",
-    "mu300-network-recovery",
-    "mu300-ndp",
-    "mu300-post",
-    "mu300-sipa",
+ALLOWED_NETWORK_SERVICES = {
+    "modemmanager",
+    "e5-sipc-wwan",
+    "e5-apn-auto",
+    "e5-network-recovery",
+    "e5-mm-state",
+    "e5-modemd",
+    "e5-modem-log",
 }
+
+_LEGACY_RUNTIME_PATTERNS = (
+    re.compile(r"(?:^|[-_.])(?:at|atd)(?:\d+)?(?:$|[-_.])", re.ASCII),
+    re.compile(r"cell(?:[-_.]|$)", re.ASCII),
+    re.compile(
+        r"(?:^|[-_.])(?:cpd|sipa|modem|mobile-data|ndp)(?:$|[-_.])",
+        re.ASCII,
+    ),
+)
 
 REQUIRED_PROTO_MARKERS = (
     "proto_modemmanager_init_config",
@@ -285,6 +295,29 @@ def _append_block(lines: list[str], block: str, nl: str) -> None:
     lines.extend(line + nl for line in block.splitlines())
 
 
+def _legacy_owner_service(name: str) -> bool:
+    lowered = name.lower()
+    if lowered in ALLOWED_NETWORK_SERVICES or lowered.startswith("t551m-"):
+        return False
+    tokens = re.split(r"[-_.]", lowered)
+    if any(
+        token in {"at", "atd", "cell", "cpd", "sipa", "ndp"}
+        or re.fullmatch(r"(?:at|atd|cell|cpd|sipa)\d+", token)
+        for token in tokens
+    ):
+        return True
+    if lowered.endswith(("cell", "atd", "sipa")):
+        return True
+    return lowered.endswith(("-network-recovery", "-post"))
+
+
+def _legacy_owner_runtime(name: str) -> bool:
+    lowered = name.lower()
+    if lowered.startswith("t551m-"):
+        return False
+    return any(pattern.search(lowered) for pattern in _LEGACY_RUNTIME_PATTERNS)
+
+
 def patch_network(text: str) -> tuple[str, dict, list[str]]:
     """Convert only the WAN/LAN keys needed by the E5 ModemManager stack."""
     original = text
@@ -303,7 +336,7 @@ def patch_network(text: str) -> tuple[str, dict, list[str]]:
         proto = _get_option(lines, wan, "proto")
         device = _get_option(lines, wan, "device")
         info["proto_before"] = proto
-        if proto not in (None, "", "mu300cell", "modemmanager"):
+        if proto not in (None, "", "modemmanager"):
             blockers.append("foreign-wan-proto")
         if device not in (None, "", "unisoc-sipc"):
             blockers.append("foreign-wan-device")
@@ -477,13 +510,12 @@ def _runtime_blockers(root: Path) -> list[str]:
         for entry in sorted(rc_dir.iterdir(), key=lambda item: item.name):
             match = _RC_LINK.match(entry.name)
             if (match and entry.name.startswith("S")
-                    and match.group(1) in LEGACY_START_SERVICES):
+                    and _legacy_owner_service(match.group(1))):
                 blockers.append("legacy-owner-enabled: etc/rc.d/" + entry.name)
     run = root / "run"
     if run.is_dir() and not run.is_symlink():
-        for pattern in ("mu300-at*", "mu300cell-*", "mu300-modem",
-                        "mu300-mobile-data-*", "e5-at", "unisoc-cpd"):
-            for path in sorted(run.glob(pattern), key=lambda item: item.name):
+        for path in sorted(run.iterdir(), key=lambda item: item.name):
+            if _legacy_owner_runtime(path.name):
                 blockers.append("legacy-owner-runtime: run/" + path.name)
     return blockers
 

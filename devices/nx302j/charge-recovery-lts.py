@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Restore the pinned NX302J BQ256xx/FGU support in an offline kernel tree.
 
-The adapter applies the reviewed MU300 host patches to a staging copy first.
+The adapter applies the reviewed NX302J power-driver patches to a staging copy first.
 It changes the requested tree only after every patch and compatible match has
 been validated. It never builds, deploys, flashes, accesses a device or uses
 the network.

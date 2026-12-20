@@ -1,7 +1,7 @@
 'use strict';
 
-// Offline Node.js emulation for nx-ufi-bridge.uc and its mocked owner.
-// It exercises the real bridge source in a sandbox and records owner calls.
+// Offline Node.js emulation for nx-ufi-bridge.uc and the standard UCI hotspot
+// module it imports. It records module delegation without claiming ABI parity.
 // It is not a libucode parser and cannot validate OpenWrt ABI compatibility.
 
 const fs = require('node:fs');
@@ -31,11 +31,8 @@ const original = fs.readFileSync(bridgePath, 'utf8')
 const source = original.replace(/\[\[:cntrl:\]\]/g, '[\\x00-\\x1f\\x7f]');
 
 let capturedOutput = '';
-const ownerCalls = [];
-const loadCalls = [];
-const factoryCalls = [];
-const ownerScenario = scenario.owner || {};
-let responses = clone(ownerScenario.responses || {});
+const hotspotCalls = [];
+const cursorCalls = [];
 
 function ucodeType(value) {
     if (value === null || value === undefined) return 'null';
@@ -82,50 +79,33 @@ function ucodeSprintf(format, ...values) {
     });
 }
 
-function nextResponse(key) {
-    const entry = responses[key];
-    if (Array.isArray(entry)) {
-        const next = entry.length ? entry.shift() : null;
-        responses[key] = entry;
-        return next;
-    }
-    return entry === undefined ? null : entry;
+function cursor() {
+    const value = { kind: 'uci-cursor' };
+    cursorCalls.push(value);
+    return value;
 }
 
-function fakeOwner(method, requestPath, body) {
-    const call = {
-        method: String(method),
-        path: String(requestPath),
-        body: clone(body),
-    };
-    ownerCalls.push(call);
-    if (ownerScenario.throwOnCall === true
-        || (Array.isArray(ownerScenario.throwOn)
-            && ownerScenario.throwOn.includes(call.method + ' ' + call.path))) {
-        throw new Error('simulated owner failure');
-    }
-    const response = nextResponse(call.method + ' ' + call.path);
-    if (response && response.__throw === true) {
-        throw new Error(String(response.message || 'simulated owner failure'));
-    }
-    return clone(response);
-}
-
-function loadfile(modulePath, options) {
-    loadCalls.push({
-        path: String(modulePath),
-        options: options ? clone(options) : null,
-    });
-    if (ownerScenario.loadThrows === true) {
-        throw new Error('simulated owner load failure');
-    }
-    if (ownerScenario.factoryNotFunction === true) return null;
-    return function factory() {
-        factoryCalls.push(true);
-        if (ownerScenario.factoryReturnsNull === true) return null;
-        return fakeOwner;
-    };
-}
+const hotspot = {
+    ufi_fields() {
+        hotspotCalls.push({ method: 'ufi_fields' });
+        if (scenario.hotspotFieldsThrow === true)
+            throw new Error('simulated hotspot field failure');
+        if (!Object.prototype.hasOwnProperty.call(scenario, 'hotspotFields'))
+            return null;
+        return clone(scenario.hotspotFields);
+    },
+    ufi_action(cursorValue, form) {
+        hotspotCalls.push({
+            method: 'ufi_action',
+            form: clone(form),
+        });
+        if (scenario.hotspotActionThrow === true)
+            throw new Error('simulated hotspot action failure');
+        if (!Object.prototype.hasOwnProperty.call(scenario, 'hotspotActionResult'))
+            return null;
+        return clone(scenario.hotspotActionResult);
+    },
+};
 
 const fsModule = {
     stdin: {
@@ -137,7 +117,8 @@ const fsModule = {
 
 const sandbox = {
     fs: fsModule,
-    loadfile,
+    cursor,
+    hotspot,
     print(...values) {
         capturedOutput += values
             .map(value => value === null || value === undefined ? '' : String(value))
@@ -212,9 +193,8 @@ if (trace || scenario.traceFile) {
         result: parsed,
         parseFailure,
         raw: capturedOutput,
-        ownerCalls,
-        loadCalls,
-        factoryCalls,
+        hotspotCalls,
+        cursorCalls,
     };
     if (scenario.traceFile) {
         fs.writeFileSync(scenario.traceFile, JSON.stringify(report), 'utf8');

@@ -7,7 +7,9 @@
 1. `artifacts/reference/UFI-TOOLS` 中的原始 UFI-TOOLS Android 参考源码。
 2. `e5-linux/rootfs/overlay/usr/lib/ufi-tools/ufitools` 中的 Linux UFI-TOOLS 移植，包括 `sysinfo.py`、`api/base.py`、`uifields.py` 和 `api/ui_compat.py`。
 
-本候选复用现有板级状态来源：`mu300-charge`、`e5-charge`、`mu300dash.usb_get` 与 `nxboot.status`。因此它与 Android 原件的进程内 Android API 和 Linux 端口的单机默认实现均存在差异，以下逐项记录。
+本候选复用现有板级状态来源：`e5-charge`、`device-usb get`、标准 UCI
+`hotspot.uc` 与 `nxboot.status`。因此它与 Android 原件的进程内 Android API 和
+Linux 端口的单机默认实现均存在差异，以下逐项记录。
 
 ## 一、顶层合同
 
@@ -20,7 +22,7 @@
 | `partial` | boolean | 任一来源、合同或子采集失败时为 `true`。 |
 | `device` | object | 本机设备信息。 |
 | `usb` | object | USB 角色与能力状态。 |
-| `hotspot` | object | 独立 `hostapd.wlan0` 的脱敏发现状态。 |
+| `hotspot` | object | 标准 UCI `hotspot.uc` 的脱敏发现状态。 |
 | `charge` | object | 充电与限充状态。 |
 | `boot` | object | 启动目标与约束。 |
 | `selinux` | object | SELinux 状态。 |
@@ -44,7 +46,7 @@
 | `battery.current_ma` | number 或 null | RPC 有值时取 `current_ma`，否则由 sysfs `current_now` 微安除以 1000。 |
 | `battery.current_uA` | integer 或 null | 由选中的 `current_ma` 乘 1000 并取整，或直接使用 sysfs `current_now`。sysfs 回退时为原始整数。 |
 | `battery.voltage_uV` | integer 或 null | 来自 sysfs `voltage_now`。 |
-| `battery.source` | string | `mu300-charge`、`e5-charge`、`sysfs-fallback` 或 `unavailable`。 |
+| `battery.source` | string | `e5-charge`、`sysfs-fallback` 或 `unavailable`。 |
 | `thermal.max_c` | integer | 过滤后温区最大值，无温区时为 `-1`。 |
 | `thermal.zones` | array | 每项 `{type, temp}`。温区名包含 `chg/front/frame/wcn/usb/bcl/interface/skin/back` 时排除，温度仅接受 `0..124000`。 |
 | `cpu.usage_percent` | number 或 null | 由 `/proc/stat` 自启动累计值计算。 |
@@ -78,9 +80,9 @@
 | 字段 | 类型 | 规则 |
 |---|---|---|
 | `ok` | boolean | 来源有效且 `raw.ok` 为真时为 `true`；均不可用或不可读时为 `false`。 |
-| `source` | string | `mu300-charge`、`e5-charge` 或 `unavailable`。 |
-| `source_ok` | boolean | 至少一个来源通过结构校验。 |
-| `source_conflict` | boolean | 两个来源都通过校验且公共字段不一致。 |
+| `source` | string | `e5-charge` 或 `unavailable`。 |
+| `source_ok` | boolean | `e5-charge` 来源通过结构校验。 |
+| `source_conflict` | boolean | 固定为 `false`；只存在 `e5-charge` 一个来源。 |
 | `supported` | boolean | 来源 `supported`，缺省为 `false`。 |
 | `available` | boolean | 来源 `available`。 |
 | `capacity` | integer 或 null | `0..100` 电量百分比。 |
@@ -109,10 +111,10 @@
 
 | 项目 | 本候选规则 | 现有充电来源与上游差异 |
 |---|---|---|
-| 来源顺序 | `mu300-charge` 优先，`e5-charge` 回退，并在双源有效时交叉核对。 | UFI 上游没有统一的充电 RPC 聚合器。 |
+| 来源 | 只读取 `e5-charge.get`，失败时输出 `unavailable`，电池信息可回退 sysfs。 | UFI 上游没有统一的充电 RPC 聚合器。 |
 | 缺失布尔字段 | 必需布尔字段为 `available/online/enabled/power_on/full_once/stopped`。缺失或类型无效时该来源合同失败。 | `e5-charge.get` 常见公共字段不含 `supported/paused/pending/reason/nx_gate/charge_type`；本候选对附加字段使用保守缺省值。 |
 | 阈值缺失 | 有效来源要求 `start`、`stop` 为 `0..100` 整数。 | `charge-rpc` 文档记录两个上游 `get` 均提供阈值，NX 附加字段另算。 |
-| 双源冲突 | 保留 `mu300-charge`，设置 `source_conflict:true`，记录 `charge_source_mismatch`。 | 两个来源本身不提供冲突标记。 |
+| `sources` 键 | 只输出 `e5-charge`，不接受旧来源别名。 | 上游没有该聚合对象。 |
 | `limit` 对象 | 聚合器计算并输出。 | 上游 RPC 输出平铺字段，无 `limit` 子对象。 |
 | `reason` 枚举 | 文本透传并限长。 | 上游仅记录 `limit`、`manual` 等策略原因，聚合器不绑定固定枚举。 |
 | 错误码 | 来源失败保留 `ubus_*`、`source_too_large`、`invalid_json`、`invalid_object`、`source_contract_invalid` 或 `source_rejected`。 | `charge-rpc` 的 RPC 写错误码保持原语义，本候选只读，不执行写方法。 |
@@ -124,7 +126,7 @@
 | 字段 | 类型 | 规则 |
 |---|---|---|
 | `ok` / `source_ok` | boolean | 来源有效且通过合同校验时为真。 |
-| `source` | string | 固定 `mu300dash.usb_get`。 |
+| `source` | string | 固定 `device-usb.get`。 |
 | `role` | string | 允许 `auto/device/host/none`。失败时为 `none`。 |
 | `policy` | string | 允许 `auto/device/host`。 |
 | `usb_link` | object | `{state, links}`；`state` 为 `connected/disconnected/unavailable`，链路项仅保留数值 `mbps` 与非空 `speed`。 |
@@ -173,52 +175,58 @@
 
 | 字段 | 类型 | 规则 |
 |---|---|---|
-| `ok` / `source_ok` | boolean | 所有者快照通过读取和字段校验时为真。 |
-| `source` | string | 固定 `nx-hotspot.snapshot`。 |
-| `available` / `configured` | boolean | 所有者快照包含合法 `wifi` 对象时为真，失败时为假。 |
-| `enabled` / `up` | boolean | 来自所有者 `wifi.up`，失败时均为假。 |
-| `iface` / `radio` | string | 固定 `wlan0`。 |
+| `ok` / `source_ok` | boolean | 标准 UCI `hotspot.uc` 快照通过读取和字段校验时为真。 |
+| `source` | string | 固定 `hotspot.uc`。 |
+| `available` / `configured` | boolean | 来自 `hotspot.uc` 的标准 UCI 快照；不可读时为假。 |
+| `enabled` / `up` | boolean | 来自标准快照且必须一致；失败时均为假。 |
+| `iface` / `radio` | string | 固定 `default_radio0` / `radio0`。 |
 | `owner` | string | 固定 `hostapd.wlan0`。 |
-| `manager` | string | 固定 `nx-e5`。 |
-| `ssid` | string | 所有者 SSID，最长 32 字节且无控制字符；失败时为空串。 |
-| `secured` | boolean | 来自所有者；失败时为假。 |
-| `hidden` | boolean | 来自所有者；失败时为假。 |
+| `manager` | string | 固定 `netifd`。 |
+| `ssid` | string | 标准 UCI SSID，最长 32 字节且无控制字符；失败时为空串。 |
+| `secured` | boolean | 来自标准快照；失败时为假。 |
+| `hidden` | boolean | 来自标准快照；失败时为假。 |
 | `encryption` | string | `secured=true` 时为 `psk2`，否则可读状态为 `none`，失败时为空串。 |
 | `auth_mode` | string | `secured=true` 时为 `WPA2PSK`，否则可读状态为 `OPEN`，失败时为空串。 |
 | `channel` | string 或 null | 规范化后的信道数字字符串，例如 `"36"`；不可读为 `null`。 |
 | `band` | string | `2G`、`5G` 或空串。所有者缺失 band 时按信道或频率推导。 |
 | `freq` | number 或 null | 正频率，上限 100000；不可读为 `null`。 |
 | `qr_revision` | string 或 null | 所有者二维码版本，最长 128 字节；不可读为 `null`。 |
-| `clients_known` | boolean | 仅当 `known=true`、`up=true` 且客户端数组全部合法时为真。 |
+| `clients_known` | boolean | 仅当标准快照的 `clients_known=true`、`up=true` 且客户端数组全部合法时为真。 |
 | `client_count` | integer 或 null | 去重后的 Wi-Fi 客户端数量；`clients_known=false` 时为 `null`。 |
 | `error` / `detail` | string | 稳定错误码或所有者错误详情，均受长度与控制字符约束。失败时 `error` 非空。 |
 
-聚合器只加载固定路径 `/opt/nx-e5/nx-hotspot.uc`，并且只调用 `GET /snapshot`。它不请求 `/wifi-key`，不输出客户端 MAC 列表或密码，不读取或写入 UCI wireless，也不调用 `hostapd`、`netifd`、`wifi reload` 或任何热点切换接口。
+聚合器固定导入 `/usr/libexec/unisoc-modem/hotspot.uc` 并调用
+`hotspot.snapshot(cursor())`。该模块由 `hotspot-compat/hotspot-standard-uci.uc`
+安装，读取标准 `wireless` UCI 与 `network.wireless` 运行时状态。聚合器只使用
+快照字段，不输出客户端 MAC 列表或密码，也不调用任何热点写入接口。
 
-所有者快照来自真实设备当前结构：
+标准快照包含以下已消费字段：
 
 ```json
 {
-  "known": true,
-  "wifi": {
-    "ssid": "...",
-    "enabled": true,
-    "up": true,
-    "pending": false,
-    "state": "on",
-    "error": null,
-    "channel": "36",
-    "freq": 5180,
-    "band": "5G",
-    "secured": true,
-    "hidden": false,
-    "qr_revision": "..."
-  },
+  "available": true,
+  "configured": true,
+  "enabled": true,
+  "up": true,
+  "iface": "default_radio0",
+  "radio": "radio0",
+  "owner": "hostapd.wlan0",
+  "manager": "netifd",
+  "ssid": "...",
+  "encryption": "psk2+ccmp",
+  "channel": "36",
+  "freq": 5180,
+  "band": "5g",
+  "secured": true,
+  "hidden": false,
+  "qr_revision": "...",
+  "error": null,
+  "clients_known": true,
   "clients": []
 }
 ```
 
-上例省略真实 SSID 与二维码版本。聚合器会校验已使用的字段类型和范围，允许所有者附加向前兼容字段。所有者缺少 `wifi` 且 `known=false` 时返回 `hotspot_unavailable`；顶层字段类型或范围无效，或 `clients` 不是数组时返回 `hotspot_contract_invalid`，两种情况下热点组都降级为不可用。客户端数组内存在非法条目时，热点状态保持可读，`clients_known` 变为 `false`，`client_count` 为 `null`。
+上例省略真实 SSID 与二维码版本。聚合器会校验已使用的字段类型和范围，允许标准快照附加向前兼容字段。快照不可读或 `available=false` 时返回 `hotspot_unavailable`；顶层字段类型或范围无效，或 `clients` 不是数组时返回 `hotspot_contract_invalid`，两种情况下热点组都降级为不可用。客户端数组内存在非法条目时，热点状态保持可读，`clients_known` 变为 `false`，`client_count` 为 `null`。
 
 ### 与热点兼容路由的关系
 
@@ -331,8 +339,7 @@ Android 原件额外输出的 `billing_cycle_data`、`billing_cycle_start`、`bi
 
 | 场景 | 输出 |
 |---|---|
-| `mu300-charge.get` 失败，`e5-charge.get` 有效 | 使用 `e5-charge`，`ok:false`、`partial:true`，保留失败来源错误码。 |
-| 两个充电源失败 | `charge.source:"unavailable"`、`source_ok:false`、`available:false`，电池可回退 sysfs。 |
+| `e5-charge.get` 失败 | `charge.source:"unavailable"`、`source_ok:false`、`available:false`，电池可回退 sysfs；`ok:false`、`partial:true`。 |
 | 充电源返回非法 JSON | 来源错误为 `invalid_json`。 |
 | 充电源 JSON 合法但不是对象 | 来源错误为 `invalid_object`。 |
 | 来源输出超过 256 KiB | 来源错误为 `source_too_large`。 |
@@ -343,7 +350,7 @@ Android 原件额外输出的 `billing_cycle_data`、`billing_cycle_start`、`bi
 | USB 来源失败或合同错误 | `usb.source_ok:false`、`role:"none"`、`host_supported:false`、`typec_mode:"unknown"`。 |
 | USB 能力矛盾或强制覆盖 | 保留可审计来源，关闭危险能力，`ok:false`，记录 `usb_contract_invalid`。 |
 | 启动来源失败或模板异常 | `boot.source_ok:false`、目标 `unknown`、能力全关，记录稳定错误码。 |
-| 热点所有者缺失、加载失败或快照缺少 `wifi` | `hotspot.source_ok:false`、`available:false`、`up:false`、`WiFiModuleSwitch:"0"`，记录 `hotspot_unavailable`。 |
+| 标准热点快照缺失、调用失败或 `available=false` | `hotspot.source_ok:false`、`available:false`、`up:false`、`WiFiModuleSwitch:"0"`，记录 `hotspot_unavailable`。 |
 | 热点快照顶层字段类型、范围无效或 `clients` 不是数组 | `hotspot.source_ok:false`、`available:false`、`up:false`，记录 `hotspot_contract_invalid`。 |
 | 客户端数组含非法 MAC 或 `via` 字段 | 热点仍可用，`clients_known:false`、`client_count:null`，不输出客户端列表。 |
 | 热点所有者返回非空安全错误文本 | 保留合法快照并记录 `hotspot_reported_error`，顶层 `ok:false`、`partial:true`。 |
@@ -358,4 +365,4 @@ Android 原件额外输出的 `billing_cycle_data`、`billing_cycle_start`、`bi
 
 聚合器不读取热点 PSK，因此完整的 `queryAccessPointInfo` 仍依赖 `ufi-compat` 的热点适配层。Android 切换只读取 `nxboot.status`，不提供写动作，也不调度重启。USB host 切换涉及 Type-C 重新协商和管理通道中断，不在本候选的只读路径中执行。
 
-以上差异表基于仓库当前源码和 2026-12-18 实机只读证据核对。部署前仍须在目标环境验证真实 ubus ACL、ucode 版本支持的 `fs.glob`、`loadfile` 与 pipe 行为、sysfs 实际布局和 UFI Panel 客户端请求字段。
+以上差异表基于仓库当前源码和 2026-12-18 实机只读证据核对。部署前仍须在目标环境验证真实 ubus ACL、ucode 版本支持的 `fs.glob`、标准 `hotspot.uc` 导入与 pipe 行为、sysfs 实际布局和 UFI Panel 客户端请求字段。

@@ -121,46 +121,6 @@ function loadFactory(filename, responder) {
   return { View, declarations };
 }
 
-async function checkSounds() {
-  const unavailable = loadFactory('sounds.js', () => Promise.reject(new Error('object not found')));
-  assert(unavailable.declarations.length === 1, 'sounds must declare one RPC');
-  assert(
-    unavailable.declarations[0].object === 'e5-sounds' &&
-      unavailable.declarations[0].method === 'status',
-    'sounds may only declare e5-sounds.status'
-  );
-  let instance = new unavailable.View();
-  let initial = await instance.load();
-  assert(initial.state === 'unavailable', 'missing sounds backend must be unavailable');
-  let root = instance.render(initial);
-  let banner = root.querySelector('#nx-sounds-banner');
-  assert(banner.attributes['data-state'] === 'unavailable', 'sounds banner must be unavailable');
-  assert(banner.text().includes('当前不可用'), 'sounds page must state unavailable');
-  let buttons = [];
-  root.walk(node => {
-    if (node.tag === 'button') {
-      buttons.push(node.text());
-    }
-  });
-  assert(
-    buttons.every(label => label === '重新检查后端'),
-    'unavailable sounds page must not expose write controls'
-  );
-
-  const available = loadFactory('sounds.js', () => Promise.resolve({ ok: true }));
-  instance = new available.View();
-  initial = await instance.load();
-  assert(initial.state === 'read-only', 'responder must remain read-only');
-  root = instance.render(initial);
-  banner = root.querySelector('#nx-sounds-banner');
-  assert(banner.text().includes('后端已响应'), 'available backend must be read-only probe');
-  assert(
-    available.declarations.length === 1 &&
-      available.declarations[0].method === 'status',
-    'available sounds page must not declare writes'
-  );
-}
-
 async function checkNv() {
   const unavailable = loadFactory('nv-readonly.js', () => Promise.reject(new Error('object not found')));
   assert(unavailable.declarations.length === 1, 'NV must declare one RPC');
@@ -214,12 +174,10 @@ async function checkNv() {
 }
 
 Promise.resolve()
-  .then(checkSounds)
   .then(checkNv)
   .then(() => {
     console.log(JSON.stringify({
       status: 'ok',
-      sounds: ['unavailable', 'read-only'],
       nv: ['unavailable', 'available', 'not-readonly']
     }));
   })

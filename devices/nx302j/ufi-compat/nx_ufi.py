@@ -1,9 +1,10 @@
 """NX302J UFI-TOOLS hotspot adapter.
 
-UFI-TOOLS normally discovers a hotspot through NetworkManager. NX302J keeps
-hostapd as the sole owner of wlan0 and deliberately has no wireless UCI
-configuration for netifd to consume. This module projects the owner's snapshot
-into the two UFI fields used by the web panel without changing that ownership.
+UFI-TOOLS normally discovers a hotspot through NetworkManager. NX302J uses
+OpenWrt standard ``wireless`` UCI with the shared
+``/usr/libexec/unisoc-modem/hotspot.uc`` backend. This module invokes a fixed
+bridge that delegates to that backend and validates the two UFI fields used by
+the web panel.
 """
 from __future__ import annotations
 

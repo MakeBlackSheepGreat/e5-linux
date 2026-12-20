@@ -7,15 +7,14 @@
 - `hotspot-standard-uci.uc` 安装为 `/usr/libexec/unisoc-modem/hotspot.uc`，读取标准 `wireless.radio0` 与 `wireless.default_radio0`，保留目标离线根现有 SSID、信道、频宽、国家码、加密和密钥。
 - 读写路径使用标准 UCI 与 `network.wireless status`，启停和编辑通过 `uci commit wireless` 加 `wifi reload` 完成；不写 `hostapd` 运行文件。
 - 复用同一 ubus 连接，错误路径调用 `bus.disconnect()` 释放。
-- Wi-Fi 休眠由上游事件驱动 `unisoc-wifi-sleep` 拥有；本目录的 `hotspot.uc` 只保留为明确弃用、失败关闭的兼容模板，不执行任何 ubus、UCI 或服务操作。
-- 旧 `/opt/nx-e5/nx-hotspot.uc` 与 `nx-wifi-watch.uc` 仅作为旧运行时兼容输入保留，活动启动链不再拉起轮询 watcher。
+- Wi-Fi 休眠由上游事件驱动 `unisoc-wifi-sleep` 拥有。
+- 旧独立 hostapd 桥接、`/run/mu300-hostapd.conf` 与 `/etc/mu300/hotspot.conf` 依赖已删除；本目录不再安装旧 `hotspot.uc` 模板。
 
 ## 关键文件
 
 | 文件 | 作用 |
 |---|---|
 | `hotspot-standard-uci.uc` | 活动标准 UCI/netifd 热点后端模板 |
-| `hotspot.uc` | 已弃用的独立 hostapd 兼容模板，失败关闭 |
 | `hotspot-rpc.uc`、`nxhotspot` | rpcd 脱敏状态与受控 set/update 适配 |
 | `stage.py` | 安装标准后端及可选 LuCI 补丁 |
 | `test_hotspot_compat.py` | 标准 UCI 合同、ubus 连接复用与错误释放、UFI 映射测试 |

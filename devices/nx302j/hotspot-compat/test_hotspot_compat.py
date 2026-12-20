@@ -12,13 +12,10 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 E5_ROOT = HERE.parents[2]
-WORKSPACE = HERE.parents[3]
 NODE = shutil.which('node')
 HARNESS = HERE / 'ucode_harness.cjs'
 RPC = HERE / 'hotspot-rpc.uc'
 STANDARD_UCI = HERE / 'hotspot-standard-uci.uc'
-LEGACY_COMPAT = HERE / 'hotspot.uc'
-NX_OWNER = WORKSPACE / 'tools/nx-display/nx-hotspot.uc'
 E5_UPSTREAM = E5_ROOT / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
 
 FAKE_KEY = 'FixtureOnly-9xA!'
@@ -92,16 +89,14 @@ def scenario(operation, **extra):
 
 
 class StandardBackendTests(unittest.TestCase):
-    def test_standard_uci_backend_is_staged_and_legacy_template_is_thin(self):
+    def test_standard_uci_backend_replaces_legacy_standalone_layer(self):
         source = STANDARD_UCI.read_text(encoding='utf8')
         self.assertIn('NX302J standard UCI/netifd hotspot backend.', source)
         for contract in ('uci_mod', 'network.wireless', 'wifi reload', 'radio0', 'default_radio0'):
             self.assertIn(contract, source)
-        legacy = LEGACY_COMPAT.read_text(encoding='utf8')
-        self.assertIn('DEPRECATED legacy standalone-hostapd compatibility template', legacy)
-        self.assertNotIn('loadfile', legacy)
-        self.assertNotIn('NX_MODULE', legacy)
-        self.assertLess(len(legacy), 4000)
+        self.assertFalse((HERE / 'hotspot.uc').exists())
+        self.assertFalse((HERE / 'hotspot-bridge.uc').exists())
+        self.assertFalse((HERE / 'nx_hotspot.py').exists())
 
     def test_snapshot_projects_existing_wireless_values_without_secret(self):
         reply = run_ucode(STANDARD_UCI, scenario({'name': 'snapshot'}))
@@ -281,13 +276,6 @@ class StandardBackendTests(unittest.TestCase):
         self.assertEqual(failed['ubus']['connects'], failed['ubus']['disconnects'])
         self.assertEqual(failed['ubus']['live'], 0)
 
-    def test_legacy_template_is_deprecated_and_fail_closed(self):
-        reply = run_ucode(LEGACY_COMPAT, scenario({'name': 'snapshot'}))
-        self.assertFalse(reply['result']['available'])
-        self.assertIn('DEPRECATED', reply['result']['error'])
-        fields = run_ucode(LEGACY_COMPAT, scenario({'name': 'ufi_fields'}))['result']
-        self.assertEqual(fields, {'WiFiModuleSwitch': '0', 'ResponseList': []})
-
     def test_local_rpc_adapter_uses_standard_backend(self):
         listed = run_ucode(RPC, {'rpc': True, 'argv': ['list']})['result']
         self.assertEqual(listed, {
@@ -309,13 +297,15 @@ class StandardBackendTests(unittest.TestCase):
         })['result']
         self.assertEqual(updated, {'ok': True, 'applied': ['ssid']})
 
-    def test_legacy_owner_no_longer_owns_wifi_sleep(self):
-        source = NX_OWNER.read_text(encoding='utf8')
-        self.assertIn('DEPRECATED legacy NX302J standalone hostapd', source)
-        self.assertIn("method == 'GET' && path == '/snapshot'", source)
-        self.assertNotIn("method == 'TICK' && path == '/sleep'", source)
-        self.assertNotIn("path == '/settings/wifi_sleep'", source)
-        self.assertNotIn('OWNER_FILE', source)
+    def test_standard_backend_has_no_private_owner_or_legacy_config_paths(self):
+        source = STANDARD_UCI.read_text(encoding='utf8')
+        for forbidden in (
+            '/opt/nx-e5/nx-hotspot.uc',
+            '/run/mu300-hostapd.conf',
+            '/etc/mu300/hotspot.conf',
+            'mu300-charge',
+        ):
+            self.assertNotIn(forbidden, source)
         self.assertIn('function bus_release()', source)
         self.assertIn('disconnect()', source)
 

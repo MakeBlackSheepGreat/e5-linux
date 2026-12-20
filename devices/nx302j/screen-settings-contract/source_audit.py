@@ -41,8 +41,12 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
         / "e5-linux/devices/nx302j/boot-compat/root/usr/libexec/nx-boot-compat/nx-next-boot"
     )
     usb = _read(root / "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/device-usb")
-    usb_generate = _read(
-        root / "e5-linux/devices/nx302j/screen-usb-role/generate.py"
+    usb_generate = (
+        _read(root / "e5-linux/devices/nx302j/screen-usb-role/generate.py")
+        + "\n"
+        + _read(root / "e5-linux/devices/nx302j/screen-usb-role/device-usb-wrapper.sh")
+        + "\n"
+        + _read(root / "e5-linux/devices/nx302j/screen-usb-role/screen-usb-role")
     )
 
     frontend_settings = _contains_all(

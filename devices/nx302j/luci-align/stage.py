@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Build and stage the deterministic NX302J LuCI alignment overlay.
 
-The component is offline.  It reads pinned Git blobs from the local e5-linux
-object database at commit e12e6b0, validated NX302J helpers already present in
-sibling component directories, and one local read-only view asset.  It never
-contacts a device, network, rpcd, ubus, or a raw NV/block device.
+The component is offline. It reads pinned upstream Git blobs from commit
+e12e6b0, NX302J's bounded boot-control files, the shared read-only e5-nv
+board adapter, and the local read-only NV view asset. It never contacts a
+device, network, rpcd, ubus, or a raw NV/block device.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import stat
 import subprocess
 import sys
@@ -43,7 +43,7 @@ E5_ROOT = HERE.parents[2]
 UPSTREAM_COMMIT = "e12e6b0e0547cc3f54ddcdc0989f7214f15a9501"
 UPSTREAM_PLUGIN = "openwrt/luci-app-t551m"
 BOOT_ROOT = NX_ROOT / "boot-compat" / "root"
-RPC_PAYLOAD = NX_ROOT / "overlay"
+NV_COMPAT_ROOT = NX_ROOT / "nv-compat"
 
 PROFILE = "nx302j"
 PROFILE_MARKER = "etc/e5/device-profile"
@@ -67,7 +67,7 @@ class StageError(ValueError):
 # The seven source files are the reviewed NX302J boot-control implementation.
 BOOT_FILES: dict[str, tuple[str, int]] = {
     "usr/libexec/nx-boot-compat/nx-next-boot": (
-        "851890c5abf6d30349075287aa24619b6a3aa8954c61c37f955d5260001ef3f5",
+        "6ab02375614690680be2e44bd7f5b68f2d45937562daf14ce585895f683dc088",
         0o755,
     ),
     "usr/libexec/nx-boot-compat/nxboot.uc": (
@@ -75,7 +75,7 @@ BOOT_FILES: dict[str, tuple[str, int]] = {
         0o644,
     ),
     "usr/libexec/nx-boot-compat/boot-default.uc": (
-        "d658f475a33b73f040322a0e8add293670ad566c5ec9ce1ea4fed129d7f2f33a",
+        "03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5",
         0o644,
     ),
     "usr/libexec/rpcd/nxboot": (
@@ -95,25 +95,20 @@ BOOT_FILES: dict[str, tuple[str, int]] = {
         0o644,
     ),
     "etc/init.d/nx-boot-default": (
-        "8b99a5e604db9cb35ba65bd51e49b5cd85de927cdc16c73fe3a90abe920da25d",
+        "635a43f4913e333ea36e409ef9570a193c2ef7fd5cfb00405bb6268805a0eef8",
         0o755,
     ),
 }
 
-# Existing safe NX adapters are reused byte-for-byte after hash validation.
-SAFE_HELPERS: dict[str, tuple[PurePosixPath, str, int]] = {
-    "usr/libexec/rpcd/e5-cpu": (
-        PurePosixPath("usr/libexec/rpcd/e5-cpu"),
-        "ab893f831bc1bb53fd64d06b477e3d6b1ac483489eef85b4696cc024209ad565",
-        0o755,
-    ),
+# Board-required read-only NV adapter reused from nv-compat after hash validation.
+SAFE_HELPERS: dict[str, tuple[Path, str, int]] = {
     "usr/libexec/rpcd/e5-nv": (
-        PurePosixPath("usr/libexec/rpcd/e5-nv"),
+        NV_COMPAT_ROOT / "e5_nv.py",
         "92505bcebcb8cd8848d32631287bc6ff830b2990d2cb669bce216c2ab62b5367",
         0o755,
     ),
     "usr/share/rpcd/acl.d/e5-nv.json": (
-        PurePosixPath("usr/share/rpcd/acl.d/e5-nv.json"),
+        NV_COMPAT_ROOT / "acl.json",
         "daafbf77eb143680b67fd510f41a15649015dc575e9fee886be8ec3aadea2770",
         0o644,
     ),
@@ -124,6 +119,16 @@ NV_VIEW_TARGET = "www/luci-static/resources/view/mu300/nv.js"
 
 # Raw Git blob SHA-256 at e12e6b0.  All selected blobs are LF in Git.
 UPSTREAM_FILES: dict[str, tuple[str, str, int]] = {
+    "cpu_helper": (
+        "root/usr/libexec/rpcd/e5-cpu",
+        "f9df61313aa58b6ef3659f1c0e2a0fcd354a170fe7290451153a9ae1ca52ed04",
+        0o755,
+    ),
+    "cpu_backend": (
+        "root/usr/libexec/unisoc-modem/cpu-control",
+        "26e0ea264c1829c7a7c2fabe846e9dc6e03f6f6c4ebc74f847c83141e9bf86a3",
+        0o755,
+    ),
     "cpu_view": (
         "htdocs/luci-static/resources/view/mu300/cpu.js",
         "722adfa6439ecfe57db5b7bfe481255231f5b6cf94a003f9a8a69fac89e445b3",
@@ -157,6 +162,8 @@ UPSTREAM_FILES: dict[str, tuple[str, str, int]] = {
 }
 
 TARGETS = {
+    "cpu_helper": "usr/libexec/rpcd/e5-cpu",
+    "cpu_backend": "usr/libexec/unisoc-modem/cpu-control",
     "cpu_view": "www/luci-static/resources/view/mu300/cpu.js",
     "forward_view": "www/luci-static/resources/view/mu300/forward.js",
     "forward_css": "www/luci-static/resources/view/mu300/forward.css",
@@ -179,11 +186,12 @@ for _target, (_source, _digest, _mode) in SAFE_HELPERS.items():
 for _key, _target in TARGETS.items():
     ALLOWED_EXISTING[_target] = set()
 
-# Known deployed upstream and NX baseline blobs that may be upgraded.
+# Known deployed upstream, retired NX compatibility, and current NX blobs that
+# may be upgraded.
 ALLOWED_EXISTING.update(
     {
         "usr/libexec/rpcd/e5-cpu": {
-            "f9df61313aa58b6ef3659f1c0e2a0fcd354a170fe7290451153a9ae1ca52ed04",
+            "ab893f831bc1bb53fd64d06b477e3d6b1ac483489eef85b4696cc024209ad565",
         },
         "usr/share/rpcd/acl.d/e5-cpu.json": {
             "eaef28c02738e0b4707fefcd2faf33d220be11176e8eef2031e24f30392f1ff7",
@@ -347,11 +355,10 @@ def build_outputs() -> tuple[dict[str, tuple[bytes, int]], dict[str, str]]:
     for target, (digest, mode) in BOOT_FILES.items():
         data = _read_source(BOOT_ROOT / target, "NX boot source " + target, digest)
         outputs[target] = (data, mode)
-    for target, (relative, digest, mode) in SAFE_HELPERS.items():
-        data = _read_source(RPC_PAYLOAD.joinpath(*relative.parts), "NX helper " + target, digest)
-        if target.endswith("/e5-cpu") or target.endswith("/e5-nv"):
-            if not data.startswith(b"#!/usr/bin/python3\n"):
-                raise StageError("Unexpected helper shebang: " + target)
+    for target, (source, digest, mode) in SAFE_HELPERS.items():
+        data = _read_source(source, "NX safe helper " + target, digest)
+        if target.endswith("/e5-nv") and not data.startswith(b"#!/usr/bin/python3\n"):
+            raise StageError("Unexpected helper shebang: " + target)
         outputs[target] = (data, mode)
     _validate_safe_acl(outputs["usr/share/rpcd/acl.d/e5-nv.json"][0])
 
@@ -360,6 +367,8 @@ def build_outputs() -> tuple[dict[str, tuple[bytes, int]], dict[str, str]]:
         data = _git_blob(relative, digest)
         upstream[key] = data
         outputs[TARGETS[key]] = (data, mode)
+    if not outputs["usr/libexec/rpcd/e5-cpu"][0].startswith(b"#!/bin/sh\n"):
+        raise StageError("Unexpected upstream e5-cpu helper")
 
     outputs[TARGETS["forward_view"]] = (_patch_forward(upstream["forward_view"]), 0o644)
     nv_view = _validate_nv_view(_read_source(NV_VIEW_SOURCE, "read-only NV view", NV_VIEW_SHA256))
@@ -687,7 +696,7 @@ def main(argv: list[str] | None = None) -> int:
 # Filled from the pinned outputs and enforced at build time.
 FORWARD_OUTPUT_SHA256 = "c17d47afc1e3dadc175d6e546ffe6f9f8807bceb7d4da40200adb3d9dc7ff2e9"
 NV_VIEW_SHA256 = "7145ce3efcd6749a016acfe233f0d2e841b16cd2016a4d39df3872564d4d67d4"
-EXPECTED_FILE_COUNT = 18
+EXPECTED_FILE_COUNT = 19
 
 # The 15 view/mu300 files present on the read-only device baseline.
 PRESERVED_NX_PAGES = (

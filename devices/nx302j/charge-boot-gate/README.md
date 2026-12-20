@@ -8,8 +8,7 @@
 ## 结论
 
 当前实机可以正常读取 BQ256xx、SC27xx FGU 和 `gpio-keys` 的
-`KEY_POWER`。迁移目标以原生 `e5-charge` 为唯一策略，`mu300-charge` 仅作为
-对象名兼容别名。实机只读快照中的充电配置为
+`KEY_POWER`。迁移目标以原生 `e5-charge` 为唯一 RPC 和策略对象。实机只读快照中的充电配置为
 `enabled=1,start=70,stop=80,power_on=0`，`nx_gate` 未设置。
 
 当前唯一让屏幕合同失败的运行时条件是
@@ -58,8 +57,8 @@ NX302J 保留上游的模式识别、充电在线检测、`KEY_POWER` 识别和 
 |---|---|---|
 | `opt/nx-e5/nx-charge-mode.py` | `0755` | `951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0` |
 | `opt/nx-e5/nx-charge.uc` | `0644` | `a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c` |
-| `usr/libexec/e5-charge-core.uc` | `0644` | `d69cb5a66901eb6abb01df32bd717ad9ec6961d1bb3f5a164128583a4dc504d1` |
-| `etc/init.d/nx-charge-mode` | `0755` | `ef81ae67fb8c5cb9c68d1fedebf851aa8c87e01a46ef248e32cd8c8c5b136558` |
+| `usr/libexec/e5-charge-core.uc` | `0644` | `5f8ace40b4f54425f703c9b4da9b553aa6dd1fb24c834d83fd9ebdb59b9cd229` |
+| `etc/init.d/nx-charge-mode` | `0755` | `9b3f88e6b8563191fe41461437ae639a6e1c2f3d7d668824271b87349b9dc11b` |
 | `etc/rc.d/S08nx-charge-mode` | 链接到 `../init.d/nx-charge-mode` | 链接 |
 
 生成器为 `build_candidate.py`，输出位于 `candidate/`。生成器固定上述输入
@@ -97,8 +96,7 @@ python3 install_candidate.py --candidate candidate --root / \
 
 1. 只在正常启动中部署，`chosen/bootargs` 含 `androidboot.mode=charger` 或
    `sprdboot.mode=charger` 时安装器拒绝写入。
-2. `/run/mu300/device` 和 `/etc/e5/device-profile` 的现有值都必须为
-   `nx302j`。
+2. `/etc/e5/device-profile` 的现有值必须为 `nx302j`。
 3. `/usr/bin/python3`、`/usr/bin/ucode` 和 `/usr/bin/flock` 必须存在。
 4. BQ256xx 的 `type` 必须为 `USB`，`online` 必须可读，SC27xx FGU 的
    `type` 必须为 `Battery`，容量必须可读。
@@ -128,9 +126,8 @@ python3 install_candidate.py --candidate candidate --root /
 | `S08nx-charge-mode` | 不存在 |
 | `nx-charge-mode.py` | 已存在且摘要与候选一致 |
 | `nx-charge-mode` init | 已存在且摘要与候选一致 |
-| 策略 | 原始 `e80c14c1...` |
-| e5 RPC helper | `9d7e3f57...` |
-| mu300 RPC helper | `605c2ae0...` |
+| 策略（历史实机） | 原始 `e80c14c1...` |
+| e5 RPC helper（历史实机） | `9d7e3f57...` |
 | BQ256xx | `type=USB`、`online=1`、驱动 `bq256xx-charger` |
 | FGU | `type=Battery`、容量 92、驱动 `sc27xx-fgu` |
 | 电源键 | `event0 gpio-keys` 的 bitmap 含 `KEY_POWER=116` |

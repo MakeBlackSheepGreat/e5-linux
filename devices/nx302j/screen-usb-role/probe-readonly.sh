@@ -32,7 +32,7 @@ for u in /sys/class/udc/*; do
     done
 done
 echo "=== rpc ==="
-ubus -t 5 call mu300dash usb_get '{}' 2>&1 || :
+/usr/libexec/unisoc-modem/device-usb get 2>&1 || :
 echo "=== persistent state ==="
 uci -q show unisoc_modem.usb 2>&1 || :
 echo "=== ncm ==="

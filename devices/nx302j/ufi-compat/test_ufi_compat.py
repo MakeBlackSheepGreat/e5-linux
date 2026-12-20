@@ -371,12 +371,38 @@ class PatchTests(unittest.TestCase):
         self.assertIn("_nx_ufi_device_routes.register(router)", text)
         self.assertEqual(stage.patch_ui_compat(patched), patched)
 
-    def test_bridge_has_no_uci_netifd_or_shared_wireless_state(self):
+    def test_previous_patched_ui_migrates_to_standard_hotspot_comment(self):
+        upstream = (UFI / "api/ui_compat.py").read_bytes()
+        patched = stage.patch_ui_compat(upstream)
+        current = (
+            b"# NX302J_UFI_COMPAT_V1: route hotspot fields/actions "
+            b"through standard UCI hotspot."
+        )
+        previous = (
+            b"# NX302J_UFI_COMPAT_V1: discover the standalone hostapd owner."
+        )
+        self.assertEqual(patched.count(current), 1)
+        old = patched.replace(current, previous, 1)
+        digest = stage._sha256(old)
+        self.assertEqual(digest, stage.PREVIOUS_PATCHED_UI_SHA256)
+        self.assertEqual(stage.patch_ui_compat(old), patched)
+
+    def test_bridge_delegates_to_standard_uci_hotspot_module(self):
         text = (HERE / "nx-ufi-bridge.uc").read_text(encoding="utf-8")
-        for forbidden in ("/etc/config/wireless", "network.wireless", "wifi reload", "ubus call"):
+        self.assertIn(
+            "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';",
+            text,
+        )
+        self.assertIn("import { cursor } from 'uci';", text)
+        for forbidden in (
+            "hotspot-ufi.uc",
+            "/opt/nx-e5/nx-hotspot.uc",
+            "/etc/config/wireless",
+            "network.wireless",
+            "wifi reload",
+            "ubus call",
+        ):
             self.assertNotIn(forbidden, text)
-        self.assertIn("/usr/libexec/unisoc-modem/hotspot-ufi.uc", text)
-        self.assertIn("'/settings/hotspot'", text)
         self.assertNotIn("(?:", text, "libucode rejects non-capturing regex groups")
 
 
@@ -492,7 +518,6 @@ class StageTests(unittest.TestCase):
             first = stage.stage(root)
             expected_files = {
                 stage.BRIDGE,
-                stage.HOTSPOT_UFI,
                 stage.ADAPTER,
                 stage.DEVICE_AGGREGATOR,
                 stage.DEVICE_ADAPTER,
@@ -524,7 +549,7 @@ class StageTests(unittest.TestCase):
     def test_stage_rejects_non_nx_root_without_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self.make_root(Path(directory))
-            (root / stage.PROFILE).write_text("mu300\n", encoding="ascii")
+            (root / stage.PROFILE).write_text("changxing60\n", encoding="ascii")
             with self.assertRaisesRegex(ValueError, "not NX302J"):
                 stage.stage(root)
             self.assertFalse((root / stage.BRIDGE).exists())
@@ -699,15 +724,15 @@ class StageTests(unittest.TestCase):
                     mock.patch.object(stage.os, "replace", side_effect=record_replace):
                 report = stage.stage(root)
 
-            self.assertEqual(len(report["changed"]), 7)
-            self.assertGreaterEqual(synced.call_count, 7)
+            self.assertEqual(len(report["changed"]), 6)
+            self.assertGreaterEqual(synced.call_count, 6)
             first_replace = next(
                 index for index, event in enumerate(events) if event[0] == "replace"
             )
             fsync_before_replace = [
                 event for event in events[:first_replace] if event[0] == "fsync"
             ]
-            self.assertEqual(len(fsync_before_replace), 7)
+            self.assertEqual(len(fsync_before_replace), 6)
             self.assertEqual(fixed_temp.read_bytes(), b"preexisting temporary data\n")
             self.assertEqual(fixed_backup.read_bytes(), b"preexisting backup data\n")
             self.assertEqual(stage.check(root)["issues"], ())

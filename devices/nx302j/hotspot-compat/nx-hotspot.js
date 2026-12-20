@@ -55,7 +55,7 @@ return view.extend({
 			: '-';
 
 		const summary = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('NX302J 独立热点')),
+			E('h3', {}, _('NX302J 热点')),
 			E('p', {}, [
 				_('管理者'), ': ', E('code', {}, this.status.owner || 'hostapd.wlan0'), ' · ',
 				_('状态'), ': ', statusText(this.status), ' · ',
@@ -63,7 +63,7 @@ return view.extend({
 				_('加密'), ': ', encryption
 			]),
 			E('p', { 'class': 'alert-message notice' },
-				_('此页只通过 NX302J rpcd 合同读写热点，不写入 wireless UCI，也不调用 wifi reload。'))
+				_('此页通过 NX302J rpcd 调用标准 UCI/netifd 热点后端，由 backend 提交 wireless UCI 并重载无线服务。'))
 		]);
 
 		if (!available) {

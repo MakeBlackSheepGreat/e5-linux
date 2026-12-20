@@ -16,28 +16,28 @@ OpenWrt 根目录，拒绝文件系统根 `/`，未写手机、未重启、未�
 | IPv6 地址 | `2409:8962:2bb4:d46e:796d:6a25:d869:f6b/64`，动态全局地址；另有 link-local |
 | IPv6 默认路由 | `default via fe80::2 dev sipa_eth0` |
 | IPv6 连通性 | `ping -6 2400:3200::1` 收到 1/1，26.590 ms |
-| netifd WAN | `proto=mu300cell`，`ipv6-address=[]`、`ipv6-prefix=[]`，仅上报 IPv4 与两个 IPv4 DNS |
+| netifd WAN | 旧移动协议，`ipv6-address=[]`、`ipv6-prefix=[]`，仅上报 IPv4 与两个 IPv4 DNS |
 | br-lan IPv6 | 仅有 `fd66:1126:7956::1/60` ULA 和 link-local；运营商 `/64` 只作为 `metric 128` 路由出现 |
 | NDP 状态 | `sipa_eth0` 没有邻居；`br-lan` 有运营商前缀内的邻居与手工 `/128` 路由 |
 | LAN DHCPv6 | `ra=relay`、`dhcpv6=relay`、`ndp=relay`，RA flags 为 `managed-config other-config` |
 | DNS | `resolv.conf.auto` 只有 `223.87.253.100`、`223.87.253.253`，IPv6 nameserver 数量为 0 |
-| APN | `network.wan.proto=mu300cell`、`pdptype=IPV4V6`；没有 `apn_auto/iptype/init_epsbearer/sourcefilter` |
+| APN | 旧移动协议与 `pdptype=IPV4V6`；没有 `apn_auto/iptype/init_epsbearer/sourcefilter` |
 | 当前 APN 状态 | `mu300dash apn_get` 返回空 APN、`source=network`、`remembered=false`、`identity_ready=false`，数据拨号状态为 connected |
-| 恢复进程 | `mu300-network-recovery` 运行中；`mu300-post` 的 `cellwatch` 已退出，`exit_code=1`；`mu300-ndp` 的 `exit_code=1` |
+| 恢复进程 | 旧 network-recovery 运行中；旧 post 的 `cellwatch` 已退出，`exit_code=1`；旧 ndp 服务 `exit_code=1` |
 | ModemManager | `/usr/sbin/ModemManager`、`mmcli`、`lib/netifd/proto/modemmanager.sh`、Unisoc 插件均不存在 |
 
-`mu300-ndp` 的完整服务需要 `ip monitor`，当前 `/usr/sbin/ip` 是
+旧 NDP 恢复服务的完整流程需要 `ip monitor`，当前 `/usr/sbin/ip` 是
 BusyBox `1.37.0`，其可用子命令只有 `address/route/link/neigh/rule`。
 实机执行 `ip -6 monitor address` 返回 usage 与退出码 1，日志中的
 `ndp-learn: LAN prefix route` 因而来自不断重启的一次性恢复路径。
-`mu300-post` 的 `cellwatch` 也处于 `running=false, exit_code=1`，
+旧 post 服务的 `cellwatch` 也处于 `running=false, exit_code=1`，
 `respawn.retry=0`；其启动时 stderr 没有进入当前日志，故这里只确认承载
 轮询未运行，不虚构退出原因。
 
 ## 根因
 
-1. **网络所有权没有对齐。** 当前数据面仍由旧 `mu300cell` 协议、
-   `mu300cell-v6.sh`、`ndp-learn` 和 `mu300-network-recovery` 分担。netifd
+1. **网络所有权没有对齐。** 当前数据面仍由旧移动协议、
+   旧 v6 脚本、`ndp-learn` 和旧 network-recovery 分担。netifd
    只把 WAN 当 IPv4 接口，IPv6 状态没有进入标准的
    `network.interface.wan`/动态 `wan_6` 合同。
 2. **当前 LAN IPv6 依赖 relay 补丁链。** `sipa_eth0` 是无链路层地址的
@@ -45,14 +45,14 @@ BusyBox `1.37.0`，其可用子命令只有 `address/route/link/neigh/rule`。
    因此畅行 60 使用 ModemManager 加 odhcp6c 的 `extendprefix`，把运营商
    `/64` 通过 netifd 分配给 LAN，再启用 odhcpd 的 RA/DHCPv6 server。
 3. **DNS 合同不完整。** Upstream Unisoc ModemManager 插件会从
-   `+CGCONTRDP` 解析 IPv6 DNS，并交给 netifd。当前 `mu300cell` 只把两个
+   `+CGCONTRDP` 解析 IPv6 DNS，并交给 netifd。当前旧协议只把两个
    IPv4 DNS 放进 netifd，实机 IPv6 nameserver 为 0。
 4. **APN 后端处于旧方言。** 当前空 APN 是 SIM 默认 APN，优点是保持联网，
-   但前端只能识别 `mu300cell/pdptype`，没有畅行 60 的
+   但前端只能识别旧协议与 `pdptype`，没有畅行 60 的
    `apn_auto=1`、共享 `apn-worker` 和按卡解析路径。
-5. **恢复链不完整。** `mu300-network-recovery` 仍在运行，`mu300cell-v6.sh`
-   也保留了 URC 触发的上下文检查；但 `mu300-post/cellwatch` 已退出，
-   `mu300-ndp` 依赖固件缺少的 `ip monitor`。当前只有部分事件恢复路径有效，
+5. **恢复链不完整。** 旧 network-recovery 仍在运行，旧 v6 脚本
+   也保留了 URC 触发的上下文检查；但旧 post/cellwatch 已退出，
+   旧 ndp 服务依赖固件缺少的 `ip monitor`。当前只有部分事件恢复路径有效，
    缺少持续承载监护人。畅行 60 的 MM 协议带 1/3/5/7 秒瞬时错误重试，
    `e5-network-recovery` 只监听 D-Bus/netifd 事件，在注册或 RAT
    恢复后幂等释放一次 setup，不轮询 AT、不切卡、不重置射频。
@@ -92,8 +92,8 @@ BusyBox `1.37.0`，其可用子命令只有 `address/route/link/neigh/rule`。
   必须齐全。
 - 协议脚本必须包含 `unisoc-apn-selection`、`unisoc-pdp-connect-retry` 和
   `init_epsbearer=keep` 相关上游钩子。
-- 旧 `mu300-atd/mu300cell/mu300-network-recovery/mu300-ndp/mu300-post/
-  mu300-sipa` 启动链接或 `mu300-at*` 等运行时标记存在时拒绝应用。
+- 旧 AT、移动网络、recovery、ndp、post 或 sipa 启动链接及对应运行时标记
+  存在时拒绝应用。
 - 所有目标父路径不得经过符号链接。已有异源服务链接、重复 UCI section、
   自定义 `wan6` 或外来 WAN 协议都会阻断。
 - `plan` 不写文件。`apply` 在任何阻断下保持零写入。
@@ -139,7 +139,7 @@ apply 幂等、摘要清单、故障前零写入、修改后拒绝回滚和完�
 
 1. 在现有构建流程中生成带 E5 网络启动补丁的 ModemManager/Unisoc、DBus、
    odhcp6c/odhcpd 与匹配内核模块。先运行上游 `mm-lts.py` 预检。
-2. 制作独立离线根，退出旧 `mu300-atd`、`mu300-ndp` 类进程的出根状态，
+2. 制作独立离线根，退出旧 AT 与 NDP 类进程的出根状态，
    再运行本候选 `plan`。所有 blocker 清零后才允许 `apply`。
 3. 只有具备备用管理通道和回退启动镜像时，才把已应用候选的根放进未来试验
    启动候选。当前会话不执行部署或重启。

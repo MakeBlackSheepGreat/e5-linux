@@ -6,9 +6,12 @@ shift
 cmd=${1:-}
 [ -n "$cmd" ] || { echo "nx-mm-at: command required" >&2; exit 2; }
 case "$timeout" in ''|*[!0-9]*) echo "nx-mm-at: invalid timeout" >&2; exit 2 ;; esac
-if [ -n "${MU300_SIM_SLOT:-}" ]; then
-    case "$MU300_SIM_SLOT" in 0|1) ;; *) echo "nx-mm-at: invalid SIM slot" >&2; exit 2 ;; esac
-    prefix="AT+SPACTCARD=$MU300_SIM_SLOT;"
+# E5_SIM_SLOT is the board-neutral name.  Accept the public upstream
+# MU300_SIM_SLOT variable exported by mu300dash for selected-slot calls.
+sim_slot=${E5_SIM_SLOT:-${MU300_SIM_SLOT:-}}
+if [ -n "$sim_slot" ]; then
+    case "$sim_slot" in 0|1) ;; *) echo "nx-mm-at: invalid SIM slot" >&2; exit 2 ;; esac
+    prefix="AT+SPACTCARD=$sim_slot;"
     # The shared AT adapter adds this scope prefix for selected-slot calls.
     # ModemManager already owns the active SIM, and Unisoc rejects a second
     # card scope on its command channel. Keep rejecting caller-supplied scope

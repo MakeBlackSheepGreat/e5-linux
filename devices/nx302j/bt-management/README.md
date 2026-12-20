@@ -56,7 +56,7 @@ rule. They do not open a device, network socket, UART or HCI node.
 ## Startup audit
 
 The upstream service starts `/usr/sbin/unisoc-bluetooth`; it does not directly
-run `btattach`, `mu300-bt-init` or `unisoc-bt-transport`. In the upstream
+run `btattach`, the legacy controller init, or `unisoc-bt-transport`. In the upstream
 daemon, `Gateway.transport()` calls the transport init only when BlueZ's
 `GetManagedObjects` snapshot has no matching adapter. With `bluetoothd`
 already exporting normal `hci0`, it selects `hci0` and returns. `activate()`
@@ -66,7 +66,7 @@ cycle or reinitialize the controller.
 
 The risk boundary is a missing or mismatched BlueZ adapter snapshot while
 `hci0` exists in sysfs. In that state the upstream code falls through to
-`unisoc-bt-transport`, whose `mu300-pcie` path runs `mu300-bt-init`. Do not
+`unisoc-bt-transport`, whose board path may reinitialize the controller. Do not
 start the management service through that path. The repair archive does not
 start any process or change `autostart`, and it does not touch an already
 healthy controller.

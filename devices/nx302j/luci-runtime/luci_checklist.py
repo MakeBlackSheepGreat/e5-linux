@@ -39,7 +39,6 @@ ENUMS = {
         "missing_view",
         "custom_substitution",
         "safe_read_only",
-        "safe_unavailable",
         "unsafe_upstream_view",
         "unsafe_symlink",
         "unobserved",
@@ -683,7 +682,7 @@ def _runtime_checks(
     for role, expected_write in (
         ("e5-cpu", True),
         ("e5-nv", False),
-        ("e5-sounds", False),
+        ("e5-sounds", True),
     ):
         item = acl_evidence.get(role, {})
         checks.append(
@@ -870,7 +869,6 @@ def build_checklist(
         and (
             role.startswith("luci-app-nx-")
             or role.startswith("unisoc-")
-            or role.startswith("mu300-")
         )
     )
 
@@ -923,9 +921,9 @@ def build_checklist(
             "policy": (
                 "Never overwrite, rename or delete an existing divergent or "
                 "target-only file. Preserve foreign menu keys and ACL grants. "
-                "Use NX read-only NV/sound views and skip duplicate upstream "
-                "Bluetooth and Android boot contracts when their NX "
-                "substitutions are present."
+                "Keep the NX read-only NV adaptation, use the upstream public "
+                "sounds view, and skip duplicate upstream Bluetooth and Android "
+                "boot contracts when their NX substitutions are present."
             ),
             "custom_files": custom_files,
             "custom_menu_routes": custom_menu_routes,

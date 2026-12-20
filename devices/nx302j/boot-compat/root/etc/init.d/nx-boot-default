@@ -19,9 +19,6 @@ resolve_misc_dev() {
             fi
         fi
     fi
-    if [ -z "$target" ] && [ -r /run/mu300/misc-dev ]; then
-        target=$(sed -n '1p' /run/mu300/misc-dev 2>/dev/null | tr -d '\r\n')
-    fi
     case "$target" in
         /dev/*) ;;
         *) return 1 ;;

@@ -33,7 +33,7 @@ freshly flashed boot starts in the right policy.
 Difference from e5's own fix (kernel/patches/0007-wcn-user-variant.patch): that
 one adds CONFIG_UNISOC_WCN_BSP_USER_VARIANT, which needs a Kconfig entry.  This
 board's wcn_bsp is an out-of-tree module with no Kconfig, so the switch is a
-Makefile variable instead.  Default is `user`; pass MU300_WCN_VARIANT=userdebug
+Makefile variable instead.  Default is `user`; pass NX302J_WCN_VARIANT=userdebug
 to get the old behaviour back for an experiment.
 
 Note that `strings wcn_bsp.ko | grep 'carddump flag set'` cannot tell the two
@@ -45,16 +45,16 @@ from pathlib import Path
 import re
 import sys
 
-MARKER = 'MU300_WCN_VARIANT'
+MARKER = 'NX302J_WCN_VARIANT'
 
 BLOCK = """
 # NX302J: an out-of-tree build sets no TARGET_BUILD_VARIANT, so the driver would
 # take every #else branch -- including WCN_ASSERT_ONLY_DUMP, which marks the SDIO
 # card dead after one late loopcheck answer. Default to the production policy.
-ifeq ($(origin MU300_WCN_VARIANT), undefined)
-MU300_WCN_VARIANT := user
+ifeq ($(origin NX302J_WCN_VARIANT), undefined)
+NX302J_WCN_VARIANT := user
 endif
-ifeq ($(MU300_WCN_VARIANT),user)
+ifeq ($(NX302J_WCN_VARIANT),user)
 ccflags-y += -DFLAG_WCN_USER
 endif
 """
@@ -74,7 +74,7 @@ def apply(module):
         path = module / relative
         text = path.read_text()
         if MARKER in text:
-            if 'MU300_WCN_VARIANT := user' not in text:
+            if 'NX302J_WCN_VARIANT := user' not in text:
                 raise ValueError('Partial WCN variant adaptation: ' + relative)
             if text.count('ccflags-y += -DFLAG_WCN_USER') != 2:
                 raise ValueError('Unexpected FLAG_WCN_USER count: ' + relative)

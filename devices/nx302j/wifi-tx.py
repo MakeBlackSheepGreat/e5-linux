@@ -14,7 +14,7 @@ here unchanged, for two reasons found by reading this board's sc2355/tx.c:
         if (ethhdr->h_proto == htons(ETH_P_IPV6) && !tx_mc_pkt(skb, ndev))
             return NETDEV_TX_OK;
 
-  * this tree already carries a MU300 partial fix inside tx_mc_pkt():
+  * this tree already carries an earlier partial fix inside tx_mc_pkt():
 
         if (hif->hw_type == SPRD_HW_SC2355_PCIE)
             return 1;

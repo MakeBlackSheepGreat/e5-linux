@@ -49,39 +49,42 @@ if is_file /proc/sys/kernel/osrelease; then
     kernel=$(tr -d '\r\n' < "$R/proc/sys/kernel/osrelease")
 fi
 
-mu300_atd_pid=
-mu300_modemd_pid=
+at_owner_pids=
+at_owner_names=
+at_channels_raw=
 if [ -z "$R" ]; then
     for proc in /proc/[0-9]*; do
-        [ -r "$proc/exe" ] || continue
-        exe=$(readlink "$proc/exe" 2>/dev/null || true)
+        [ -d "$proc/fd" ] || continue
         pid=${proc#/proc/}
-        if [ "$exe" = /opt/mu300/bin/mu300-atd-io ]; then
-            mu300_atd_pid=$pid
-            continue
-        fi
-        case "${exe##*/}" in
-            ucode|ucode.*)
-                [ -r "$proc/cmdline" ] || continue
-                arg2=$(tr '\000' '\n' < "$proc/cmdline" 2>/dev/null | sed -n '2p')
-                [ "$arg2" = /opt/mu300/bin/mu300-modemd ] && mu300_modemd_pid=$pid
-                ;;
-        esac
-    done
-fi
-
-at_channels=$(
-    for pid in $mu300_atd_pid; do
-        for link in /proc/$pid/fd/*; do
+        [ "$pid" = "$$" ] && continue
+        channels_for_pid=
+        for link in "$proc"/fd/*; do
+            [ -L "$link" ] || continue
             target=$(readlink "$link" 2>/dev/null || true)
             case "$target" in
                 /dev/stty_nr[0-9]|/dev/stty_nr[0-9][0-9])
-                    printf '%s\n' "${target#/dev/stty_nr}"
+                    channels_for_pid="${channels_for_pid}${channels_for_pid:+ }${target#/dev/stty_nr}"
                     ;;
             esac
         done
-    done | sort -n | uniq | tr '\n' ',' | sed 's/,$//'
-)
+        [ -n "$channels_for_pid" ] || continue
+        name=$(tr -d '\r\n' < "$proc/comm" 2>/dev/null || true)
+        if [ -z "$name" ]; then
+            name=$(basename "$(readlink "$proc/exe" 2>/dev/null || true)")
+        fi
+        at_owner_pids="${at_owner_pids}${at_owner_pids:+,}$pid"
+        at_owner_names="${at_owner_names}${at_owner_names:+,}${name:-unknown}"
+        at_channels_raw="${at_channels_raw}${at_channels_raw:+ }$channels_for_pid"
+    done
+fi
+
+at_channels=
+if [ -n "$at_channels_raw" ]; then
+    at_channels=$(
+        printf '%s\n' $at_channels_raw | sort -n -u |
+            tr '\n' ',' | sed 's/,$//'
+    )
+fi
 
 module_loaded() {
     if is_file /proc/modules && grep -q "^$1 " "$R/proc/modules" 2>/dev/null; then
@@ -128,13 +131,14 @@ fi
 profile_ok=0
 [ "$profile" = nx302j ] && profile_ok=1
 current_network_healthy=0
-if [ "$profile_ok" -eq 1 ] && [ "$wan_proto" = mu300cell ] && [ "$wan_up" = 1 ] &&
+if [ "$profile_ok" -eq 1 ] && [ -n "$wan_proto" ] && [ "$wan_proto" != none ] &&
+   [ "$wan_up" = 1 ] &&
    [ -n "$ipv4" ] && [ "$default_route_dev" = sipa_eth0 ]; then
     current_network_healthy=1
 fi
 
 activation_blocked=1
-if [ "$sipc_wwan_loaded" = 0 ] && [ -z "$mu300_atd_pid" ] &&
+if [ "$sipc_wwan_loaded" = 0 ] && [ -z "$at_owner_pids" ] &&
    [ -z "$at_channels" ] && [ "$wwan_at_ports" -eq 0 ]; then
     activation_blocked=0
 fi
@@ -144,8 +148,8 @@ printf '%s\n' 'hardware_verified=0'
 printf 'profile=%s\n' "$profile"
 printf 'profile_ok=%s\n' "$profile_ok"
 printf 'kernel_release=%s\n' "$kernel"
-printf 'mu300_atd_pid=%s\n' "${mu300_atd_pid:-}"
-printf 'mu300_modemd_pid=%s\n' "${mu300_modemd_pid:-}"
+printf 'at_owner_pids=%s\n' "$at_owner_pids"
+printf 'at_owner_names=%s\n' "$at_owner_names"
 printf 'at_owner_channels=%s\n' "$at_channels"
 printf 'sipc_wwan_loaded=%s\n' "$sipc_wwan_loaded"
 printf 'spipe_loaded=%s\n' "$spipe_loaded"

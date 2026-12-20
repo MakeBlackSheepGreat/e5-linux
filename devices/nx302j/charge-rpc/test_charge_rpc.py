@@ -213,20 +213,13 @@ def run_policy(argv, policy, **kwargs):
 
 
 class UpstreamContractTests(unittest.TestCase):
-    def test_single_native_backend_and_legacy_object_alias(self):
+    def test_single_native_backend_has_only_the_e5_rpc(self):
         acl = json.loads(ITEMS[STAGE['ACL_PATH']][0])['luci-app-nx-charge']
-        self.assertEqual(acl['read']['ubus'], {
-            'e5-charge': ['get'],
-            'mu300-charge': ['get'],
-        })
+        self.assertEqual(acl['read']['ubus'], {'e5-charge': ['get']})
         self.assertEqual(acl['write']['ubus'], {
             'e5-charge': ['configure', 'full_once', 'pause', 'resume'],
-            'mu300-charge': ['configure', 'full_once', 'pause', 'resume'],
         })
-        self.assertEqual(
-            ITEMS['usr/libexec/rpcd/e5-charge'],
-            ITEMS['usr/libexec/rpcd/mu300-charge'],
-        )
+        self.assertNotIn('usr/libexec/rpcd/mu300-charge', ITEMS)
         self.assertEqual(
             ITEMS['usr/libexec/e5-charge-cli.uc'],
             ITEMS['opt/nx-e5/nx-charge.uc'],
@@ -238,8 +231,9 @@ class UpstreamContractTests(unittest.TestCase):
         policy = ITEMS['usr/libexec/e5-charge-core.uc'][0].decode('utf8')
         self.assertIn("PKG = 'e5-charge'", policy)
         self.assertIn("export function controller(", policy)
-        self.assertNotIn("PKG = 'mu300-charge'", policy)
-        self.assertNotIn("/etc/config/mu300-charge", policy)
+        self.assertNotIn("MU300_CHARGE_", policy)
+        self.assertNotIn("/run/mu300/", policy)
+        self.assertNotIn("mu300-charge", policy)
         cli = ITEMS['usr/libexec/e5-charge-cli.uc'][0].decode('utf8')
         self.assertIn(
             "import { controller } from '/usr/libexec/e5-charge-core.uc';",
@@ -249,18 +243,14 @@ class UpstreamContractTests(unittest.TestCase):
         self.assertNotIn("function applyCharge(", cli)
         self.assertNotIn("PKG = 'e5-charge'", cli)
 
-    def test_rpc_method_lists_are_one_alias_contract(self):
+    def test_rpc_method_list_extends_the_upstream_contract(self):
         e5_script = ITEMS['usr/libexec/rpcd/e5-charge'][0].decode('utf8')
-        mu_script = ITEMS['usr/libexec/rpcd/mu300-charge'][0].decode('utf8')
         upstream = upstream_e5_methods()
         self.assertEqual(set(upstream), {'get', 'configure', 'full_once'})
         self.assertEqual(methods_from_script(e5_script), {
             **upstream, 'pause': {}, 'resume': {},
         })
-        self.assertEqual(methods_from_script(mu_script), {
-            **upstream, 'pause': {}, 'resume': {},
-        })
-        self.assertEqual(methods_from_script(mu_script), {
+        self.assertEqual(methods_from_script(e5_script), {
             'get': {},
             'configure': {'enabled': '', 'start': '', 'stop': '', 'power_on': ''},
             'full_once': {},
@@ -269,7 +259,8 @@ class UpstreamContractTests(unittest.TestCase):
         })
         self.assertIn("const CLI = '/usr/libexec/e5-charge-cli.uc';", e5_script)
         self.assertIn("const LOCK = '/run/e5-charge.lock';", e5_script)
-        self.assertNotIn('mu300-charge.lock', e5_script)
+        self.assertNotIn('/run/mu300/', e5_script)
+        self.assertNotIn('mu300-charge', e5_script)
         self.assertNotIn('nx-charge.uc', e5_script)
 
     def test_existing_targets_modes_and_web_view_are_preserved(self):
@@ -282,7 +273,6 @@ class UpstreamContractTests(unittest.TestCase):
             'etc/init.d/e5-charge',
             'usr/share/rpcd/acl.d/luci-app-nx-charge.json',
             'usr/libexec/rpcd/e5-charge',
-            'usr/libexec/rpcd/mu300-charge',
         } <= set(ITEMS))
         for name, data in ITEMS.items():
             expected_mode = 0o755 if (
@@ -293,7 +283,7 @@ class UpstreamContractTests(unittest.TestCase):
         view = 'www/luci-static/resources/mu300/charge.js'
         view_text = ITEMS[view][0].decode('utf8')
         self.assertIn("object:'e5-charge'", view_text)
-        self.assertNotIn("object:'mu300-charge'", view_text)
+        self.assertNotIn('mu300-charge', view_text)
         self.assertIn(
             "'enabled','power_on','start','stop','save','once','pause'",
             view_text,
@@ -318,58 +308,54 @@ class UpstreamContractTests(unittest.TestCase):
 
 class HelperCompatibilityTests(unittest.TestCase):
     def test_list_is_identical_to_upstream_schema(self):
-        for name in ('e5-charge', 'mu300-charge'):
-            run = run_helper(name, ['list'])
-            self.assertEqual(run['commands'], [])
-            self.assertEqual(run['response'], methods_from_script(
-                ITEMS['usr/libexec/rpcd/' + name][0].decode('utf8')
-            ))
+        run = run_helper('e5-charge', ['list'])
+        self.assertEqual(run['commands'], [])
+        self.assertEqual(run['response'], methods_from_script(
+            ITEMS['usr/libexec/rpcd/e5-charge'][0].decode('utf8')
+        ))
 
     def test_get_has_no_writer_lock_and_ignores_extra_arguments(self):
         backend = {'ok': True, 'available': True, 'capacity': 80, 'start': 70, 'stop': 80}
-        for name in ('e5-charge', 'mu300-charge'):
-            run = run_helper(
-                name, ['call', 'get'],
-                json.dumps({'unused': True, 'slot': 1}),
-                output=json.dumps(backend),
-            )
-            self.assertEqual(run['commands'], ['/usr/bin/ucode /usr/libexec/e5-charge-cli.uc get'])
-            self.assertNotIn('flock', run['commands'][0])
-            self.assertEqual(run['response'], backend)
-            self.assertIsInstance(run['response']['ok'], bool)
+        run = run_helper(
+            'e5-charge', ['call', 'get'],
+            json.dumps({'unused': True, 'slot': 1}),
+            output=json.dumps(backend),
+        )
+        self.assertEqual(run['commands'], ['/usr/bin/ucode /usr/libexec/e5-charge-cli.uc get'])
+        self.assertNotIn('flock', run['commands'][0])
+        self.assertEqual(run['response'], backend)
+        self.assertIsInstance(run['response']['ok'], bool)
 
     def test_configure_canonicalizes_order_and_ignores_unknown_fields(self):
         backend = {'ok': True, 'enabled': True, 'start': 65, 'stop': 85, 'power_on': False}
-        for name in ('e5-charge', 'mu300-charge'):
+        run = run_helper(
+            'e5-charge', ['call', 'configure'],
+            json.dumps({
+                'extra': {'future': 'ignored'},
+                'stop': 85,
+                'start': '65',
+                'enabled': '1',
+                'power_on': '0',
+            }),
+            output=json.dumps(backend),
+        )
+        self.assertEqual(run['commands'], [
+            '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
+            '/usr/libexec/e5-charge-cli.uc configure 1 65 85 0'
+        ])
+        self.assertEqual(run['response'], backend)
+
+    def test_optional_power_on_is_omitted_when_absent_null_or_empty(self):
+        for extra in ({}, {'power_on': None}, {'power_on': ''}):
+            payload = {'enabled': 1, 'start': 70, 'stop': 80, **extra}
             run = run_helper(
-                name, ['call', 'configure'],
-                json.dumps({
-                    'extra': {'future': 'ignored'},
-                    'stop': 85,
-                    'start': '65',
-                    'enabled': '1',
-                    'power_on': '0',
-                }),
-                output=json.dumps(backend),
+                'e5-charge', ['call', 'configure'], json.dumps(payload),
+                output='{"ok":true}',
             )
             self.assertEqual(run['commands'], [
                 '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
-                '/usr/libexec/e5-charge-cli.uc configure 1 65 85 0'
+                '/usr/libexec/e5-charge-cli.uc configure 1 70 80'
             ])
-            self.assertEqual(run['response'], backend)
-
-    def test_optional_power_on_is_omitted_when_absent_null_or_empty(self):
-        for name in ('e5-charge', 'mu300-charge'):
-            for extra in ({}, {'power_on': None}, {'power_on': ''}):
-                payload = {'enabled': 1, 'start': 70, 'stop': 80, **extra}
-                run = run_helper(
-                    name, ['call', 'configure'], json.dumps(payload),
-                    output='{"ok":true}',
-                )
-                self.assertEqual(run['commands'], [
-                    '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
-                    '/usr/libexec/e5-charge-cli.uc configure 1 70 80'
-                ])
 
     def test_write_actions_map_to_existing_policy_commands(self):
         cases = [
@@ -378,14 +364,13 @@ class HelperCompatibilityTests(unittest.TestCase):
             ('resume', 'set paused 0'),
         ]
         for action, command in cases:
-            for name in ('e5-charge', 'mu300-charge'):
-                run = run_helper(
-                    name, ['call', action], '{"extra":1}', output='{"ok":true}',
-                )
-                self.assertEqual(run['commands'], [
-                    '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
-                    '/usr/libexec/e5-charge-cli.uc ' + command
-                ])
+            run = run_helper(
+                'e5-charge', ['call', action], '{"extra":1}', output='{"ok":true}',
+            )
+            self.assertEqual(run['commands'], [
+                '/usr/bin/flock -n /run/e5-charge.lock /usr/bin/ucode '
+                '/usr/libexec/e5-charge-cli.uc ' + command
+            ])
 
     def test_invalid_params_never_spawn_policy(self):
         cases = [
@@ -405,12 +390,11 @@ class HelperCompatibilityTests(unittest.TestCase):
             ({'enabled': '1', 'start': 80, 'stop': 80}, 'charge_threshold_order'),
             ({'enabled': '1', 'start': 85, 'stop': 80}, 'charge_threshold_order'),
         ]
-        for name in ('e5-charge', 'mu300-charge'):
-            for payload, error in cases:
-                with self.subTest(name=name, payload=payload):
-                    run = run_helper(name, ['call', 'configure'], json.dumps(payload))
-                    self.assertEqual(run['commands'], [])
-                    self.assertEqual(run['response'], {'ok': False, 'error': error})
+        for payload, error in cases:
+            with self.subTest(payload=payload):
+                run = run_helper('e5-charge', ['call', 'configure'], json.dumps(payload))
+                self.assertEqual(run['commands'], [])
+                self.assertEqual(run['response'], {'ok': False, 'error': error})
 
     def test_malformed_json_non_objects_and_unknown_calls_are_invalid(self):
         for stdin in ('{', '[]', 'null', '"text"', '1'):
@@ -425,15 +409,15 @@ class HelperCompatibilityTests(unittest.TestCase):
     def test_spawn_and_output_failures_map_to_upstream_error_codes(self):
         run = run_helper('e5-charge', ['call', 'get'], '{}', popen_null=True)
         self.assertEqual(run['response'], {'ok': False, 'error': 'charge_unavailable'})
-        run = run_helper('mu300-charge', ['call', 'pause'], '{}', code=1)
+        run = run_helper('e5-charge', ['call', 'pause'], '{}', code=1)
         self.assertEqual(run['response'], {'ok': False, 'error': 'charge_busy'})
-        run = run_helper('mu300-charge', ['call', 'pause'], '{}', code=127)
+        run = run_helper('e5-charge', ['call', 'pause'], '{}', code=127)
         self.assertEqual(run['response'], {'ok': False, 'error': 'charge_unavailable'})
         for code in (0, 1):
             run = run_helper('e5-charge', ['call', 'get'], '{}', code=code)
             self.assertEqual(run['response'], {'ok': False, 'error': 'charge_unavailable'})
         for output in ('not-json', '[]', 'null'):
-            run = run_helper('mu300-charge', ['call', 'get'], '{}', output=output)
+            run = run_helper('e5-charge', ['call', 'get'], '{}', output=output)
             self.assertEqual(run['response'], {'ok': False, 'error': 'charge_unavailable'})
         backend = {'ok': False, 'saved': True, 'error': 'charge_apply_failed'}
         run = run_helper('e5-charge', ['call', 'full_once'], '{}', output=json.dumps(backend))
@@ -580,7 +564,7 @@ class PolicyCompatibilityTests(unittest.TestCase):
 
     def test_helper_command_executes_against_patched_policy_end_to_end(self):
         helper = run_helper(
-            'mu300-charge',
+            'e5-charge',
             ['call', 'configure'],
             json.dumps({
                 'enabled': '1', 'start': '65', 'stop': '85',

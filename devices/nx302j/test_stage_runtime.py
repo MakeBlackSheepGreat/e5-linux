@@ -27,7 +27,7 @@ MODULE_PATH = HERE / 'stage-runtime.py'
 ARTIFACT_ROOT = HERE.parents[2]
 DEFAULT_ARCHIVE = ARTIFACT_ROOT / 'artifacts/nx-display/native/native-ui.tgz'
 EXPECTED_MANIFEST_SHA256 = (
-    '2a72e735322d81300b23c354c07f802ae13b7f26efeda5aa8acbfcbfb6908646'
+    '42716abb616accfa28b6a9d42b08eaa98f0035255aefa74f810584476fbffec1'
 )
 
 ROOT_LIBRARIES = (
@@ -307,7 +307,7 @@ class ArchiveValidationTests(unittest.TestCase):
     def test_repository_artifact_is_valid_and_pinned(self):
         self.assertTrue(DEFAULT_ARCHIVE.is_file(), str(DEFAULT_ARCHIVE))
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)
-        self.assertEqual(len(package.files), 77)
+        self.assertEqual(len(package.files), 76)
         self.assertEqual(package.manifest_sha256, EXPECTED_MANIFEST_SHA256)
         self.assertEqual(package.archive, DEFAULT_ARCHIVE.resolve())
         self.assertEqual(
@@ -635,7 +635,6 @@ class ArchiveValidationTests(unittest.TestCase):
             'etc/init.d/nx-voltage',
             'etc/e5-infoscreen/plugins/esim/manifest.json',
             'etc/rc.button/power',
-            'opt/mu300/bin/sml-voltage-check',
             'usr/libexec/t551m-screen-power',
             'usr/libexec/e5-screen-output',
             'usr/libexec/e5-infoscreen/output-power',
@@ -765,7 +764,7 @@ class StagingTests(unittest.TestCase):
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)
         first = stage_runtime.stage(root, DEFAULT_ARCHIVE)
 
-        self.assertEqual(first['payload_count'], 77)
+        self.assertEqual(first['payload_count'], 76)
         self.assertEqual(first['manifest_sha256'], EXPECTED_MANIFEST_SHA256)
         self.assertEqual(len(first['written']), first['payload_count'] + 2)
         self.assertEqual(first['unchanged'], [])
@@ -784,7 +783,7 @@ class StagingTests(unittest.TestCase):
             'opt/nx-e5/upstream/www/plugins/phone',
         ])
         self.assertEqual(first['links_created'], expected_links)
-        self.assertEqual(first['verified']['files'], 77)
+        self.assertEqual(first['verified']['files'], 76)
         self.assertEqual(
             first['boot_compat'],
             {'status': 'not_integrated', 'enabled': False},
@@ -838,7 +837,7 @@ class StagingTests(unittest.TestCase):
                 os.readlink(root / 'etc/rc.d' / link_name), target)
 
         verified = stage_runtime.verify(root, DEFAULT_ARCHIVE)
-        self.assertEqual(verified['files'], 77)
+        self.assertEqual(verified['files'], 76)
         self.assertEqual(verified['manifest_sha256'], EXPECTED_MANIFEST_SHA256)
         self.assertEqual(
             stage_runtime.verify(root)['manifest_sha256'],
@@ -908,6 +907,7 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(
             (backup / 'ADAPTATION').read_bytes(), b'legacy-adaptation\n')
 
+    @unittest.skipIf(os.name == 'nt', 'requires POSIX inode/rename semantics')
     def test_stage_writes_only_changed_files(self):
         self.assertTrue(SYMLINKS_SUPPORTED)
         root = make_nx302j_root(self.root_path('incremental'))
@@ -1103,6 +1103,7 @@ class StagingTests(unittest.TestCase):
                 self.assert_rejected_without_changes(
                     bad_root, bad_archive, pattern)
 
+    @unittest.skipIf(os.name == 'nt', 'requires POSIX inode/rename semantics')
     def test_verify_rejects_symlinked_directory_chains(self):
         self.assertTrue(SYMLINKS_SUPPORTED)
         phone_root = make_nx302j_root(self.root_path('verify-builtin-link'))

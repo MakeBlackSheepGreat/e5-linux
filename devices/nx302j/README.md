@@ -40,13 +40,30 @@ profile.json 的 verified 只表示单项证据。编译、部署、整机启动
 
 ## E5 主线收口
 
-当前生产 staging 直接复用 `devices/m8/stage.py`、`devices/t551m/ui.py` 和
-`openwrt/luci-app-t551m/` 安装的公共 `mu300dash`、`e5-charge`、`e5-cpu`、
-`e5-nv`、`e5-sms`、`device-usb` 和 `hotspot.uc`。旧 MU300 工作树不再需要。
+当前生产 staging 以 `e5-linux` 上游 `e12e6b0` 和 `devices/changxing60/` 的
+实际组件为唯一基准，直接复用 `devices/t551m/ui.py`、`devices/e5/stage.py`
+和 `openwrt/luci-app-t551m/` 安装的公共 `mu300dash`、`e5status`、
+`e5-charge`、`e5-cpu`、`e5-nv`、`e5-sms`、`device-usb`、标准 UCI
+`hotspot.uc`。上游公共实现本身仍保留 `mu300`/`mu300dash` 内部命名，NX302J
+不再创建同名私有替代实现。
 
-`dash-compat/`、`usb-compat/`、`cpu-compat/`、`panel-pin/`、`rpc-compat/`、
-`sms-compat/` 与 `vendor/mu300/` 已删除；板级所需行为迁入 `overlay/`、
-`charge-patches/` 和上游公共实现，不再在旧 MU300 兼容树上继续打补丁。
+已删除的 NX302J 私有兼容层：
+
+- `dash-compat/`、`cpu-compat/`、`panel-pin/`、`panel-status/`、
+  `rpc-compat/`、`sms-compat/`、`usb-compat/` 和 `vendor/mu300/`
+- `overlay/call-notify`、`overlay/usr/libexec/rpcd/e5-cpu`、重复的
+  `overlay/e5-sms-send`
+- `mu300-charge` RPC/ACL/锁/状态别名、旧 `/opt/mu300/bin/mu300-next-boot`
+  stub 和 `/run/mu300` 启动路径
+- `hotspot-bridge.uc`、旧独立 hostapd `hotspot.uc`、
+  `hotspot-ufi.uc`、`nx_hotspot.py` 和新旧 Wi-Fi 审计兼容脚本
+  `wifi-align/`、`wireless-uci-align/`、`wifi-sleep-stage.py`、
+  `wifi-sleep-cli.uc`
+
+NX302J 板级仍保留的必要适配仅有：`overlay/e5-sms-receive` 的空卡错误归一化、
+`charge-patches/` 的 BQ256xx/SC27xx 驱动修复、`charge-rpc/` 的 BQ256xx
+策略与启动门控、`nv-compat/` 的只读 NV 安全边界、`boot-compat/` 的 Linux A
+有界试启动与 Android B 回退，以及屏幕、触摸、PWM 背光和 UFI 设备聚合器。
 
 ## SELinux 能力对齐
 

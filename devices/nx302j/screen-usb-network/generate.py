@@ -43,7 +43,7 @@ SCREEN_MARKER = 'NX302J_SCREEN_USB_NETWORK_UI_V1'
 # already-staged screen-usb-role wrapper are the only accepted base sources.
 KNOWN_BASE_SHA256 = {
     '8e8387715466f49e52352e8d9c417836d997574a94836649d8e61a3a2849b8e8':
-        'nx302j-live-mu300-shell',
+        'nx302j-live-device-usb',
     'b227f60d44982029510db9868a0ce558b58a6535f0ccfec30f53a180e3178b75':
         'e5-t551m-python',
     'bf1ec78e283efa2f7ae6b37fa0e396e750086c91e766a90f230ff368aed2564c':

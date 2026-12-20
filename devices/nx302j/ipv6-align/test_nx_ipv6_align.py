@@ -58,7 +58,7 @@ config interface 'lan'
  option ipaddr '192.168.77.1'
 
 config interface 'wan'
- option proto 'mu300cell'
+ option proto 'modemmanager'
  option pdptype 'IPV4V6'
 """
 
@@ -189,7 +189,7 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertEqual(snapshot(self.root), before)
         self.assertFalse(report.get("applied"))
         details = report["details"]
-        self.assertEqual(details["network"]["proto_before"], "mu300cell")
+        self.assertEqual(details["network"]["proto_before"], "modemmanager")
         self.assertEqual(details["network"]["proto_after"], "modemmanager")
         self.assertEqual(details["network"]["apn_policy"], "auto")
         self.assertEqual(details["network"]["iptype"], "ipv4v6")
@@ -214,7 +214,7 @@ class CandidatePlanTests(unittest.TestCase):
  option ipaddr '192.168.77.1'
 
 config interface 'wan'
- option proto 'mu300cell'
+ option proto 'modemmanager'
  option apn 'corp.example'
  option username 'private-user'
  option password 'TOPSECRET'
@@ -269,8 +269,8 @@ config route
 
     def test_foreign_proto_or_device_blocks_without_rewriting(self):
         for old, new, issue in (
-            ("option proto 'mu300cell'", "option proto 'dhcp'", "foreign-wan-proto"),
-            ("option proto 'mu300cell'",
+            ("option proto 'modemmanager'", "option proto 'dhcp'", "foreign-wan-proto"),
+            ("option proto 'modemmanager'",
              "option proto 'modemmanager'\n option device 'eth9'",
              "foreign-wan-device"),
         ):
@@ -301,7 +301,7 @@ config route
 
     def test_duplicate_named_sections_block(self):
         duplicate = NETWORK + (
-            "\nconfig interface 'wan'\n option proto 'mu300cell'\n")
+            "\nconfig interface 'wan'\n option proto 'modemmanager'\n")
         updated, _, blockers = API["patch_network"](duplicate)
         self.assertEqual(updated, duplicate)
         self.assertIn("duplicate-interface-wan", blockers)
@@ -375,21 +375,21 @@ config route
 
     def test_live_legacy_services_and_runtime_markers_block(self):
         for service in (
-            "mu300-atd", "mu300-network-recovery", "mu300-ndp",
-            "mu300-post", "mu300-sipa",
+            "legacy-atd", "legacy-network-recovery", "legacy-ndp",
+            "legacy-post", "legacy-sipa",
         ):
             link = self.root / "etc/rc.d" / ("S19" + service)
             link.symlink_to("../init.d/" + service)
-        write(self.root, "run/mu300-at/cmd", "fifo snapshot\n")
-        write(self.root, "run/mu300cell-wan.events", "runtime\n")
+        write(self.root, "run/legacy-at/cmd", "fifo snapshot\n")
+        write(self.root, "run/legacycell-wan.events", "runtime\n")
         before = snapshot(self.root)
         report, _, _ = API["build_plan"](self.root)
         self.assertEqual(report["status"], "blocked")
         joined = "\n".join(report["blockers"])
-        self.assertIn("legacy-owner-enabled: etc/rc.d/S19mu300-atd", joined)
-        self.assertIn("legacy-owner-enabled: etc/rc.d/S19mu300-post", joined)
-        self.assertIn("legacy-owner-runtime: run/mu300-at", joined)
-        self.assertIn("legacy-owner-runtime: run/mu300cell-wan.events", joined)
+        self.assertIn("legacy-owner-enabled: etc/rc.d/S19legacy-atd", joined)
+        self.assertIn("legacy-owner-enabled: etc/rc.d/S19legacy-post", joined)
+        self.assertIn("legacy-owner-runtime: run/legacy-at", joined)
+        self.assertIn("legacy-owner-runtime: run/legacycell-wan.events", joined)
         self.assertEqual(snapshot(self.root), before)
 
     def test_wrong_profile_and_filesystem_root_are_refused(self):

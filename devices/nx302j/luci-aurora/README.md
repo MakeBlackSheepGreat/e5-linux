@@ -7,7 +7,7 @@
 “左上角更多/彩点按钮无法点击”由两层独立问题组成：
 
 1. NX302J 0.6 的 Aurora 部署包漏掉 `menu-aurora.js` 和 `router-aurora.js`。按钮 DOM 和 CSS 存在，`footer.ut` 也执行了 `L.require('menu-aurora')`，但静态模块返回 404，`#navigation-toggle` 没有 click listener。
-2. E5 `mu300/common.js` 在 Aurora 样式之后注入 `.mud-toasts { top: 14px; z-index: 9999 }`，子项 `.mud-toast` 使用 `pointer-events: auto`。窄屏上的长提示或短信通知覆盖按钮中心，命中的目标变成 toast。
+2. 上游公共 `openwrt/luci-app-t551m/htdocs/luci-static/resources/mu300/common.js` 在 Aurora 样式之后注入 `.mud-toasts { top: 14px; z-index: 9999 }`，子项 `.mud-toast` 使用 `pointer-events: auto`。窄屏上的长提示或短信通知覆盖按钮中心，命中的目标变成 toast。
 
 本目录的补丁恢复两个未经修改的 Aurora 1.4.0 运行时模块，并把 E5 toast 容器移到 Aurora 3.5rem 顶栏下方，保留 toast 自身的点击关闭能力。
 
@@ -16,7 +16,7 @@
 | 组件 | 版本或提交 | 证据 |
 | --- | --- | --- |
 | Aurora | `v1.4.0`，源码提交 `84c27b66952e6fc4be60128067a6b88bfd34afb5` | 本地上游源码 `git rev-parse HEAD`、`git describe` |
-| Aurora APK | `luci-theme-aurora-1.4.0-r20260920.apk`，SHA256 `05f9015e0a4e2859f6a153f69e472f2984481490d4ce6db19b8a41bba7264f1e` | `mu300-linux/openwrt/build-rootfs.sh`、APK 哈希 |
+| Aurora APK | `luci-theme-aurora-1.4.0-r20260920.apk`，SHA256 `05f9015e0a4e2859f6a153f69e472f2984481490d4ce6db19b8a41bba7264f1e` | `e5-linux/devices/t551m/ui.py`、APK 哈希 |
 | LuCI | `128a7812f4be233c5dd7f7466f534fd888785caf` | 本地同版 LuCI 源码 `git rev-parse HEAD` |
 | OpenWrt | `25.12.5 r33051-f5dae5ece4`，target `armsr/armv8`，arch `aarch64_generic` | NX302J 历史运行记录和 `etc/openwrt_release` 回读 |
 | Aurora 配置插件 | `1.2.5`，默认模板 `option nav_type 'mega-menu'` | `luci-app-aurora-config-1.2.5` 的 `default.template` |

@@ -25,6 +25,14 @@ from luci_contract import (
     json_bytes,
 )
 
+RETIRED_NX_VIEW_HASHES = {
+    "www/luci-static/resources/view/mu300/sounds.js": frozenset(
+        {
+            "d4cc5ef0b2e3722c541c57fa4b02d88492bd5fdabca43161623765bfc3b51528",
+        }
+    ),
+}
+
 
 def _replace_file(source, target):
     """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
@@ -367,6 +375,24 @@ def build_plan(contract: Contract, root: Path) -> list[DeployAction]:
                 )
             )
             continue
+        retired_hashes = RETIRED_NX_VIEW_HASHES.get(page.view_file.path)
+        if (
+            retired_hashes
+            and destination.is_file()
+            and not destination.is_symlink()
+            and digest_bytes(destination.read_bytes()) in retired_hashes
+        ):
+            actions.append(
+                DeployAction(
+                    "replace",
+                    page.view_file.path,
+                    "page-view",
+                    "Replace retired NX compatibility view with upstream public view",
+                    page.view_file.data,
+                )
+            )
+            expected_paths.add(page.view_file.path)
+            continue
         if not destination.exists():
             actions.append(
                 DeployAction(
@@ -535,11 +561,13 @@ def plan_document(contract: Contract, root: Path) -> dict[str, Any]:
         "policy": [
             "Missing files are created atomically.",
             "Divergent page and resource files are never overwritten.",
-            "Known upstream NV and sound views are replaced by NX read-only views.",
-            "NV and sound ACL roles only grant status reads and no writes.",
+            "Known upstream NV view is replaced by the NX read-only NV adaptation.",
+            "NV ACL role grants only status reads and no writes.",
+            "Retired NX sounds stub views are replaced with the upstream public view.",
+            "The e5-sounds ACL keeps the upstream public grants.",
             "Upstream permanent/temporary boot views and boot-controls are never deployed.",
             "Existing menu JSON receives only absent routes.",
-            "Ordinary ACL JSON receives only missing grants and roles; dedicated NV/sound roles stay read-only.",
+            "Ordinary ACL JSON receives only missing grants and roles; the dedicated NV role stays read-only.",
             "Foreign files, routes, roles and permissions are retained.",
             "The NX Bluetooth substitution prevents duplicate upstream UI.",
             "No service restart, device write or package operation is performed.",

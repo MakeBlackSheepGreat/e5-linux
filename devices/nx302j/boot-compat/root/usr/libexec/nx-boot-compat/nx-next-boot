@@ -16,11 +16,12 @@ RUNTIME_DIR=${NX_BOOT_RUNTIME_DIR:-/run/e5linux}
 LOCK=${NX_BOOT_LOCK:-/run/openwrt-default-boot.lock}
 MANUAL=${NX_BOOT_MANUAL:-/run/openwrt-boot-manual}
 MISC_FILE=${NX_BOOT_MISC_FILE:-/run/e5linux/misc-dev}
-MISC_FALLBACK_FILE=${NX_BOOT_MISC_FALLBACK_FILE:-/run/mu300/misc-dev}
 MISC=${NX_BOOT_MISC:-}
 CMDLINE=${NX_BOOT_CMDLINE:-/proc/cmdline}
+BOOTARGS=${NX_BOOT_BOOTARGS:-/proc/device-tree/chosen/bootargs}
 FAILSAFE=${NX_BOOT_FAILSAFE:-/tmp/.failsafe}
-CHARGING=${NX_BOOT_CHARGING:-/run/mu300/charging-boot.json}
+PROFILE_FILE=${NX_BOOT_PROFILE_FILE:-/etc/e5/device-profile}
+SLOT_FILE=${NX_BOOT_SLOT_FILE:-/etc/e5/linux-slot}
 ONCE_MARKER=${NX_BOOT_ONCE_MARKER:-$RUNTIME_DIR/android-once}
 WORK=
 INTENT_CANDIDATE=
@@ -52,18 +53,29 @@ die_usage() {
 
 resolve_misc() {
     if [ -z "$MISC" ]; then
-        for source in "$MISC_FILE" "$MISC_FALLBACK_FILE"; do
-            [ -r "$source" ] || continue
-            candidate=$(tr -d '\r\n' < "$source" 2>/dev/null || true)
-            [ -n "$candidate" ] || continue
-            MISC=$candidate
-            break
-        done
+        if [ -r "$MISC_FILE" ]; then
+            MISC=$(tr -d '\r\n' < "$MISC_FILE" 2>/dev/null || true)
+        fi
     fi
     if [ -z "$MISC" ] || [ ! -r "$MISC" ] ||
         { [ ! -f "$MISC" ] && [ ! -b "$MISC" ]; }; then
         say_err "misc target unavailable; boot control unchanged"
         exit 1
+    fi
+}
+
+check_board() {
+    profile=$(tr -d '\r\n' < "$PROFILE_FILE" 2>/dev/null || true)
+    if [ "$profile" != nx302j ]; then
+        say_err "device profile is not nx302j; boot control unchanged"
+        exit 1
+    fi
+    if [ -r "$SLOT_FILE" ]; then
+        slot=$(tr -d '\r\n' < "$SLOT_FILE" 2>/dev/null || true)
+        if [ "$slot" != a ]; then
+            say_err "Linux slot is not A; boot control unchanged"
+            exit 1
+        fi
     fi
 }
 
@@ -515,6 +527,17 @@ is_trial_image() {
     esac
 }
 
+is_charger_boot() {
+    line=$(tr '\r\n' '  ' < "$CMDLINE" 2>/dev/null || true)
+    if [ -r "$BOOTARGS" ]; then
+        line="$line $(tr '\000\r\n' '   ' < "$BOOTARGS" 2>/dev/null || true)"
+    fi
+    case " $line " in
+        *" sprdboot.mode=charger "*|*" androidboot.mode=charger "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 transaction_default_and_page() {
     intent=$1
     template_kind=$2
@@ -817,7 +840,7 @@ cmd_auto_default() {
         printf '{"ok":1,"op":"auto_default","changed":false,"reason":"failsafe"}\n'
         return 0
     fi
-    if path_exists "$CHARGING"; then
+    if is_charger_boot; then
         printf '{"ok":1,"op":"auto_default","changed":false,"reason":"charging_boot"}\n'
         return 0
     fi
@@ -967,6 +990,8 @@ trap 'cleanup_final' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+check_board
 
 case "$action" in
     status)

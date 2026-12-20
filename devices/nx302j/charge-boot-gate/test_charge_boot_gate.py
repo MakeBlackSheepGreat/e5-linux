@@ -89,7 +89,6 @@ def make_root(temp_dir: Path, *, uci: bytes | None = None) -> Path:
         b"old policy\n",
         0o644,
     )
-    write_file(root, "run/mu300/device", b"nx302j\n")
     write_file(root, "etc/e5/device-profile", b"nx302j\n")
     (root / "etc/rc.d").mkdir(parents=True, exist_ok=True)
     write_file(
@@ -207,6 +206,9 @@ class CandidateTests(unittest.TestCase):
         core = (
             CANDIDATE / "root/usr/libexec/e5-charge-core.uc"
         ).read_text(encoding="utf-8")
+        self.assertNotIn("MU300_CHARGE_", core)
+        self.assertNotIn("/run/mu300/device", core)
+        self.assertNotIn("mu300-charge", core)
         cli = (
             CANDIDATE / "root/opt/nx-e5/nx-charge.uc"
         ).read_text(encoding="utf-8")
@@ -245,16 +247,14 @@ class CandidateTests(unittest.TestCase):
             str(NX_DIR / "charge-stage.py")
         )["files"](RAW_POLICY)
         e5_helper = old_files["usr/libexec/rpcd/e5-charge"][0]
-        mu_helper = old_files["usr/libexec/rpcd/mu300-charge"][0]
-        self.assertEqual(e5_helper, mu_helper)
+        self.assertNotIn("usr/libexec/rpcd/mu300-charge", old_files)
         self.assertIn(b"/usr/libexec/e5-charge-cli.uc", e5_helper)
         self.assertNotIn(b"/opt/nx-e5/nx-charge.uc", e5_helper)
-        for helper in (e5_helper, mu_helper):
-            text = helper.decode("utf-8")
-            self.assertIn(
-                '"configure":{"enabled":"","start":"","stop":"","power_on":""}',
-                text,
-            )
+        text = e5_helper.decode("utf-8")
+        self.assertIn(
+            '"configure":{"enabled":"","start":"","stop":"","power_on":""}',
+            text,
+        )
 
 
 class GateScriptTests(unittest.TestCase):
@@ -474,7 +474,7 @@ class InstallerTests(unittest.TestCase):
                 candidate_lib.sha256_file(
                     root / "usr/libexec/e5-charge-core.uc"
                 ),
-                "d69cb5a66901eb6abb01df32bd717ad9ec6961d1bb3f5a164128583a4dc504d1",
+                "5f8ace40b4f54425f703c9b4da9b553aa6dd1fb24c834d83fd9ebdb59b9cd229",
             )
             self.assertEqual(
                 (root / "etc/config/e5-charge").read_bytes(),
@@ -542,7 +542,7 @@ class InstallerTests(unittest.TestCase):
                 base = Path(directory)
                 root = make_root(base)
                 if mutation == "profile":
-                    (root / "run/mu300/device").write_text("other\n")
+                    (root / "etc/e5/device-profile").write_text("other\n")
                 else:
                     (root / "sys/class/input/event0/device/capabilities/key").write_text(
                         "0 0\n"

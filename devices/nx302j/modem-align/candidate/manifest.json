@@ -2,8 +2,8 @@
   "activation": {
     "activation_ready": false,
     "blockers": [
-      "legacy-at-owner-active: mu300-atd-io holds stty_nr0,1,2,3,4,5,6,7",
-      "legacy-wan-proto: network.wan.proto=mu300cell",
+      "legacy-at-owner-active: raw AT owner holds stty_nr,0,1,2,3,4,5,6,7",
+      "legacy-wan-proto: network.wan.proto is not modemmanager",
       "helper-cutover-required: apn",
       "helper-cutover-required: roaming",
       "helper-cutover-required: apn.uc",
@@ -59,7 +59,7 @@
   },
   "candidate": {
     "archive": "e5-linux/devices/nx302j/modem-align/candidate/payload.tar",
-    "archive_sha256": "46fadfae6e8d428565c4158cf3b051029f54701c77eb2130d8ca2d608a071f91",
+    "archive_sha256": "e8cfa94e280214ff4b2174168d0aec65323c6d4d1ff5bad901c2657b6eefb858",
     "hardware_verified": false,
     "manifest": "e5-linux/devices/nx302j/modem-align/candidate/manifest.json",
     "modemmanager_version": "1.24.0-r951",
@@ -656,8 +656,8 @@
       "mode": "0755",
       "phase": "phase-b-cutover",
       "reason": "board-local bridge for future owner cutover",
-      "sha256": "9f5be4c75bde42415dd6ce8eb44d26a2e6a5267cc6ccde6ce9ddf88efa0abfd6",
-      "size": 1289,
+      "sha256": "78c6837c6b9f2361398f1a6d1c3b0b3193e5508e0792db7b635d9a03328ef494",
+      "size": 1746,
       "source": "e5-linux/devices/nx302j/modem-align/assets/nx-mm-at"
     },
     {

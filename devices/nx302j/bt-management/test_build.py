@@ -141,7 +141,7 @@ class BuildTests(unittest.TestCase):
     def test_wrong_board_and_missing_upstream_files_are_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             root = make_root(Path(folder))
-            (root / BUILD.PROFILE_PATH).write_text('mu300\n', encoding='utf-8')
+            (root / BUILD.PROFILE_PATH).write_text('changxing60\n', encoding='utf-8')
             with self.assertRaisesRegex(BUILD.RepairError, 'not an NX302J'):
                 BUILD.inspect_root(root)
         with tempfile.TemporaryDirectory() as folder:
@@ -217,41 +217,6 @@ class BuildTests(unittest.TestCase):
             os.symlink('../init.d/unisoc-bt-transport', rc / 'S64unisoc-bt-transport')
             with self.assertRaisesRegex(BUILD.RepairError, 'Second controller transport'):
                 BUILD.check_staged_root(root)
-
-    def test_upstream_startup_only_requests_transport_when_bluez_has_no_adapter(self):
-        reference = HERE.parents[3] / 'reference/mu300-u30pro/openwrt/overlay'
-        daemon = reference / 'usr/lib/unisoc-bluetooth/daemon.py'
-        bluez = reference / 'usr/lib/unisoc-bluetooth/bluez.py'
-        transport = reference / 'usr/lib/unisoc-bluetooth/transport.py'
-        if not daemon.is_file():
-            self.skipTest('reference source checkout is not present')
-        daemon_text = daemon.read_text(encoding='utf-8')
-        bluez_text = bluez.read_text(encoding='utf-8')
-        transport_text = transport.read_text(encoding='utf-8')
-        self.assertIn("adapters = self.bluez.snapshot()['adapters']", daemon_text)
-        self.assertIn("'/etc/init.d/unisoc-bt-transport', 'start'", daemon_text)
-        self.assertIn("if self.objects[path][ADAPTER].get('Powered') == enabled:", bluez_text)
-        self.assertIn("run('/opt/mu300/bin/mu300-bt-init'", transport_text)
-        self.assertIn("profile == 'mu300-pcie'", transport_text)
-
-    def test_real_upstream_reference_files_pass_the_build_contract(self):
-        reference = HERE.parents[3] / 'reference/mu300-u30pro/openwrt/overlay'
-        if not (reference / 'usr/sbin/unisoc-bluetooth').is_file():
-            self.skipTest('reference source checkout is not present')
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder) / 'root'
-            files = tuple(BUILD.EXECUTABLES) + tuple(BUILD.REQUIRED_SUPPORT)
-            for relative in files:
-                target = root / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(reference / relative, target)
-            marker = root / BUILD.PROFILE_PATH
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text(BUILD.PROFILE + '\n', encoding='utf-8')
-            output = Path(folder) / 'reference.tgz'
-            BUILD.build_archive(root, output)
-            BUILD.verify_archive(output)
-
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -18,8 +18,7 @@ def render():
         "'enabled','power_on','start','stop','save','once'",
         "'enabled','power_on','start','stop','save','once','pause'",
     )
-    # Pause/resume are NX302J extensions to the native e5-charge controller;
-    # both RPC object names route to that same controller.
+    # Pause/resume are NX302J extensions to the native e5-charge controller.
     adapt(
         "function message(",
         """var pause = rpc.declare({object:'e5-charge',method:'pause',expect:{'':{}},nobatch:true});

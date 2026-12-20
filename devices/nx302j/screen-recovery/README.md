@@ -129,13 +129,13 @@ python -B .\e5-linux\devices\nx302j\screen-recovery\generate.py --check <OFFLINE
 3. 不通过 `/etc/init.d/nx-screen-recovery start` 的额外包装脚本再次拉起图形。`nx-screen-recovery.init` 为单实例 procd 服务，`START=99`，与 `S99nx-screen-recovery` 对应，不配置 `respawn`。
 4. 若现有板级 init 继续作为启动入口，可让其在前台同步调用 `/usr/bin/python3 -B /usr/libexec/nx302j/screen-recovery run`，再把原图形启动逻辑下沉为运行时内部调用的服务脚本。调用包装层不得添加 `respawn`。
 5. 非 procd 环境直接以 `/usr/bin/python3 -B /usr/libexec/nx302j/screen-recovery run` 启动一次即可。运行环境需提供 Python 3 标准库、`/etc/init.d/nx-e5` 或其兼容入口，以及以下任一 libdrm 路径：`/usr/lib/libdrm.so.2`、`/opt/nx-e5/usr/lib/libdrm.so.2`、`libdrm.so.2`。
-6. 有界试启动守卫同时要求 `/run/stay` 与 `health-ok`：`/run/stay` 可由 `mu300-hw` 等早期服务创建，单独出现不会取消 180 秒回退；`health-ok` 只由完整健康门禁发布，且必须匹配当前 kernel boot ID。默认 Linux 模式忽略守卫；`trial`/`nx_trial` 模式缺少 `/etc/mu300-trial-guard` 或值非 180 时失败关闭。重复启动只复用同一 boot ID、`/run/.trial-guard/busybox` 可执行文件、`/run` 工作目录和携带 `.trial-guard/run` 的存活守卫；状态目录或健康标记为符号链接时失败关闭。掉电后 `/run` 为临时文件系统，旧 PID、旧标记和旧 boot ID 都会失效。
+6. 有界试启动守卫同时要求 `/run/stay` 与 `health-ok`：`/run/stay` 可由早期板级服务创建，单独出现不会取消 180 秒回退；`health-ok` 只由完整健康门禁发布，且必须匹配当前 kernel boot ID。默认 Linux 模式忽略守卫；`trial`/`nx_trial` 模式缺少 `/etc/e5/trial-guard` 或值非 180 时失败关闭。重复启动只复用同一 boot ID、`/run/.trial-guard/busybox` 可执行文件、`/run` 工作目录和携带 `.trial-guard/run` 的存活守卫；状态目录或健康标记为符号链接时失败关闭。掉电后 `/run` 为临时文件系统，旧 PID、旧标记和旧 boot ID 都会失效。
 
 ## 当前设备只读采集
 
 2026-12-18 通过 `tools/nx302j-ssh.ps1` 执行只读 `cat`、`grep`、`ls`、`pidof` 采集，未部署组件、未写入设备：
 
-- 内核 `6.18.54-nx302j-lts3`，`/run/mu300/device` 为 `nx302j`。
+- 内核 `6.18.54-nx302j-lts3`，`/etc/e5/device-profile` 为 `nx302j`。
 - `/proc/modules` 已含 `sprd_vpu_pw_domain`、`unisoc_iommu`、`sprd_drm`、`spi_sprd`，其中 `unisoc_iommu` 由 `sprd_drm` 依赖持有。
 - `/sys/class/drm/card0-DSI-1`：`status=unknown`、`modes` 为空、`enabled=disabled`、`dpms=Off`、`connector_id=119`；`/dev/dri/card0` 存在。该状态复现了 `unknown` 加空 `modes` 门禁场景。
 - `usb0`：`carrier=1`、`operstate=up`；`/proc/net/tcp` 与 `/proc/net/tcp6` 均监听端口 22，Dropbear 进程存在。

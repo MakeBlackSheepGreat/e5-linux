@@ -55,9 +55,9 @@ def _replace_file(source, target):
 
 PINNED = {
     "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
-    "init": "ef81ae67fb8c5cb9c68d1fedebf851aa8c87e01a46ef248e32cd8c8c5b136558",
-    "raw_policy": "d69cb5a66901eb6abb01df32bd717ad9ec6961d1bb3f5a164128583a4dc504d1",
-    "patched_policy": "d69cb5a66901eb6abb01df32bd717ad9ec6961d1bb3f5a164128583a4dc504d1",
+    "init": "9b3f88e6b8563191fe41461437ae639a6e1c2f3d7d668824271b87349b9dc11b",
+    "raw_policy": "5f8ace40b4f54425f703c9b4da9b553aa6dd1fb24c834d83fd9ebdb59b9cd229",
+    "patched_policy": "5f8ace40b4f54425f703c9b4da9b553aa6dd1fb24c834d83fd9ebdb59b9cd229",
     "cli": "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
     "uci_baseline": "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112",
 }
@@ -111,6 +111,11 @@ def build(candidate_dir: Path) -> dict:
     init = (NATIVE_DIR / "nx-charge-mode.init").read_bytes()
     raw_policy = native["charge_policy"]()
     patched_policy = charge_rpc["render_policy"](raw_policy)
+    if (b"MU300_CHARGE_" in patched_policy
+            or b"/run/mu300/device" in patched_policy):
+        raise ValueError(
+            "candidate e5-charge-core.uc still contains legacy MU300 paths"
+        )
     cli = native["charge_cli"]()
     inputs = {
         "gate": sha256_bytes(gate),

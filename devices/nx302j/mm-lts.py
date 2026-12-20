@@ -95,8 +95,23 @@ PLUGIN_RULE_PATHS = (
     "usr/lib/udev/rules.d/77-mm-unisoc-sipc.rules",
     "etc/udev/rules.d/77-mm-unisoc-sipc.rules",
 )
-LEGACY_SERVICES = ("mu300-atd", "mu300cell", "e5-atd", "unisoc-cpd")
-RUNTIME_LEGACY = ("run/e5-at", "run/unisoc-cpd/cmd.sock")
+ALLOWED_NETWORK_SERVICES = {
+    "modemmanager",
+    "e5-sipc-wwan",
+    "e5-apn-auto",
+    "e5-network-recovery",
+    "e5-mm-state",
+    "e5-modemd",
+    "e5-modem-log",
+}
+_LEGACY_RUNTIME_PATTERNS = (
+    re.compile(r"(?:^|[-_.])(?:at|atd)(?:\d+)?(?:$|[-_.])", re.ASCII),
+    re.compile(r"cell(?:[-_.]|$)", re.ASCII),
+    re.compile(
+        r"(?:^|[-_.])(?:cpd|sipa|modem|mobile-data|ndp)(?:$|[-_.])",
+        re.ASCII,
+    ),
+)
 WAN_OPTIONS = (
     ("proto", "modemmanager"),
     ("device", "unisoc-sipc"),
@@ -123,6 +138,29 @@ _OPTION_LINE = re.compile(
     r"^\s*option\s+([A-Za-z0-9_]+)\s+(?:'([^']*)'|\"([^\"]*)\"|([^\s#]+))"
 )
 _RC_LINK = re.compile(r"^S\d{2,3}(.+)$")
+
+
+def _legacy_owner_service(name):
+    lowered = name.lower()
+    if lowered in ALLOWED_NETWORK_SERVICES or lowered.startswith("t551m-"):
+        return False
+    tokens = re.split(r"[-_.]", lowered)
+    if any(
+        token in {"at", "atd", "cell", "cpd", "sipa", "ndp"}
+        or re.fullmatch(r"(?:at|atd|cell|cpd|sipa)\d+", token)
+        for token in tokens
+    ):
+        return True
+    if lowered.endswith(("cell", "atd", "sipa")):
+        return True
+    return lowered.endswith(("-network-recovery", "-post"))
+
+
+def _legacy_owner_runtime(name):
+    lowered = name.lower()
+    if lowered.startswith("t551m-"):
+        return False
+    return any(pattern.search(lowered) for pattern in _LEGACY_RUNTIME_PATTERNS)
 
 
 def target_release():
@@ -534,8 +572,7 @@ def update_network(text):
     info["proto"] = proto
     info["device"] = device
     if proto is not None and proto != "modemmanager":
-        info["conflict"] = ("legacy-owner: wan proto mu300cell" if proto == "mu300cell"
-                            else "wan-conflict: wan proto '" + proto + "'")
+        info["conflict"] = "legacy-owner: wan proto " + proto
         return text, info
     if device is not None and device != "unisoc-sipc":
         info["conflict"] = "wan-conflict: wan device '" + device + "'"
@@ -698,27 +735,36 @@ def _plan(root, candidate, release=None):
     rc_entries = _rc_entries(root)
 
     legacy = []
-    for name in LEGACY_SERVICES:
-        matching = [entry for entry in rc_entries
-                    if _RC_LINK.match(entry) and _RC_LINK.match(entry).group(1) == name]
-        if matching:
-            detail = "legacy-owner: %s enabled (%s)" % (name, ", ".join(matching))
+    for entry in rc_entries:
+        match = _RC_LINK.match(entry)
+        if not match:
+            continue
+        name = match.group(1)
+        if _legacy_owner_service(name):
+            detail = "legacy-owner: %s enabled (%s)" % (name, entry)
             blockers.append(detail)
-            legacy.append({"name": name, "source": "rc.d", "entries": matching})
+            legacy.append({"name": name, "source": "rc.d", "entries": [entry]})
     run_dir = _safe_path(root, "run")
     if run_dir.is_dir():
-        for path in sorted(run_dir.glob("mu300-at*")):
-            if path.exists() or path.is_symlink():
-                relative = "run/" + path.name
+        for path in sorted(run_dir.iterdir(), key=lambda item: item.name):
+            if not _legacy_owner_runtime(path.name):
+                continue
+            if not (path.exists() or path.is_symlink()):
+                continue
+            entries = []
+            if path.is_dir() and not path.is_symlink():
+                entries = [
+                    "run/" + path.name + "/" +
+                    child.relative_to(path).as_posix()
+                    for child in sorted(path.rglob("*"))
+                    if child.exists() or child.is_symlink()
+                ]
+            if not entries:
+                entries = ["run/" + path.name]
+            for relative in entries:
                 blockers.append("legacy-runtime: " + relative)
-                legacy.append({"name": "mu300-atd", "source": "runtime",
-                               "entries": [relative]})
-    for relative in RUNTIME_LEGACY:
-        path = _safe_path(root, relative)
-        if path.exists() or path.is_symlink():
-            blockers.append("legacy-runtime: " + relative)
-            legacy.append({"name": "unisoc-cpd" if "unisoc-cpd" in relative else "e5-atd",
-                           "source": "runtime", "entries": [relative]})
+            legacy.append({"name": path.name, "source": "runtime",
+                           "entries": entries})
 
     rings = _parse_rings(root)
     if rings["error"]:

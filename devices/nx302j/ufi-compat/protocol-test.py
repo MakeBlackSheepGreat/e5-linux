@@ -4,9 +4,9 @@
 This program composes runtime-stage.py and the UFI overlay stage.py in a
 temporary NX302J root, imports the staged UFI-TOOLS package, starts a real
 HTTP server on its configured 2333 port, and exercises the authentication and
-UFI Panel hotspot routes. The hardware owner is replaced by the local Node.js
-bridge harness and mocked /opt/nx-e5/nx-hotspot.uc replies. No device, service,
-network interface, UCI configuration, or hostapd state is written.
+UFI Panel hotspot routes. The standard UCI hotspot module is replaced by the
+local Node.js bridge harness. No device, service, network interface, UCI
+configuration, or hostapd state is written.
 """
 from __future__ import annotations
 
@@ -237,15 +237,51 @@ def _scenario(
     snapshot: dict[str, object] | None = None,
     key: str | None = PASSWORD,
     responses: dict[str, object] | None = None,
+    action_result: dict[str, object] | None = None,
+    applied: list[str] | None = None,
     trace_path: Path | None = None,
 ) -> dict[str, object]:
-    configured: dict[str, object] = {}
+    scenario: dict[str, object] = {}
     if snapshot is not None:
-        configured["GET /snapshot"] = snapshot
-    if key is not None:
-        configured["GET /wifi-key"] = {"available": True, "key": key}
-    configured.update(responses or {})
-    scenario: dict[str, object] = {"owner": {"responses": configured}}
+        wifi = snapshot["wifi"]
+        secured = wifi["secured"] is True
+        scenario["hotspotFields"] = {
+            "WiFiModuleSwitch": "1" if wifi["up"] is True else "0",
+            "ResponseList": [{
+                "AccessPointSwitchStatus": "1" if wifi["up"] is True else "0",
+                "AccessPointIndex": 0,
+                "ChipIndex": "1" if wifi["band"] == "5G" else "0",
+                "SSID": wifi["ssid"],
+                "Password": (
+                    base64.b64encode(str(key or "").encode("ascii")).decode("ascii")
+                    if secured else ""
+                ),
+                "AuthMode": "WPA2PSK" if secured else "OPEN",
+                "ApMaxStationNumber": "8",
+                "ApBroadcastDisabled": "1" if wifi["hidden"] else "0",
+                "ApIsolate": "0",
+                "QrImageUrl": "/linux/placeholder.svg",
+            }],
+        }
+    if action_result is None:
+        for route in ("POST /settings/hotspot", "POST /wifi"):
+            if route not in (responses or {}):
+                continue
+            value = responses[route]
+            entry = value[0] if isinstance(value, list) and value else value
+            if isinstance(entry, dict) and entry.get("ok") is True:
+                action_result = {"ok": True, "result": "success"}
+                if applied is not None:
+                    action_result["applied"] = list(applied)
+            else:
+                error = entry.get("error") if isinstance(entry, dict) else None
+                action_result = {
+                    "ok": False,
+                    "error": error or "NX302J 热点操作失败",
+                }
+            break
+    if action_result is not None:
+        scenario["hotspotActionResult"] = action_result
     if trace_path is not None:
         scenario["traceFile"] = str(trace_path)
     return scenario
@@ -526,10 +562,39 @@ def _device_scenario(root: Path, net_mode: str = "ncm") -> dict[str, object]:
     return {
         "root": root.as_posix(),
         "ubus": {
-            "mu300-charge.get": {"stdout": _make_device_charge()},
             "e5-charge.get": {"stdout": _make_device_e5_charge()},
             "device-usb.get": {"stdout": _make_device_usb(net_mode)},
             "nxboot.status": {"stdout": _make_device_boot()},
+        },
+        "hotspotSnapshot": {
+            "available": True,
+            "configured": True,
+            "enabled": True,
+            "up": True,
+            "iface": "default_radio0",
+            "radio": "radio0",
+            "device": "wlan0",
+            "section": "default_radio0",
+            "ifname": "wlan0",
+            "owner": "hostapd.wlan0",
+            "manager": "netifd",
+            "ssid": "NX302J-Fixture",
+            "secured": True,
+            "hidden": False,
+            "encryption": "psk2+ccmp",
+            "auth_mode": "WPA2PSK",
+            "max_clients": 8,
+            "isolated": False,
+            "channel": "36",
+            "band": "5g",
+            "htmode": "VHT80",
+            "country": "CN",
+            "freq": 5180,
+            "qr_revision": "fixture",
+            "revision": "fixture",
+            "error": None,
+            "clients_known": True,
+            "clients": [],
         },
         "df": {"exit": 0, "stdout": DEVICE_DF_OUTPUT},
     }
@@ -542,10 +607,13 @@ def _set_device_scenario(scenario: dict[str, object]) -> None:
     )
 
 
-def _paths(trace: dict[str, object], method: str) -> list[dict[str, object]]:
-    calls = trace.get("ownerCalls", [])
-    _require(isinstance(calls, list), "bridge harness ownerCalls is malformed")
-    return [call for call in calls if call.get("method") == method]
+def _actions(trace: dict[str, object]) -> list[dict[str, object]]:
+    calls = trace.get("hotspotCalls", [])
+    _require(isinstance(calls, list), "bridge harness hotspotCalls is malformed")
+    return [
+        call["form"] for call in calls
+        if isinstance(call, dict) and call.get("method") == "ufi_action"
+    ]
 
 
 def _post_action(
@@ -788,7 +856,7 @@ def _exercise_http(
     _require(point.get("Password") == B64_PASSWORD, "Password must be base64 of the owner key")
     _require(point.get("AuthMode") == "WPA2PSK", "secured AP must report WPA2PSK")
     trace = _read_trace(trace_path)
-    _require(len(_paths(trace, "POST")) == 0, "hotspot discovery must not write")
+    _require(not _actions(trace), "hotspot discovery must not call an action")
     checks.append("status-read")
 
     # Actual hostapd status, not a configured-on flag.
@@ -812,7 +880,7 @@ def _exercise_http(
     _require(down_point.get("AccessPointSwitchStatus") == "0", "down hostapd must report AP off")
     checks.append("hostapd-down-state")
 
-    # Module switch action -> owner POST /wifi {on:true}.
+    # Module switch action -> standard hotspot ufi_action.
     _set_scenario(
         _scenario(
             snapshot=snapshot,
@@ -828,11 +896,12 @@ def _exercise_http(
     _require(status == 200, "switchWiFiModule must return HTTP 200 on owner success")
     _require(_json_body(payload) == {"result": "success"}, "switch action response is invalid")
     trace = _read_trace(trace_path)
-    wifi_posts = _paths(trace, "POST")
-    _require(len(wifi_posts) == 1, "switchWiFiModule must issue one owner POST")
+    actions = _actions(trace)
+    _require(len(actions) == 1, "switchWiFiModule must issue one ufi_action")
     _require(
-        wifi_posts[0]["path"] == "/wifi" and wifi_posts[0]["body"] == {"on": True},
-        "switchWiFiModule must call the owner /wifi endpoint with boolean on",
+        actions[0].get("action") == "switchWiFiModule" and
+        actions[0].get("SwitchOption") == "1",
+        "switchWiFiModule must delegate the original switch form",
     )
     checks.append("switch-wifi-module")
 
@@ -856,10 +925,12 @@ def _exercise_http(
     _require(status == 200, "matching switchWiFiChip must return HTTP 200")
     _require(_json_body(payload) == {"result": "success"}, "chip switch response is invalid")
     trace = _read_trace(trace_path)
+    actions = _actions(trace)
     _require(
-        [(call["method"], call["path"]) for call in trace["ownerCalls"]]
-        == [("GET", "/snapshot"), ("POST", "/wifi")],
-        "matching band switch must read snapshot then POST owner /wifi",
+        len(actions) == 1 and
+        actions[0].get("action") == "switchWiFiChip" and
+        actions[0].get("ChipEnum") == "chip2",
+        "matching band switch must delegate to standard hotspot.uc",
     )
     checks.append("switch-wifi-chip")
 
@@ -867,7 +938,10 @@ def _exercise_http(
     _set_scenario(
         _scenario(
             snapshot=snapshot,
-            responses={"POST /wifi": [{"ok": True}]},
+            action_result={
+                "ok": False,
+                "error": "无线频段切换不受支持",
+            },
             trace_path=trace_path,
         )
     )
@@ -885,7 +959,11 @@ def _exercise_http(
         _json_body(payload).get("error") == "无线频段切换不受支持",
         "mismatched band switch error text is wrong",
     )
-    _require(len(_paths(_read_trace(trace_path), "POST")) == 0, "band mismatch wrote owner")
+    actions = _actions(_read_trace(trace_path))
+    _require(
+        len(actions) == 1 and actions[0].get("ChipEnum") == "chip1",
+        "band mismatch request was not delegated to hotspot.uc",
+    )
 
     # SSID-only change path.
     new_ssid = "NX302J-C13-NEW"
@@ -893,6 +971,7 @@ def _exercise_http(
         _scenario(
             snapshot=snapshot,
             responses={"POST /settings/hotspot": [{"ok": True}]},
+            applied=["ssid"],
             trace_path=trace_path,
         )
     )
@@ -918,11 +997,11 @@ def _exercise_http(
         "SSID update response shape is wrong",
     )
     trace = _read_trace(trace_path)
-    writes = _paths(trace, "POST")
-    _require(len(writes) == 1, "SSID-only update must issue one owner write")
+    actions = _actions(trace)
+    _require(len(actions) == 1, "SSID-only update must issue one ufi_action")
     _require(
-        writes[0]["body"] == {"id": "ssid", "value": new_ssid},
-        "SSID update did not go to the owner /settings/hotspot id=ssid",
+        actions[0].get("SSID") == new_ssid,
+        "SSID update did not delegate the new SSID",
     )
     checks.append("set-ssid")
 
@@ -931,6 +1010,7 @@ def _exercise_http(
         _scenario(
             snapshot=snapshot,
             responses={"POST /settings/hotspot": [{"ok": True}]},
+            applied=["key"],
             trace_path=trace_path,
         )
     )
@@ -961,11 +1041,11 @@ def _exercise_http(
         "password update response echoed the password",
     )
     trace = _read_trace(trace_path)
-    writes = _paths(trace, "POST")
-    _require(len(writes) == 1, "password-only update must issue one owner write")
+    actions = _actions(trace)
+    _require(len(actions) == 1, "password-only update must issue one ufi_action")
     _require(
-        writes[0]["body"] == {"id": "key", "value": NEW_PASSWORD},
-        "password update did not go to the owner /settings/hotspot id=key",
+        actions[0].get("Password") == B64_NEW_PASSWORD,
+        "password update did not delegate the encoded key",
     )
     checks.append("set-key")
 

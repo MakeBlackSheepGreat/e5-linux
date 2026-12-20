@@ -217,32 +217,38 @@ Application.dispatch()
 ui_compat.get_cmd()
 nx_ufi.hotspot_fields()
 /usr/libexec/nx302j/ufi-hotspot.uc
-/opt/nx-e5/nx-hotspot.uc GET /snapshot
-/opt/nx-e5/nx-hotspot.uc GET /wifi-key
+/usr/libexec/unisoc-modem/hotspot.uc ufi_fields(cursor())
+  -> wireless.radio0 / wireless.default_radio0
+  -> network.wireless status
 ```
 
-`GET /wifi-key` 仅在所有者快照声明 `secured === true` 时执行。`WiFiModuleSwitch` 与
-`AccessPointSwitchStatus` 都以 `snapshot.wifi.up` 为准。
+`hotspot.ufi_fields()` 只在标准快照声明 `secured === true` 时读取受保护密钥。
+`WiFiModuleSwitch` 与 `AccessPointSwitchStatus` 都以标准 UCI 运行时的 `up`
+为准。
 
 `POST /api/ui/action` 的写入路径如下：
 
 ```text
 switchWiFiModule
-  /opt/nx-e5/nx-hotspot.uc POST /wifi {"on": true|false}
+  hotspot.ufi_action(cursor(), form)
+  hotspot.set(cursor(), on)
 
 switchWiFiChip
-  /opt/nx-e5/nx-hotspot.uc GET /snapshot
-  /opt/nx-e5/nx-hotspot.uc POST /wifi {"on": true}
+  hotspot.ufi_action(cursor(), form)
+  hotspot.snapshot(cursor())
+  hotspot.set(cursor(), true)
 
 setAccessPointInfo SSID
-  /opt/nx-e5/nx-hotspot.uc POST /settings/hotspot {"id":"ssid","value":...}
+  hotspot.ufi_action(cursor(), form)
+  hotspot.update(cursor(), {"ssid": ...})
 
 setAccessPointInfo 密码
-  /opt/nx-e5/nx-hotspot.uc POST /settings/hotspot {"id":"key","value":...}
+  hotspot.ufi_action(cursor(), form)
+  hotspot.update(cursor(), {"password": ...})
 ```
 
 频段不匹配、认证方式切换、隐藏 SSID、客户端隔离、最大客户端数或索引修改会被拒绝。
-所有者未确认写入时返回 HTTP 500 JSON 错误，不返回 `result=success`。
+标准 UCI 重载未确认时返回 HTTP 500 JSON 错误，不返回 `result=success`。
 
 只读设备路由链如下：
 
@@ -281,7 +287,8 @@ python -B -X utf8 `
 hostapd 关闭状态、SSID 修改、密码修改、密码脱敏，以及只读设备路由的认证边界、
 聚合器投影、SELinux 公开白名单和失败脱敏。热点所有者由本目录
 `ucode_harness.cjs` 模拟，设备聚合器由 `ufi-device/ucode_harness.cjs` 运行
-已安装的 `ufi-device.uc`。输出固定为 `hardware_verified=false`。
+已安装的 `ufi-device.uc`。热点模块由 `ucode_harness.cjs` 模拟标准 UCI
+`hotspot.uc` 的 `ufi_fields` 与 `ufi_action`。输出固定为 `hardware_verified=false`。
 
 `test_protocol_runtime.py` 会再次执行上述 CLI 入口，并在独立临时根中直接核验
 配置、procd 启动命令、HTTP 401/200/500 语义以及导入后不留下 `__pycache__` 或
@@ -292,15 +299,15 @@ hostapd 关闭状态、SSID 修改、密码修改、密码脱敏，以及只读�
 `hotspot-compat/stage_ufi.py` 是 `ufi-compat/stage.py` 的兼容入口。两个入口都安装
 同一组文件，并只向 `usr/lib/ufi-tools/ufitools/api/ui_compat.py` 写入
 `NX302J_UFI_COMPAT_V1` 标记和固定哈希
-`6503df63b7bcd427a7a35dc6bea93c4e064f76162213eccc0ce00963a6f78ee1`。
+`9f90caa86e05ad8d515e8927b838d77d298130cd7e9d597d0d99815782b4232c`。
+上一版 `6503df63...` 会在写入前按已知哈希迁移到标准 UCI 注释。
 
 旧版 `NX302J_HOTSPOT_UFI_OVERLAY_V1` 补丁只有在字节哈希精确等于
 `e6d64933831899dfbdd4ea44693504de7ec2e1e20e89b9f3aa1cbfa3031ad70a` 时才作为可迁移
 状态接受。迁移会在同一事务中安装统一覆盖层的六个文件，并移除哈希已核对的旧
-`usr/libexec/unisoc-modem/hotspot-bridge.uc` 与
+`usr/libexec/unisoc-modem/hotspot-bridge.uc`、`hotspot-ufi.uc` 与
 `usr/lib/ufi-tools/ufitools/api/nx_hotspot.py`。旧标记被改动、旧产物缺失哈希依据或
-新目标已有未知内容时，在写入前失败。源目录中保留这两个旧模板仅供哈希识别和
-历史模块测试，新 staging 不再安装它们。
+新目标已有未知内容时，在写入前失败。源目录已删除这些旧模板，新 staging 不再安装它们。
 
 当前 `e5-linux/devices/nx302j/stage.py` 的 `_stage_ufi_overlay()` 依次调用：
 
@@ -337,7 +344,7 @@ OpenWrt 根环境中验收：
 - UFI-TOOLS API 与当前 NX302J AT、网络和系统控制面的接口兼容性
 - 目标机持久化分区是否保留 `/etc/ufi-tools/config.json`
 - UFI Panel APK 或真实客户端发起的认证、发现、改名和改密流程
-- 真实 libucode、OpenWrt Python ABI 与 `nx-hotspot.uc` 所有者交互
+- 真实 libucode、OpenWrt Python ABI 与标准 UCI `hotspot.uc` 交互
 - 真实 UFI Panel 对 `/api/baseDeviceInfo`、`/api/usb_status`、
   `/api/SELinux` 与 `/api/getOnlyRndisSwitch` 的完整字段、参数、响应键和错误码
 - 真实 `e5-charge.get`、`device-usb get`、`nxboot.status`

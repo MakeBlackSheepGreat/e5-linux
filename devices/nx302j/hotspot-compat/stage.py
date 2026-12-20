@@ -54,10 +54,6 @@ RPC_MARKER = 'NX302J_HOTSPOT_RPC_V1'
 UPSTREAM_HOTSPOT_SHA256 = {
     '8db507751e195a72d3b9fadcba795e925832c15df78e900457e551cdd60d2edf':
         'e5-linux-e12e6b0',
-    '9c9824fd4b9a80bf27b02df5c850b0de550a826feba1ae2e57cc54b26fcc7eb6':
-        'mu300-linux-981ae59a',
-    'a677852ee2f62e893de1f22d988f277472c51923dbc89047d63057abc9c832de':
-        'mu300-u30pro-verified-runtime-base',
 }
 
 UPSTREAM_LUCI_WIRELESS_SHA256 = {
@@ -73,7 +69,7 @@ UPSTREAM_LUCI_ACL_SHA256 = {
         'openwrt-25.12.5-nx302j-c13',
 }
 PATCHED_LUCI_WIRELESS_SHA256 = (
-    '680353119d93b7463f8b1eccb31f8d6fd5d86dda823fd85ae9f60e5936bdd593'
+    'b8c51ac0b452b0608eb20952c6830227f65a98c4931a582f8c4dc7a55fb77bb2'
 )
 PATCHED_LUCI_MENU_SHA256 = (
     '3f5088b561712783126d4640aa4a52ebbf60d5163b62484277092818bdc7144b'
@@ -120,7 +116,7 @@ LUCI_STATUS_NEW = (
 LUCI_STATUS_TEXT_OLD = """else if(!is_assoc)
 status_text=E('em',disabled?_('Wireless is disabled'):_('Wireless is not associated'));return L.itemlist"""
 LUCI_STATUS_TEXT_NEW = """else if(is_nx&&radioNet.isUp())
-status_text=E('em',_('Managed by NX302J standalone hostapd'));else if(!is_assoc)
+status_text=E('em',_('Managed by NX302J standard UCI hotspot'));else if(!is_assoc)
 status_text=E('em',disabled?_('Wireless is disabled'):_('Wireless is not associated'));return L.itemlist"""
 LUCI_ENCRYPTION_OLD = (
     "_('Encryption'),(!changecount&&is_assoc)?radioNet.getActiveEncryption()"

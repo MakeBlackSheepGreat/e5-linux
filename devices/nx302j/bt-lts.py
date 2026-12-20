@@ -29,8 +29,8 @@ acceptance.  The transport gate writes and reads back only the vendor
 ``name=bluetooth``/``type=bluetooth`` rfkill entry, since the OpenWrt root has
 no ``rfkill`` executable.
 
-OpenWrt ``unisoc-bt-transport``, legacy ``mu300-bt`` startup entries and old
-tty helper binaries are removed so only ``e5-bt`` attaches the tty.  Wi-Fi
+OpenWrt ``unisoc-bt-transport``, legacy vendor Bluetooth startup entries and
+old tty helper binaries are removed so only ``e5-bt`` attaches the tty.  Wi-Fi
 files and configuration are never modified; conflicting early Wi-Fi module
 ordering is rejected before any writes.  Candidate checks inspect compiled
 kernel and module markers, while runtime readiness remains a separate hardware
@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import argparse
 import configparser
-import fnmatch
 import json
 import os
 from pathlib import Path
@@ -128,17 +127,9 @@ EXECUTABLE_FILES = {
     BT_DEFAULTS,
 }
 
-LEGACY_TTY_FILES = (
-    'etc/init.d/mu300-bt',
-    'etc/systemd/system/mu300-bluetooth.service',
-    'opt/mu300/bin/bt-bringup',
-    'opt/mu300/bin/bluetooth-start',
-    'opt/mu300/bin/mu300-bt-init',
-    'opt/mu300/bin/h4-attach',
-)
-UNISOC_TTY_FILES = (
-    'etc/init.d/unisoc-bt-transport',
-    'etc/systemd/system/unisoc-bt-transport.service',
+_BT_OWNER_NAME = re.compile(
+    r'(?:^|[-_.])(?:bt|bluetooth|h4)(?:$|[-_.])',
+    re.IGNORECASE,
 )
 
 REQUIRED_KERNEL_CONFIG = {
@@ -826,51 +817,59 @@ def _check_module_order(root, allow_missing=False):
 
 def _legacy_paths(root):
     paths = []
-    for relative in (*LEGACY_TTY_FILES, *UNISOC_TTY_FILES):
-        path = _inside(root, relative)
-        if path.is_symlink() or path.exists():
-            if path.is_dir() and not path.is_symlink():
-                raise ValueError('Conflicting Bluetooth tty owner path is unexpectedly a directory: ' + relative)
-            paths.append(path)
-    globs = (
-        ('etc/rc.d', '*unisoc-bt-transport*'),
-        ('etc/rc.d', '*mu300-bt*'),
-        ('etc/rc.d', '*mu300-bluetooth*'),
-        ('etc/systemd/system', '*unisoc-bt-transport*.service'),
-        ('etc/systemd/system', '*mu300-bt*.service'),
-        ('etc/systemd/system/multi-user.target.wants', '*unisoc-bt-transport*'),
-        ('etc/systemd/system/graphical.target.wants', '*unisoc-bt-transport*'),
-        ('etc/systemd/system/sysinit.target.wants', '*unisoc-bt-transport*'),
-        ('etc/systemd/system/multi-user.target.wants', '*mu300-bt*'),
-        ('etc/systemd/system/graphical.target.wants', '*mu300-bt*'),
-        ('etc/systemd/system/sysinit.target.wants', '*mu300-bt*'),
-        ('etc/systemd/system/multi-user.target.wants', 'mu300-bluetooth.service'),
-        ('etc/systemd/system/graphical.target.wants', 'mu300-bluetooth.service'),
-        ('etc/systemd/system/sysinit.target.wants', 'mu300-bluetooth.service'),
-    )
-    for folder, pattern in globs:
-        directory = _inside(root, folder)
-        if not directory.is_dir():
-            continue
-        for entry in directory.iterdir():
-            if not fnmatch.fnmatchcase(entry.name, pattern):
+
+    def add(entry):
+        if entry.is_dir() and not entry.is_symlink():
+            raise ValueError(
+                'Conflicting Bluetooth tty owner path is unexpectedly a directory: '
+                + str(entry))
+        if entry not in paths:
+            paths.append(entry)
+
+    init_dir = _inside(root, 'etc/init.d')
+    if init_dir.is_dir():
+        for entry in sorted(init_dir.iterdir()):
+            if entry.name.startswith('e5-bt'):
                 continue
-            if entry.is_dir() and not entry.is_symlink():
-                raise ValueError('Conflicting Bluetooth tty owner path is unexpectedly a directory: ' + str(entry))
-            if entry not in paths:
-                paths.append(entry)
+            if _BT_OWNER_NAME.search(entry.name):
+                add(entry)
+
+    systemd_dir = _inside(root, 'etc/systemd/system')
+    if systemd_dir.is_dir():
+        for entry in sorted(systemd_dir.rglob('*')):
+            if entry.name.startswith('e5-bt'):
+                continue
+            if _BT_OWNER_NAME.search(entry.name):
+                add(entry)
+
+    opt_dir = _inside(root, 'opt')
+    if opt_dir.is_dir():
+        for vendor in sorted(opt_dir.iterdir()):
+            if vendor.name in ('e5', 'nx-e5') or not vendor.is_dir():
+                continue
+            bin_dir = vendor / 'bin'
+            if not bin_dir.is_dir():
+                continue
+            for entry in sorted(bin_dir.iterdir()):
+                if _BT_OWNER_NAME.search(entry.name):
+                    add(entry)
+
     rc_dir = _inside(root, 'etc/rc.d')
     if rc_dir.is_dir():
         for entry in sorted(rc_dir.iterdir()):
-            if not fnmatch.fnmatchcase(entry.name, 'S*e5-bt'):
-                continue
             if entry.name == BT_START_LINK.name:
                 continue
-            if entry.is_symlink() and os.readlink(entry) == '../init.d/e5-bt':
-                if entry not in paths:
-                    paths.append(entry)
+            if not _BT_OWNER_NAME.search(entry.name):
+                continue
+            if 'e5-bt' in entry.name:
+                if (entry.is_symlink()
+                        and os.readlink(entry) == '../init.d/e5-bt'):
+                    add(entry)
+                else:
+                    raise ValueError(
+                        'Conflicting e5-bt startup entry: ' + str(entry))
             else:
-                raise ValueError('Conflicting e5-bt startup entry: ' + str(entry))
+                add(entry)
     return sorted(set(paths), key=lambda item: item.as_posix())
 
 

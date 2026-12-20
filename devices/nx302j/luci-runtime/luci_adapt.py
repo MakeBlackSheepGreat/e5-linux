@@ -1,4 +1,4 @@
-"""NX302J-safe page and ACL adaptations for the changxing60 LuCI contract."""
+"""NX302J board adaptations layered on the upstream changxing60 LuCI contract."""
 
 from __future__ import annotations
 
@@ -13,9 +13,7 @@ HERE = Path(__file__).resolve().parent
 ASSET_ROOT = HERE / "assets"
 
 NV_VIEW_TARGET = "www/luci-static/resources/view/mu300/nv.js"
-SOUNDS_VIEW_TARGET = "www/luci-static/resources/view/mu300/sounds.js"
 NV_ACL_TARGET = "usr/share/rpcd/acl.d/e5-nv.json"
-SOUNDS_ACL_TARGET = "usr/share/rpcd/acl.d/e5-sounds.json"
 
 
 def _json_bytes(value: Any) -> bytes:
@@ -94,37 +92,16 @@ NV_SAFE_PAGE = SafePage(
     ),
 )
 
-SOUNDS_SAFE_PAGE = SafePage(
-    name="sounds-readonly",
-    view_target=SOUNDS_VIEW_TARGET,
-    acl_target=SOUNDS_ACL_TARGET,
-    role="e5-sounds",
-    object_name="e5-sounds",
-    status="safe_unavailable",
-    view_bytes=_asset("mu300/sounds.js"),
-    acl_document=_role_document(
-        "e5-sounds",
-        "e5-sounds",
-        "NX302J read-only sound backend probe; configuration and upload disabled",
-    ),
-    replaceable_view_hashes=frozenset(
-        ("68bb181042ab1a1363ee89b2280388891ff2fdd993fa6d0efb1ac80f64d93ea4",),
-    ),
-)
-
 SAFE_PAGES_BY_VIEW = {
     "mu300/nv": NV_SAFE_PAGE,
-    "mu300/sounds": SOUNDS_SAFE_PAGE,
 }
 
 SAFE_PAGES_BY_ACL = {
     NV_SAFE_PAGE.acl_target: NV_SAFE_PAGE,
-    SOUNDS_SAFE_PAGE.acl_target: SOUNDS_SAFE_PAGE,
 }
 
 SAFE_PAGES_BY_ROLE = {
     NV_SAFE_PAGE.role: NV_SAFE_PAGE,
-    SOUNDS_SAFE_PAGE.role: SOUNDS_SAFE_PAGE,
 }
 
 

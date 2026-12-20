@@ -12,7 +12,8 @@ const helper = getenv('NX_BOOT_HELPER') || '/usr/libexec/nx-boot-compat/nx-next-
 const config = getenv('NX_BOOT_CONF') || '/etc/e5linux/default-boot';
 const cmdline = getenv('NX_BOOT_CMDLINE') || '/proc/cmdline';
 const uptime_path = getenv('NX_BOOT_UPTIME') || '/proc/uptime';
-const charging_path = getenv('NX_BOOT_CHARGING') || '/run/mu300/charging-boot.json';
+const profile_path = getenv('NX_BOOT_PROFILE') || '/etc/e5/device-profile';
+const charge_state_path = getenv('NX_BOOT_CHARGE_STATE') || '/run/e5-charge.json';
 const manual_path = getenv('NX_BOOT_MANUAL') || '/run/openwrt-boot-manual';
 const failsafe_path = getenv('NX_BOOT_FAILSAFE') || '/tmp/.failsafe';
 
@@ -26,16 +27,30 @@ function delay_ms(uptime, after_charging) {
 	return max(0, 60000 - int(uptime * 1000));
 }
 
+function charger_boot(command_line) {
+	return !!match(command_line,
+		/(?:^|[ \t\r\n])(?:sprdboot|androidboot)\.mode=charger(?:[ \t\r\n]|$)/);
+}
+
+function external_power(command_line) {
+	if (charger_boot(command_line))
+		return true;
+	const charge_state = fs.readfile(charge_state_path) || '';
+	return !!match(charge_state, /"online"[ \t]*:[ \t]*true/);
+}
+
+const profile = trim_line(fs.readfile(profile_path) || '');
 const state = trim_line(fs.readfile(config) || '');
 const command_line = fs.readfile(cmdline) || '';
 const trial_image = match(' ' + command_line + ' ', / e5\.openwrt=/);
-if (state == 'linux' || state == 'openwrt' || (state != '' && state != 'android') ||
+if (profile != 'nx302j' || state == 'linux' || state == 'openwrt' ||
+    (state != '' && state != 'android') ||
     trial_image || fs.stat(failsafe_path) || fs.stat(manual_path))
 	exit(0);
 
 const uptime_text = split(trim_line(fs.readfile(uptime_path) || ''), ' ')[0];
 const uptime = uptime_text == '' ? null : +uptime_text;
-const delay = delay_ms(uptime, !!fs.stat(charging_path));
+const delay = delay_ms(uptime, external_power(command_line));
 
 uloop.init();
 let child = null;

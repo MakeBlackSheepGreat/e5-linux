@@ -215,10 +215,11 @@ def _validate_hotspot(hotspot: Dict[str, Any]) -> None:
             raise _fail_format()
     if any(str(key).lower() in _HOTSPOT_SECRET_KEYS for key in hotspot):
         raise _fail_format()
-    if (hotspot["source"] != "nx-hotspot.snapshot"
-            or hotspot["iface"] != "wlan0" or hotspot["radio"] != "wlan0"
+    if (hotspot["source"] != "hotspot.uc"
+            or hotspot["iface"] != "default_radio0"
+            or hotspot["radio"] != "radio0"
             or hotspot["owner"] != "hostapd.wlan0"
-            or hotspot["manager"] != "nx-e5"):
+            or hotspot["manager"] != "netifd"):
         raise _fail_format()
     channel = hotspot.get("channel")
     if channel is not None and (
@@ -369,12 +370,13 @@ def _validate_snapshot(data: Any) -> Dict[str, Any]:
     sources = _require_dict(data.get("sources"))
     if not isinstance(sources.get("e5-charge"), dict):
         raise _fail_format()
-    if not isinstance(sources.get("mu300-charge"), dict):
+    expected_sources = {
+        "e5-charge", "device-usb", "nx-boot", "hotspot-owner",
+        "selinux", "storage", "device",
+    }
+    if set(sources) != expected_sources:
         raise _fail_format()
-    if sources["mu300-charge"] != sources["e5-charge"]:
-        raise _fail_format()
-    for name in ("mu300-charge", "e5-charge", "device-usb", "nx-boot",
-                 "hotspot-owner", "selinux", "storage", "device"):
+    for name in sorted(expected_sources):
         source = _require_dict(sources.get(name))
         _require_bool(source, "ok")
         if not isinstance(source.get("state"), str):
