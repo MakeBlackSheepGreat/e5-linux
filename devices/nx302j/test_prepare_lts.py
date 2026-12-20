@@ -9,6 +9,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[2]
 PREPARE = runpy.run_path(str(HERE / 'prepare-lts.py'))
+BUILD_KERNEL = runpy.run_path(str(HERE / 'build-kernel.py'))
 LOCAL_AUDIO = runpy.run_path(str(HERE / 'audio.py'))
 LOCAL_DAPM = runpy.run_path(str(HERE / 'audio-dapm.py'))
 LEGACY_AUDIO = runpy.run_path(str(HERE.parent / 'changxing60' / 'audio.py'))
@@ -29,6 +30,14 @@ def normalized(text):
 
 
 class PrepareLtsAudioIntegration(unittest.TestCase):
+    def test_clean_build_uses_nx_display_contract(self):
+        self.assertNotIn(
+            'test_display_handoff.py',
+            BUILD_KERNEL['COMMON_DISPLAY_VALIDATORS'],
+        )
+        source = (HERE / 'build-kernel.py').read_text(encoding='utf-8')
+        self.assertIn("display_lts['audit_sources'](kernel)", source)
+
     def test_prepare_uses_local_audio_patches_in_final_order(self):
         calls = []
 

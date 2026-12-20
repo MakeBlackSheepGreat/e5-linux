@@ -862,6 +862,137 @@ class ScreenPowerControlIntegrationTests(unittest.TestCase):
             self.assertEqual((main["power_on"], main["nx_gate"]), ("0", "1"))
 
 
+class DeploymentVerificationTests(unittest.TestCase):
+    def test_native_ui_inputs_and_runtime_link_select_the_nx_gate(self):
+        native = runpy.run_path(str(NATIVE_DIR / "build_native_ui.py"))
+        assets = native["assets"]()
+        self.assertEqual(
+            assets["etc/init.d/nx-charge-mode"],
+            (CANDIDATE / "root/etc/init.d/nx-charge-mode").read_bytes(),
+        )
+        self.assertEqual(
+            assets["opt/nx-e5/nx-charge-mode.py"],
+            (CANDIDATE / "root/opt/nx-e5/nx-charge-mode.py").read_bytes(),
+        )
+        self.assertEqual(
+            assets["opt/nx-e5/nx-charge.uc"],
+            (CANDIDATE / "root/opt/nx-e5/nx-charge.uc").read_bytes(),
+        )
+        self.assertEqual(
+            assets["opt/nx-e5/nx-voltage.uc"],
+            (NATIVE_DIR / "nx-voltage.uc").read_bytes(),
+        )
+        init = assets["etc/init.d/nx-charge-mode"].decode("utf-8")
+        self.assertIn("/etc/e5/device-profile", init)
+        self.assertIn("e5-charge.main.nx_gate", init)
+        self.assertIn("e5-charge.main.power_on", init)
+        self.assertNotIn("/run/mu300/device", init)
+        self.assertNotIn("mu300-charge.main", init)
+
+        runtime = runpy.run_path(str(NX_DIR / "stage-runtime.py"))
+        self.assertEqual(
+            runtime["SERVICE_LINKS"]["etc/init.d/nx-charge-mode"],
+            (("S08nx-charge-mode", "../init.d/nx-charge-mode"),),
+        )
+
+    def test_old_deployment_upgrade_and_post_install_readback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = make_root(base)
+            old_init = (
+                b"#!/bin/sh /etc/rc.common\n"
+                b"START=08\n"
+                b"boot() {\n"
+                b'    [ "$(cat /run/mu300/device 2>/dev/null)" = nx302j ] || return 0\n'
+                b'    [ "$(uci -q get mu300-charge.main.nx_gate)" = 1 ] || return 0\n'
+                b"    return 0\n"
+                b"}\n"
+                b"start() { return 0; }\n"
+            )
+            write_file(root, "etc/init.d/nx-charge-mode", old_init, 0o755)
+            write_file(root, "opt/nx-e5/nx-charge-mode.py", b"old gate\n", 0o755)
+            write_file(root, "opt/nx-e5/nx-charge.uc", b"old cli\n", 0o644)
+            write_file(root, "usr/libexec/e5-charge-core.uc", b"old core\n", 0o644)
+            self.assertFalse(
+                os.path.lexists(root / "etc/rc.d/S08nx-charge-mode")
+            )
+
+            before = tree_snapshot(root)
+            preflight = install_candidate.install_candidate(
+                CANDIDATE,
+                root,
+                backup_dir=base / "dry-pre",
+                dry_run=True,
+            )
+            self.assertFalse(preflight["changed"])
+            self.assertTrue(preflight["uci_changed"])
+            self.assertEqual(
+                set(preflight["changed_files"]),
+                set(candidate_lib.REQUIRED_PATHS),
+            )
+            self.assertEqual(tree_snapshot(root), before)
+
+            installed = install_candidate.install_candidate(
+                CANDIDATE,
+                root,
+                backup_dir=base / "backup",
+            )
+            self.assertTrue(installed["changed"])
+            readback = installed["readback"]
+            self.assertEqual(
+                readback["etc/rc.d/S08nx-charge-mode"],
+                {"target": "../init.d/nx-charge-mode"},
+            )
+            for relative in candidate_lib.REQUIRED_PATHS - {
+                "etc/rc.d/S08nx-charge-mode"
+            }:
+                manifest_entry = next(
+                    item
+                    for item in json.loads(
+                        (CANDIDATE / "manifest.json").read_text(encoding="utf-8")
+                    )["files"]
+                    if item["path"] == relative
+                )
+                self.assertEqual(
+                    readback[relative]["sha256"],
+                    manifest_entry["sha256"],
+                )
+                if os.name != "nt":
+                    self.assertEqual(
+                        readback[relative]["mode"],
+                        manifest_entry["mode"],
+                    )
+            self.assertTrue(
+                (root / "etc/rc.d/S08nx-charge-mode").is_symlink()
+            )
+            self.assertEqual(
+                os.readlink(root / "etc/rc.d/S08nx-charge-mode"),
+                "../init.d/nx-charge-mode",
+            )
+            self.assertEqual(
+                candidate_lib.parse_uci_main(
+                    (root / "etc/config/e5-charge").read_text(encoding="utf-8")
+                )["nx_gate"],
+                "1",
+            )
+
+            after = tree_snapshot(root)
+            verification = install_candidate.install_candidate(
+                CANDIDATE,
+                root,
+                backup_dir=base / "dry-post",
+                dry_run=True,
+            )
+            self.assertFalse(verification["changed"])
+            self.assertEqual(verification["changed_files"], [])
+            self.assertFalse(verification["uci_changed"])
+            self.assertEqual(
+                set(verification["unchanged_files"]),
+                set(candidate_lib.REQUIRED_PATHS),
+            )
+            self.assertEqual(tree_snapshot(root), after)
+
+
 class LiveEvidenceTests(unittest.TestCase):
     def test_readonly_device_evidence_matches_candidate_inputs(self):
         evidence = json.loads(

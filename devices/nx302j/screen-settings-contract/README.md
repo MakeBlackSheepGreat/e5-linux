@@ -6,7 +6,7 @@
 
 | 屏幕控件 | 状态 | 实现 |
 |---|---|---|
-| `charge.power_on` | 当前只读 | 设备缺少 `/etc/rc.d/S08nx-charge-mode`；GET 保留 `power_on` 信息项并返回 `screen_power_boot_gate_missing`，POST 拒绝 |
+| `charge.power_on` | 条件可用 | 要求 `e5-charge.get` 报告 `supported=true`、`available=true`，且 `/etc/rc.d/S08nx-charge-mode` 可执行；缺门控返回 `screen_power_boot_gate_missing`，后端不可用返回 `screen_power_unavailable`，POST 必须取得完整 `power_on/nx_gate` 回读 |
 | `system.default_boot` | 可读写（离线合同） | `screen-boot-control` → `nx-next-boot default-openwrt/android-switch`，支持 `linux` 兼容别名，写后读回 |
 | `system.android_once` | 条件可用，可读写（离线合同） | 仅默认 OpenWrt 且无待执行请求时显示 `action`；否则降级 `info`；不自动返回、不安排重启 |
 | `system.update_check` | 当前只读 | 更新组件缺失，GET 返回 `update_component_missing` 的 `info`；不伪造更新源 |
@@ -50,6 +50,8 @@ python3 e5-linux/devices/nx302j/screen-settings-contract/generate.py --root ROOT
 - USB 角色/主机切换会重新协商 Type-C 并中断当前 USB NCM SSH，只能在已准备 Wi-Fi 或串口管理通道的维护窗口验证；本轮未在真机切换。
 - USB 网络模式/作用域写入需确认启动 initramfs 读取 `usb-boot.conf`，且验收时准备备用管理通道。
 - `charge.power_on` 需先安装并验证可执行的 `/etc/rc.d/S08nx-charge-mode`，确认充电启动门控后才会从只读变为可写。
+- `charge.power_on` 的 GET 仅在 `e5-charge` 报告 `supported/available` 且门控存在时显示为开关；写入成功必须包含完整回读，缺少回读、`power_on` 或 `nx_gate` 不等于目标值时按 `screen_contract_failed` 失败关闭。
+- CPU 三项 `policy*_voltage_next` 属于上游 `e5-cpu` 合同，不经过本桥；显示条件为 `voltage_boot_writable=true` 且上游依赖已部署，`tools/nx-display/nx-voltage.uc` 的适配回归单独验证。
 
 ## 离线测试
 

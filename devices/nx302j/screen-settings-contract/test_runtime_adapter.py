@@ -724,6 +724,38 @@ class NotifyAndChargeAdapterTests(unittest.TestCase):
         self.assertTrue(payload["nx_gate"])
         self.assertTrue(power.power_on)
 
+    def test_charge_success_without_complete_native_readback_is_rejected(self) -> None:
+        for readback in (
+            None,
+            {},
+            {
+                "enabled": True,
+                "start": 70,
+                "stop": 80,
+                "power_on": True,
+                "nx_gate": False,
+            },
+        ):
+            with self.subTest(readback=readback):
+                power = FakePower(gate=True)
+                result = {
+                    "ok": True,
+                    "status": 200,
+                    "available": True,
+                    "value": True,
+                }
+                if readback is not None:
+                    result["readback"] = readback
+                power.write = lambda _value, result=result: copy.deepcopy(result)
+                adapter = runtime.ScreenSettingsAdapter(power=power)
+                status, payload = adapter.post(
+                    "/api/settings/charge",
+                    {"id": "power_on", "value": True},
+                )
+                self.assertEqual(status, 503, payload)
+                self.assertFalse(payload["ok"])
+                self.assertEqual(payload["error"], "screen_contract_failed")
+
     def test_charge_failed_rollback_never_claims_success(self) -> None:
         power = FakePower(gate=True)
         power.fail = True
@@ -769,10 +801,37 @@ class GeneratorTests(unittest.TestCase):
         self.assertIn("MODULES=(nx_screen_settings,", pages)
         self.assertIn(generator["CHARGE_MARKER"], nxapi)
         self.assertIn("item.id != 'power_on'", nxapi)
+        self.assertIn(generator["CHARGE_READY_MARKER"], nxapi)
+        self.assertIn("let power_ready =", nxapi)
+        self.assertIn("policy?.available === true", nxapi)
+        self.assertIn("screen_power_unavailable", nxapi)
         for relative, _source, _mode in generator["FILES"]:
             self.assertTrue((root / relative).is_file(), relative)
         self.assertEqual(generator["check"](root), ())
         self.assertEqual(generator["stage"](root), ())
+
+    def test_stage_upgrades_existing_charge_route_with_readiness_guard(self) -> None:
+        generator = runpy.run_path(str(HERE / "generate.py"))
+        root = make_root()
+        self.addCleanup(shutil.rmtree, root, True)
+        nxapi_path = root / "opt/nx-e5/nx-api.uc"
+        source = nxapi_path.read_text(encoding="utf-8")
+        routed = generator["_replace_once"](
+            source,
+            generator["CHARGE_ANCHOR"],
+            generator["CHARGE_PATCH"],
+            "legacy charge route",
+        )
+        self.assertIn(generator["CHARGE_MARKER"], routed)
+        self.assertNotIn(generator["CHARGE_READY_MARKER"], routed)
+        nxapi_path.write_text(routed, encoding="utf-8")
+        generator["stage"](root)
+        upgraded = nxapi_path.read_text(encoding="utf-8")
+        self.assertEqual(upgraded.count(generator["CHARGE_MARKER"]), 1)
+        self.assertEqual(upgraded.count(generator["CHARGE_READY_MARKER"]), 1)
+        self.assertEqual(upgraded.count("let power_ready ="), 1)
+        self.assertIn("screen_power_unavailable", upgraded)
+        self.assertEqual(generator["check"](root), ())
 
     def test_wrong_profile_and_unknown_pages_refused_without_writes(self) -> None:
         generator = runpy.run_path(str(HERE / "generate.py"))

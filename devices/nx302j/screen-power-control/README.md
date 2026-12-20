@@ -39,6 +39,11 @@
 当前值，同时给出 `available: false` 和稳定错误码。界面应当将该项显示为
 只读或禁用，不能把不可用状态显示成可写开关。
 
+可用性必须同时满足 `supported=true`、`available=true` 与可执行启动门控。
+读取与写入采用相同的错误优先级：启动门控缺失先报告
+`screen_power_boot_gate_missing`；门控在位但充电后端不可用时仍报告
+`screen_power_unavailable` 并拒绝写入。
+
 主要错误码：
 
 | 错误码 | 含义 |

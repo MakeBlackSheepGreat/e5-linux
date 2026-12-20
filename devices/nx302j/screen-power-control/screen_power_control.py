@@ -280,10 +280,10 @@ class ScreenPowerControl:
         available = current.supported and current.available and gate_present
         if not current.supported:
             error = "screen_power_unsupported"
-        elif not current.available:
-            error = "screen_power_unavailable"
         elif not gate_present:
             error = "screen_power_boot_gate_missing"
+        elif not current.available:
+            error = "screen_power_unavailable"
         else:
             error = None
         result: dict[str, Any] = {

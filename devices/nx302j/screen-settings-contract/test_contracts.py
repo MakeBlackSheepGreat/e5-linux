@@ -236,6 +236,12 @@ class ContractDefinitionTests(unittest.TestCase):
         }
         self.assertEqual({key: value.ui_type for key, value in CONTRACTS.items()}, expected)
 
+    def test_charge_contract_requires_backend_availability_gate_and_readback(self) -> None:
+        gate = "\n".join(CONTRACTS["charge.power_on"].required_gate)
+        self.assertIn("supported and available", gate)
+        self.assertIn("/etc/rc.d/S08nx-charge-mode", gate)
+        self.assertIn("power_on/nx_gate readback", gate)
+
     def test_default_boot_accepts_the_mobile_legacy_value_and_upstream_value(self) -> None:
         for request in (
             {"id": "default_boot", "value": "linux"},

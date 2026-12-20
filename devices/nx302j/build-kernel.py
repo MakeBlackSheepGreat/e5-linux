@@ -14,6 +14,16 @@ import tarfile
 HERE = Path(__file__).resolve().parent
 TOP = HERE.parents[1]
 
+# NX302J deliberately clears the stock LK handoff state in probe so the first
+# DRM modeset owns the only panel regulator reference.  The generic E5
+# test_display_handoff.py asserts the opposite stock behaviour and therefore
+# does not apply to this board.  display-lts.py enforces the NX302J invariant.
+COMMON_DISPLAY_VALIDATORS = (
+    'test_display_clock_context.py',
+    'test_display_bindings.py',
+    'test_power_probe.py',
+)
+
 
 def config(base, here=HERE):
     if 'CONFIG_SPRD_UMS9620_CLK=y' not in base or 'CONFIG_PINCTRL_SPRD_QOGIRN6PRO=y' not in base:
@@ -50,10 +60,16 @@ def main(*, profile='nx302j', here=HERE):
     if out.exists() and any(out.iterdir()):
         parser.error('Use an empty NX302J candidate output directory')
     nx['prepare'](kernel, args.vendor_kernel.resolve())
-    for script in ('test_display_clock_context.py', 'test_display_handoff.py',
-                   'test_display_bindings.py', 'test_power_probe.py'):
+    for script in COMMON_DISPLAY_VALIDATORS:
         subprocess.run(['python3', str(TOP / 'devices/common' / script),
                         '--kernel', str(kernel)], check=True)
+    display_lts = runpy.run_path(str(here / 'display-lts.py'))
+    display_audit = display_lts['audit_sources'](kernel)
+    if display_audit.get('blockers'):
+        raise ValueError(
+            'NX302J display contract failed: '
+            + '; '.join(display_audit['blockers'])
+        )
     subprocess.run(['python3', str(TOP / 'devices/test_wifi_scan.py'), str(kernel)], check=True)
     for test in ('test_boot_soc.py', 'test_battery_periodic.py', 'test_capacity_remap.py'):
         subprocess.run(['python3', str(TOP / 'devices/common' / test), str(kernel)], check=True)

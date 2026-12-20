@@ -123,6 +123,33 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(write["error"], "screen_power_boot_gate_missing")
         self.assertEqual([call[1] for call in rpc.calls], ["get", "get"])
 
+    def test_missing_boot_gate_precedes_backend_unavailable(self):
+        rpc = FakeRpc(reply(available=False))
+        control = self.make(rpc, gate=False)
+        read = control.read()
+        self.assertTrue(read["ok"])
+        self.assertFalse(read["available"])
+        self.assertEqual(read["error"], "screen_power_boot_gate_missing")
+        write = control.write(True)
+        self.assertFalse(write["ok"])
+        self.assertEqual(write["error"], "screen_power_boot_gate_missing")
+        self.assertEqual([call[1] for call in rpc.calls], ["get", "get"])
+
+    def test_available_boot_gate_still_fails_closed_when_backend_unavailable(self):
+        rpc = FakeRpc(reply(available=False))
+        control = self.make(rpc, gate=True)
+        read = control.read()
+        self.assertTrue(read["ok"])
+        self.assertFalse(read["available"])
+        self.assertTrue(read["boot_gate"])
+        self.assertEqual(read["error"], "screen_power_unavailable")
+        self.assertFalse(read["item"]["available"])
+        write = control.write(True)
+        self.assertFalse(write["ok"])
+        self.assertFalse(write["available"])
+        self.assertEqual(write["error"], "screen_power_unavailable")
+        self.assertFalse(any(call[1] == "configure" for call in rpc.calls))
+
     def test_write_sends_full_snapshot_and_reads_back(self):
         rpc = FakeRpc()
         result = self.make(rpc).write(True)

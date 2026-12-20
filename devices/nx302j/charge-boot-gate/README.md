@@ -138,7 +138,7 @@ python3 install_candidate.py --candidate candidate --root /
 
 ## 测试
 
-离线门控与合成根事务测试共 24 项。
+离线门控与合成根事务测试共 26 项。
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE = '1'
@@ -163,7 +163,10 @@ python -B -X utf8 -m unittest discover `
 电源键能力、1.5 秒按住、25 秒上限、禁止启动链写入、UCI 最小差异、真实旧
 RPC helper 摘要、门控缺失时失败关闭、写入成功回读、关闭恢复、安装幂等、
 每个写入阶段的故障回滚、回滚失败显式上报，以及
-`screen_power_control` 从缺失门控到开关读写往返的完整合同。
+`screen_power_control` 从缺失门控到开关读写往返的完整合同。部署回归还核对
+`build_native_ui.py` 打包的 `nx-charge-mode` 与本候选一致、`stage-runtime.py`
+选择 `S08nx-charge-mode -> ../init.d/nx-charge-mode`，并模拟旧部署升级后再次
+执行只读 `--dry-run` 所需的完整回读。
 
 Windows 的 `chmod` 不能证明 POSIX 可执行位。候选清单固定了
 `0755/0644`，Linux 安装器会检查实际模式，最终部署仍须回读模式和链接目标。

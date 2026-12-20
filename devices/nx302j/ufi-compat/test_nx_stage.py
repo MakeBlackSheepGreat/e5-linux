@@ -127,6 +127,7 @@ class NxStageUfiTests(unittest.TestCase):
             "stage_boot_compat": lambda target: {},
             "stage_nv_compat": lambda target: {},
             "stage_charge_rpc": lambda target: {},
+            "stage_charge_boot_gate": lambda target: {},
             "_stage_ufi_overlay": lambda target: calls.append("ufi") or {
                 "status": "hotspot_only",
             },

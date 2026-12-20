@@ -1383,11 +1383,26 @@ class ScreenSettingsAdapter:
         result = result if isinstance(result, dict) else {}
         if result.get("ok") is True:
             readback = result.get("readback")
-            after = (
-                {"ok": True, **readback}
-                if isinstance(readback, dict)
-                else None
-            )
+            if not isinstance(readback, dict):
+                return 503, {
+                    "ok": False,
+                    "error": "screen_contract_failed",
+                    "detail": "native charge write returned no readback",
+                }
+            after = {"ok": True, **readback}
+            try:
+                contracts.validate_success(
+                    "charge.power_on",
+                    body,
+                    {"ok": True},
+                    after,
+                )
+            except contracts.ContractViolation as error:
+                return 503, {
+                    "ok": False,
+                    "error": "screen_contract_failed",
+                    "detail": str(error),
+                }
             item = (
                 dict(result.get("item"))
                 if isinstance(result.get("item"), dict)
@@ -1407,30 +1422,14 @@ class ScreenSettingsAdapter:
                     "reload": True,
                 }
             )
-            if after is not None:
-                try:
-                    contracts.validate_success(
-                        "charge.power_on",
-                        body,
-                        {"ok": True},
-                        after,
-                    )
-                except contracts.ContractViolation as error:
-                    return 503, {
-                        "ok": False,
-                        "error": "screen_contract_failed",
-                        "detail": str(error),
-                    }
             return 200, {
                 "ok": True,
                 "item": item,
-                "power_on": (
-                    after.get("power_on") if after else body["value"]
-                ),
-                "nx_gate": after.get("nx_gate") if after else None,
-                "enabled": after.get("enabled") if after else None,
-                "start": after.get("start") if after else None,
-                "stop": after.get("stop") if after else None,
+                "power_on": after.get("power_on"),
+                "nx_gate": after.get("nx_gate"),
+                "enabled": after.get("enabled"),
+                "start": after.get("start"),
+                "stop": after.get("stop"),
             }
         error = str(result.get("error") or "screen_power_unavailable")
         if error not in contracts.CONTRACTS["charge.power_on"].errors:

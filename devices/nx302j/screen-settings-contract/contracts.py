@@ -37,8 +37,9 @@ CONTRACTS: dict[str, ControlContract] = {
         request_required={"id": "literal:power_on", "value": "bool"},
         request_optional={},
         required_gate=(
-            "charge get returns enabled/start/stop before write",
+            "charge get reports supported and available with enabled/start/stop before write",
             "changing power_on requires executable /etc/rc.d/S08nx-charge-mode",
+            "success requires a fresh power_on/nx_gate readback from e5-charge",
         ),
         readback_required={
             "ok": "bool",
@@ -56,7 +57,10 @@ CONTRACTS: dict[str, ControlContract] = {
             "saved": "bool",
             "reason": "string",
         },
-        expected_after={"power_on": "$request.value"},
+        expected_after={
+            "power_on": "$request.value",
+            "nx_gate": "required:true",
+        },
         errors=(
             "charge_invalid",
             "charge_threshold_order",

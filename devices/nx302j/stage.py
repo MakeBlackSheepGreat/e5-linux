@@ -43,6 +43,8 @@ BOOT_COMPAT_ROOT = HERE / 'boot-compat' / 'root'
 SCREEN_CONTROLS_STAGE = HERE / 'screen-controls' / 'generate.py'
 SCREEN_RECOVERY_STAGE = HERE / 'screen-recovery' / 'generate.py'
 CHARGE_RPC_STAGE = HERE / 'charge-rpc' / 'stage.py'
+CHARGE_BOOT_GATE_BUILDER = HERE / 'charge-boot-gate' / 'build_candidate.py'
+CHARGE_BOOT_GATE_LIBRARY = HERE / 'charge-boot-gate' / 'candidate_lib.py'
 NV_COMPAT_STAGE = HERE / 'nv-compat' / 'stage.py'
 STAGE_RUNTIME_PATH = HERE / 'stage-runtime.py'
 CHARGE_POLICY_BUILDER = WORKSPACE / 'tools' / 'nx-display' / 'build_native_ui.py'
@@ -1175,6 +1177,62 @@ def stage_charge_rpc(root):
     }
 
 
+def stage_charge_boot_gate(root):
+    """Install the bounded charger boot gate and activate only a fresh config."""
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise ValueError('Offline root is unavailable: ' + str(root))
+    marker = root / 'etc/e5/device-profile'
+    if not marker.is_file() or marker.read_text().strip() != 'nx302j':
+        raise ValueError('Charge boot gate profile belongs to another board')
+    config = root / 'etc/config/e5-charge'
+    if config.is_symlink():
+        raise ValueError('e5-charge UCI file is a symlink')
+    with tempfile.TemporaryDirectory(prefix='nx302j-charge-gate-') as temporary:
+        builder = _load_component(CHARGE_BOOT_GATE_BUILDER)
+        report = builder['build'](Path(temporary) / 'candidate')
+        candidate = Path(report['candidate'])
+        manifest = json.loads(
+            (candidate / 'manifest.json').read_text(encoding='utf-8')
+        )
+        changed = []
+        installed = []
+        for item in manifest['files']:
+            relative = Path(item['path'])
+            target_rel = relative.as_posix()
+            installed.append(target_rel)
+            if item['type'] == 'file':
+                data = (candidate / 'root' / relative).read_bytes()
+                mode = int(item['mode'], 8)
+                if _write_planned_file(root, target_rel, data, mode):
+                    changed.append(target_rel)
+            elif item['type'] == 'symlink':
+                if _ensure_link(root, target_rel, item['target']):
+                    changed.append(target_rel)
+            else:
+                raise ValueError('Unsupported charge gate file type: ' + target_rel)
+    uci_activated = False
+    if config.is_file():
+        library = _load_component(CHARGE_BOOT_GATE_LIBRARY)
+        text = config.read_text(encoding='utf-8')
+        options = library['parse_uci_main'](text)
+        library['validate_baseline_options'](options)
+        if 'nx_gate' not in options:
+            rendered = library['render_uci_activation'](text, '1')
+            if _write_planned_file(
+                root, 'etc/config/e5-charge', rendered.encode('utf-8'), 0o644
+            ):
+                changed.append('etc/config/e5-charge')
+            uci_activated = True
+    return {
+        'status': 'integrated',
+        'root': str(root),
+        'files': tuple(installed),
+        'changed': tuple(changed),
+        'uci_activated': uci_activated,
+    }
+
+
 def stage_nv_compat(root):
     """Install the read-only NX302J e5-nv RPC replacement."""
     component = _load_component(NV_COMPAT_STAGE)
@@ -1609,6 +1667,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         boot_compat = stage_boot_compat(planned_root)
         nv_compat = stage_nv_compat(planned_root)
         charge_rpc = stage_charge_rpc(planned_root)
+        charge_boot_gate = stage_charge_boot_gate(planned_root)
         ufi_overlay = _stage_ufi_overlay(planned_root)
         if audio:
             runpy.run_path(str(HERE / 'audio-stage.py'))['stage_audio'](
@@ -1637,6 +1696,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         'screen_recovery': screen_recovery,
         'nv_compat': nv_compat,
         'charge_rpc': charge_rpc,
+        'charge_boot_gate': charge_boot_gate,
         'luci_screen': luci_screen,
         'ufi_overlay': ufi_overlay,
     }

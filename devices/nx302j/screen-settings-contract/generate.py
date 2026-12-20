@@ -43,6 +43,7 @@ NXAPI_PATH = Path("opt/nx-e5/nx-api.uc")
 
 PAGES_MARKER = "# NX302J_SCREEN_SETTINGS_PAGES_V1"
 CHARGE_MARKER = "/* NX302J_SCREEN_SETTINGS_CHARGE_V1 */"
+CHARGE_READY_MARKER = "/* NX302J_SCREEN_SETTINGS_CHARGE_READY_V1 */"
 
 PAGES_IMPORT_ANCHOR = (
     "import nxupstream,nxusage,nxapps,nxoverview,nxmodemui,"
@@ -84,6 +85,30 @@ CHARGE_PATCH = f"""        {CHARGE_MARKER}
             if (name=='/settings/screen' && item.id !== 'lang') return native_reply(screen('POST',item));
         }}
 """
+
+CHARGE_READY_ANCHOR = """    let power = by.power_on;
+    if (power) {"""
+CHARGE_READY_PATCH = f"""    {CHARGE_READY_MARKER}
+    let gate_present = access('/etc/rc.d/S08nx-charge-mode', 'x');
+    let power_ready = policy?.ok === true &&
+        policy?.supported === true && policy?.available === true &&
+        gate_present;
+    let power = power_ready ? by.power_on : null;
+    if (power) {{"""
+CHARGE_FALLBACK_ANCHOR = """            error:'screen_power_boot_gate_missing',
+            note:{zh:'启动门控未安装，设置不可写',
+                  en:'Charge boot gate is missing'} });"""
+CHARGE_FALLBACK_PATCH = """            error: !gate_present ? 'screen_power_boot_gate_missing'
+                : policy?.supported === false ? 'screen_power_unsupported'
+                : 'screen_power_unavailable',
+            note: !gate_present
+                ? {zh:'启动门控未安装，设置不可写',
+                   en:'Charge boot gate is missing'}
+                : policy?.supported === false
+                ? {zh:'当前充电策略不支持该板型，设置不可写',
+                   en:'Charging policy is unsupported'}
+                : {zh:'充电后端不可用，设置不可写',
+                   en:'Charging backend is unavailable'} });"""
 
 FILES = (
     (
@@ -196,13 +221,32 @@ def patch_nxapi(raw: bytes) -> bytes:
             raise GenerationError("duplicate nx-api charge marker")
         if "item.id != 'power_on'" not in text:
             raise GenerationError("partial nx-api charge patch")
-        return text.encode("utf-8")
-    text = _replace_once(
-        text,
-        CHARGE_ANCHOR,
-        CHARGE_PATCH,
-        "nx-api screen/charge routing",
-    )
+    else:
+        text = _replace_once(
+            text,
+            CHARGE_ANCHOR,
+            CHARGE_PATCH,
+            "nx-api screen/charge routing",
+        )
+    if CHARGE_READY_MARKER in text:
+        if text.count(CHARGE_READY_MARKER) != 1:
+            raise GenerationError("duplicate nx-api charge readiness marker")
+        for token in ("let power_ready =", "'screen_power_unavailable'"):
+            if token not in text:
+                raise GenerationError("partial nx-api charge readiness patch")
+    else:
+        text = _replace_once(
+            text,
+            CHARGE_READY_ANCHOR,
+            CHARGE_READY_PATCH,
+            "nx-api charge readiness guard",
+        )
+        text = _replace_once(
+            text,
+            CHARGE_FALLBACK_ANCHOR,
+            CHARGE_FALLBACK_PATCH,
+            "nx-api charge readiness fallback",
+        )
     return text.encode("utf-8")
 
 
