@@ -23,9 +23,7 @@ def parse(path):
     several value lines (rf.ini's BR/EDR channel powers share one), so the
     width is L divided by the values of the whole block."""
     blocks, cur = [], None
-    with open(path, errors="replace") as source:
-        raw_lines = source.readlines()
-    for raw in raw_lines:
+    for raw in open(path, errors="replace"):
         line = raw.strip()
         m = re.match(r"#\[\d+\.\d+\]_*/L=(\d+)", line)
         if m:

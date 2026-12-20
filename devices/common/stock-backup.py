@@ -30,59 +30,28 @@ def collect(adb, destination, profile, lock_base=None):
     for name in ('ro.product.model', 'ro.product.device', 'ro.boot.slot_suffix',
                  'ro.boot.verifiedbootstate', 'ro.build.display.id', 'ro.build.fingerprint'):
         properties[name] = adb.shell('getprop ' + name).strip()
-    # model/device are the market identity; board is the SoC/board identity.
-    # NX302J reports model=device=NX302J and board=ums9620_2h10, so both are checked.
-    # model/device are the market identity; board is the SoC/board identity.
-    # NX302J reports model=device=NX302J and board=ums9620_2h10, so a profile that
-    # declares android_board pins both.  Profiles without it are unchanged.
-    board = ''
-    if 'android_board' in profile:
-        board = adb.shell('getprop ro.product.board').strip()
-        properties['ro.product.board'] = board
     if (properties['ro.product.model'] not in profile['android_models'] or
-            properties['ro.product.device'] != profile['android_device'] or
-            ('android_board' in profile and properties['ro.product.board'] != profile['android_board'])):
+            properties['ro.product.device'] != profile['android_device']):
         raise ValueError('Device model/board differs from the requested profile')
     slot = properties['ro.boot.slot_suffix']
     if slot not in ('_a', '_b'):
         raise ValueError('Current Android slot is unavailable')
     disk = adb.shell('readlink -f /dev/block/by-name/boot_' + slot[1:], root=True).strip()
-    # Two storage families in this tree: eMMC (mmcblk0pN) and UFS (sdaN).
-    # UFS has no eMMC CID; its identity comes from the UFS string descriptors,
-    # the same source devices/changxing60/collect.py already reads.
     match = re.fullmatch(r'/dev/block/(mmcblk\d+)p\d+', disk)
-    if match:
-        identity = adb.shell('cat /sys/class/block/' + match[1] +
-                             '/device/cid', root=True).strip()
-        if not re.fullmatch('[a-f0-9]{32}', identity):
-            raise ValueError('Invalid eMMC identity')
-        storage = 'emmc'
-    else:
-        match = re.fullmatch(r'/dev/block/(sd[a-z]+)\d*', disk)
-        if not match:
-            raise ValueError('Cannot establish physical storage identity')
-        node = match[1]
-        parts = []
-        for field in ('string_descriptors/manufacturer_name',
-                      'string_descriptors/product_name',
-                      'string_descriptors/serial_number'):
-            parts.append(adb.shell(
-                'cat /sys/class/block/' + node + '/device/' + field +
-                ' 2>/dev/null || cat /sys/bus/platform/devices/*.ufs/' + field +
-                ' 2>/dev/null', root=True).strip())
-        identity = '|'.join(parts)
-        if not identity.strip('|'):
-            raise ValueError('Invalid UFS identity')
-        storage = 'ufs'
+    if not match:
+        raise ValueError('Cannot establish physical eMMC identity')
+    cid = adb.shell('cat /sys/class/block/' + match[1] + '/device/cid', root=True).strip()
+    if not re.fullmatch('[a-f0-9]{32}', cid):
+        raise ValueError('Invalid eMMC identity')
     destination = Path(destination).resolve()
     with ExitStack() as locks:
-        for lock_id in sorted({adb.serial, identity}):
-            locks.enter_context(DeviceLock(lock_base or app_directory(), lock_id))
+        for identity in sorted({adb.serial, cid}):
+            locks.enter_context(DeviceLock(lock_base or app_directory(), identity))
         destination.mkdir(parents=True, exist_ok=False, mode=0o700)
         manifest = {'version': 1, 'profile': profile['profile'], 'android_slot': slot[1:],
                     'linux_slot': 'b' if slot == '_a' else 'a', 'complete': False,
-                    'disk': match[1], 'storage': storage,
-                    'device_tag': hashlib.sha256(identity.encode()).hexdigest()[:12], 'files': {}}
+                    'disk': match[1],
+                    'device_tag': hashlib.sha256(cid.encode()).hexdigest()[:12], 'files': {}}
 
         def record(name):
             path = destination / name
@@ -95,7 +64,7 @@ def collect(adb, destination, profile, lock_base=None):
 
         save('properties.txt', ''.join('[' + name + ']: [' + value + ']\n'
                                       for name, value in properties.items()).encode())
-        save('cid.txt', (identity + '\n').encode())
+        save('cid.txt', (cid + '\n').encode())
         for name, command in (('live.dtb', 'cat /sys/firmware/fdt'),
                               ('config.gz', 'cat /proc/config.gz'),
                               ('misc-head.bin', 'dd if=/dev/block/by-name/misc bs=4096 count=1 2>/dev/null')):
@@ -130,12 +99,8 @@ def collect(adb, destination, profile, lock_base=None):
             record(part + '.img')
             print('Verified ' + part + ' (' + str(round(time.monotonic() - started, 1)) + ' s)', flush=True)
         # A reconnect or slot change cannot silently bind this backup to a new unit.
-        again = (adb.shell('cat /sys/class/block/' + match[1] + '/device/cid', root=True).strip()
-                 if storage == 'emmc' else
-                 adb.shell('cat /sys/bus/platform/devices/*.ufs/string_descriptors/serial_number'
-                           ' 2>/dev/null', root=True).strip())
         if (adb.shell('getprop ro.boot.slot_suffix').strip() != slot or
-                (again and again not in identity)):
+                adb.shell('cat /sys/class/block/' + match[1] + '/device/cid', root=True).strip() != cid):
             raise ValueError('Device identity/slot changed during backup')
         manifest['complete'] = True
         atomic_json(destination / 'manifest.json', manifest)
@@ -150,8 +115,8 @@ def verify(directory, profile):
     android = manifest.get('android_slot')
     if android not in ('a', 'b') or manifest.get('linux_slot') != ('b' if android == 'a' else 'a'):
         raise ValueError('Invalid backup slot roles')
-    if not re.fullmatch(r'(?:mmcblk\d+|sd[a-z]+)', manifest.get('disk', '')):
-        raise ValueError('Missing physical storage name in backup')
+    if not re.fullmatch(r'mmcblk\d+', manifest.get('disk', '')):
+        raise ValueError('Missing physical eMMC name in backup')
     required = {'boot_a.img', 'boot_b.img', 'misc-head.bin', 'cid.txt', 'properties.txt', 'live.dtb', 'config.gz'}
     if not required <= manifest.get('files', {}).keys():
         raise ValueError('Required recovery files are missing')

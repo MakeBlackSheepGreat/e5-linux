@@ -31,17 +31,6 @@ const words = {
  confirm:['请先用方向键选择按钮，再按确认。','Choose a button with the arrows, then confirm.']
 };
 const t = key => { const w=words[key]; return w ? e5.t({zh:w[0],en:w[1]}) : key; };
-function callerNumber(value) {
- let text=String(value??'').trim();
- if(!text||text==='--')return '';
- const left=text.indexOf('<'),right=left>=0?text.indexOf('>'):-1;
- if(left>=0&&right>left)text=text.slice(left+1,right);
- text=text.replace(/^(?:sips?|tel):/i,'');
- text=text.split(/[@;?]/,1)[0];
- try{text=decodeURIComponent(text);}catch(_){return '';}
- text=text.replace(/[\s().-]/g,'');
- return /^\+?[0-9*#]{1,40}$/.test(text)?text:'';
-}
 const LIVE = new Set(['dialing','ringing-out','ringing-in','active','held','waiting']);
 let number='', contacts=[], calls=[], pending=null, reading=false, feedback=null;
 let contactsSignature='', deleteNumber=null, activeId=null, activeSince=null, zeroTimer=null, zeroHeld=false;
@@ -97,7 +86,7 @@ function renderHistory() {
 async function showHistory() {
  if(current()||pending||historyLoading)return;
  page='history';historyLoading=true;render();renderHistory();
-  try {const r=await e5.api('/history');historyRows=Array.isArray(r.records)?r.records.map(record=>({...record,number:callerNumber(record.number)})):[];}
+ try {const r=await e5.api('/history');historyRows=Array.isArray(r.records)?r.records:[];}
  catch(e){showFeedback(e.message);}
  finally{historyLoading=false;renderHistory();}
 }
@@ -239,7 +228,7 @@ async function request(path,body){
  }catch(e){if(e.name==='AbortError')throw new Error(t('timedOut'));throw e;}finally{clearTimeout(timer);}
 }
 function applyLive(r){
-  if(!r.error && Array.isArray(r.calls)) calls=r.calls.filter(c=>LIVE.has(c.state)).map(c=>({...c,number:callerNumber(c.number)}));
+  if(!r.error && Array.isArray(r.calls)) calls=r.calls.filter(c=>LIVE.has(c.state));
   if(r.audio){
    audio=r.audio;
    if(current()?.state==='active'&&(!audio.active||audio.error)){

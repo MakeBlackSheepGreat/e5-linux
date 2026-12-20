@@ -285,7 +285,7 @@ def stage(root, profile=None):
             if not target.is_symlink() and not target.exists():target.symlink_to('../init.d/unisoc-wifi-sleep')
     # Apply the existing board-owned browser scale during shared/screen-only
     # staging too; installing a generic session must not discard that setting.
-    if profile in ('yuanhang41s', 'changxing60', 'nx302j'):
+    if profile in ('yuanhang41s', 'changxing60'):
         runpy.run_path(str(HERE.parents[1] / profile / 'stage.py'))['stage_screen'](root)
     (root / 'usr/share/e5-infoscreen/LICENSE.t551m').write_bytes((HERE / 'LICENSE').read_bytes())
     protocol = (HERE / 'native/protocols/wlr-output-management-unstable-v1.xml').read_text(encoding='utf-8')
@@ -350,7 +350,7 @@ def stage(root, profile=None):
     elif web.exists():
         shutil.rmtree(web)  # Only this firmware-owned app inside the staging root.
     web.parent.mkdir(parents=True, exist_ok=True)
-    web.symlink_to(Path('../../builtin/phone'), target_is_directory=True)
+    web.symlink_to('../../builtin/phone')
     builtin = root / 'usr/share/e5-infoscreen/builtin/phone'
     builtin.mkdir(parents=True, exist_ok=True)
     for source in (HERE / 'phone').iterdir():

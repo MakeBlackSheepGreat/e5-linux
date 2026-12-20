@@ -299,13 +299,6 @@ class CallNotifications(unittest.TestCase):
         self.assertEqual(self.alerts[-1]['number'], '+4412345')
         self.assertEqual(self.views[-1][0]['number'], '+4412345')
 
-    def test_nx_native_observer_wins_over_stale_mu300_modemd_file(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'e5-voice-native'
-            self.assertFalse(module.use_nx_native_observer(path))
-            path.touch()
-            self.assertTrue(module.use_nx_native_observer(path))
-
 
 if __name__ == '__main__':
     unittest.main()
