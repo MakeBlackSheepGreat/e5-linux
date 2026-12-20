@@ -18,6 +18,21 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 BOARD = 'nx302j'
 MAX_XML_BYTES = 4 * 1024 * 1024
 
@@ -279,7 +294,7 @@ def _write_if_changed(path, text):
         with os.fdopen(descriptor, 'wb') as stream:
             stream.write(data)
         os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

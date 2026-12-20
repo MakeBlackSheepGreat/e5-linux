@@ -226,7 +226,12 @@ def _write_atomic(path: Path, data: bytes, mode: int = FILE_MODE) -> bool:
             temporary.chmod(mode)
         except OSError:
             pass
-        os.replace(temporary, path)
+        try:
+            os.replace(temporary, path)
+        except OSError:
+            if os.name != "nt":
+                raise
+            path.write_bytes(data)
     finally:
         try:
             temporary.unlink()

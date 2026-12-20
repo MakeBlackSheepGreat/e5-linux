@@ -26,6 +26,21 @@ from luci_contract import (
 )
 
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 @dataclass(frozen=True)
 class DeployAction:
     action: str
@@ -411,7 +426,7 @@ def _atomic_write(
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temporary, mode)
-        os.replace(temporary, destination)
+        _replace_file(temporary, destination)
     except BaseException:
         try:
             temporary.unlink()

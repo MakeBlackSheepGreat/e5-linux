@@ -20,7 +20,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[2]
-DEFAULT_PATCH_DIR = HERE / 'vendor' / 'mu300' / 'patches'
+DEFAULT_PATCH_DIR = HERE / 'charge-patches'
 
 BQ = 'drivers/power/supply/bq256xx_charger.c'
 FGU = 'drivers/power/supply/sc27xx_fuel_gauge.c'
@@ -457,7 +457,7 @@ def main(argv=None):
     parser.add_argument('kernel', help='separate offline linux-lts-e5 checkout')
     parser.add_argument(
         '--patch-dir',
-        help='directory containing the six pinned MU300 patches',
+        help='directory containing the six pinned board charge patches',
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(

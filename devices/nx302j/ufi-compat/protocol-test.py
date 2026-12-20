@@ -528,7 +528,7 @@ def _device_scenario(root: Path, net_mode: str = "ncm") -> dict[str, object]:
         "ubus": {
             "mu300-charge.get": {"stdout": _make_device_charge()},
             "e5-charge.get": {"stdout": _make_device_e5_charge()},
-            "mu300dash.usb_get": {"stdout": _make_device_usb(net_mode)},
+            "device-usb.get": {"stdout": _make_device_usb(net_mode)},
             "nxboot.status": {"stdout": _make_device_boot()},
         },
         "df": {"exit": 0, "stdout": DEVICE_DF_OUTPUT},

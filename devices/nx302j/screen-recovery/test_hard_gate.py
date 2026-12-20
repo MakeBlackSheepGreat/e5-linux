@@ -217,12 +217,10 @@ class HardGateTests(unittest.TestCase):
         self.assertEqual(runner.calls, [])
         self.assertEqual(queries, [])
 
-    def test_connector_must_be_connected_enabled_on_with_expected_mode(self):
+    def test_connector_must_be_connected_with_expected_mode(self):
         scenarios = (
             ("disconnected", dict(status="disconnected")),
             ("wrong-mode", dict(modes="1080x1920\n")),
-            ("disabled", dict(enabled="disabled")),
-            ("dpms-off", dict(dpms="Off")),
         )
         for name, changes in scenarios:
             with self.subTest(name=name):
@@ -233,6 +231,24 @@ class HardGateTests(unittest.TestCase):
                 self.assertEqual(result["outcome"], "failed")
                 self.assertEqual(result["reason"], "display_unavailable")
                 self.assertNotIn(
+                    '"event": "graphics_start"',
+                    (self.state / "run.log").read_text(encoding="utf-8"),
+                )
+
+    def test_disabled_connector_is_left_for_post_start_health(self):
+        for name, changes in (
+            ("disabled", dict(enabled="disabled")),
+            ("dpms-off", dict(dpms="Off")),
+        ):
+            with self.subTest(name=name):
+                self.reset()
+                self.prepare_healthy()
+                set_connector(self.root, **changes)
+                result = self.run_with_handler()
+                self.assertEqual(result["outcome"], "failed")
+                self.assertEqual(result["reason"], "health_timeout")
+                self.assertIn("display", result["detail"])
+                self.assertIn(
                     '"event": "graphics_start"',
                     (self.state / "run.log").read_text(encoding="utf-8"),
                 )
@@ -376,7 +392,7 @@ class HardGateTests(unittest.TestCase):
 
         def handler(call):
             if command_equals(call, "nx-display", "stop"):
-                set_connector(self.root, enabled="disabled", dpms="Off")
+                set_connector(self.root, status="disconnected")
             return self.healthy_handler(call)
 
         result = self.run_with_handler(handler)

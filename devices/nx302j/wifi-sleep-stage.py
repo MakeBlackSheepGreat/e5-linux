@@ -14,6 +14,21 @@ import stat
 import sys
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 HERE = Path(__file__).resolve().parent
 UP = HERE.parents[1] / 'openwrt/luci-app-t551m'
 DASH = 'usr/libexec/rpcd/mu300dash'
@@ -258,7 +273,7 @@ def _write_if_changed(root, name, data, mode):
         with os.fdopen(descriptor, 'wb') as stream:
             stream.write(data)
         os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

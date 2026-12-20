@@ -98,6 +98,18 @@ class NxStageUfiTests(unittest.TestCase):
                 return {"stage": lambda target, *, profile="m8": None}
             if resolved == (NX_ROOT.parent / "common/stage-ufs.py").resolve():
                 return {"stage": lambda target: None}
+            if resolved in (
+                (NX_ROOT.parent / "wifi-common.py").resolve(),
+                (NX_ROOT.parent / "battery-guard.py").resolve(),
+            ):
+                return {"stage": lambda target: None}
+            if resolved == (NX_ROOT.parent / "e5" / "stage.py").resolve():
+                return {
+                    "copy": lambda root, source, target, mode=0o644: None,
+                    "link": lambda root, name, target: None,
+                }
+            if resolved == (NX_ROOT.parent / "common" / "infoscreen" / "stage.py").resolve():
+                return {"sources": lambda: {}}
             if resolved == (NX_ROOT / "audio-stage.py").resolve():
                 calls.append("audio")
                 return {"stage_audio": lambda target: None}
@@ -115,7 +127,6 @@ class NxStageUfiTests(unittest.TestCase):
             "stage_aurora": lambda target: {"root": str(target)},
             "stage_boot_compat": lambda target: {},
             "stage_nv_compat": lambda target: {},
-            "stage_sms_compat": lambda target: {},
             "stage_charge_rpc": lambda target: {},
             "_stage_ufi_overlay": lambda target: calls.append("ufi") or {
                 "status": "hotspot_only",
@@ -323,6 +334,7 @@ class NxStageUfiTests(unittest.TestCase):
                 set(first["changed"]),
                 {
                     "usr/libexec/nx302j/ufi-hotspot.uc",
+                    "usr/libexec/unisoc-modem/hotspot-ufi.uc",
                     "usr/lib/ufi-tools/ufitools/api/nx_ufi.py",
                     "usr/libexec/nx302j/ufi-device.uc",
                     "usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py",
@@ -366,6 +378,9 @@ class NxStageUfiTests(unittest.TestCase):
             real_replace = os.replace
             real_root = root.resolve()
             calls = {"count": 0}
+            original_replace_file = runtime["_write_outputs"].__globals__[
+                "_replace_file"
+            ]
 
             def fail_fourth_target_replace(source, destination):
                 target = Path(destination).resolve()
@@ -373,22 +388,27 @@ class NxStageUfiTests(unittest.TestCase):
                     calls["count"] += 1
                     if calls["count"] == 4:
                         raise OSError("injected staging commit failure")
+                if os.name == "nt":
+                    return original_replace_file(source, destination)
                 return real_replace(source, destination)
 
             with mock.patch.dict(
                 os.environ,
                 {runtime["TOKEN_ENV"]: TEST_TOKEN_HASH},
                 clear=False,
-            ), mock.patch.object(
-                stage.os,
-                "replace",
-                side_effect=fail_fourth_target_replace,
             ):
-                with self.assertRaisesRegex(
-                    OSError,
-                    "injected staging commit failure",
+                runtime["_write_outputs"].__globals__["_replace_file"] = (
+                    fail_fourth_target_replace
+                )
+                with mock.patch.dict(
+                    stage._load_ufi_runtime_stage.__globals__,
+                    {"_load_ufi_runtime_stage": lambda: runtime},
                 ):
-                    stage._stage_ufi_overlay(root)
+                    with self.assertRaisesRegex(
+                        OSError,
+                        "injected staging commit failure",
+                    ):
+                        stage._stage_ufi_overlay(root)
 
             self.assertEqual(snapshot(root), before)
             self.assertEqual(list(root.rglob("*.ufi-runtime.tmp")), [])

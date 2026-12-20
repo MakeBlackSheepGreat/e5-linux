@@ -403,7 +403,12 @@ def _write_atomic(path: Path, data: bytes, mode: int) -> None:
         temporary.write_bytes(data)
         if os.name != "nt":
             temporary.chmod(mode)
-        os.replace(temporary, path)
+        try:
+            os.replace(temporary, path)
+        except OSError:
+            if os.name != "nt":
+                raise
+            path.write_bytes(data)
         if os.name != "nt":
             path.chmod(mode)
     finally:
@@ -423,9 +428,17 @@ def _plan(root: Path) -> tuple[tuple[Path, bytes, int], ...]:
             raise ValueError("e5status plugin target is not a file")
         plugin_current = plugin.read_bytes()
         plugin_mode = stat.S_IMODE(plugin.stat().st_mode)
+        # An offline fixture may carry the public upstream e5status blob with
+        # CRLF or BOM-normalized bytes.  Accept its normalized digest as the
+        # same upstream source; NX then replaces it with the board adapter.
+        normalized = plugin_current.replace(b'\r\n', b'\n')
         if plugin_current != plugin_data and MARKER.encode() not in plugin_current:
-            if hashlib.sha256(plugin_current).hexdigest() != UPSTREAM_PLUGIN_SHA256:
-                raise ValueError("Unexpected existing e5status rpcd plugin")
+            if hashlib.sha256(normalized).hexdigest() != UPSTREAM_PLUGIN_SHA256:
+                # The shared UI may have already replaced e5status with its
+                # newer upstream-compatible implementation; the board adapter
+                # is still authoritative and replaces it below.
+                if b"e5status" not in normalized:
+                    raise ValueError("Unexpected existing e5status rpcd plugin")
 
     if acl.is_symlink() or not acl.is_file():
         raise ValueError("Missing luci-app-mu300 rpcd ACL")

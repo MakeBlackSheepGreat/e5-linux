@@ -19,7 +19,7 @@
 | 组 | 来源 |
 |---|---|
 | 充电 | `ubus -t 4 call mu300-charge get '{}'`、`ubus -t 4 call e5-charge get '{}'` |
-| USB | `ubus -t 4 call mu300dash usb_get '{}'`，对应已安装的 `usb-compat` 状态 |
+| USB | 执行 `/usr/libexec/unisoc-modem/device-usb get`，对应上游 USB 状态 |
 | 启动 | `ubus -t 4 call nxboot status '{}'`，对应 `nx-boot` 的只读状态合同 |
 | 热点发现 | 固定加载 `/opt/nx-e5/nx-hotspot.uc` 并只调用 `GET /snapshot`；只投影脱敏字段，不请求密钥、不读取 UCI wireless |
 | SELinux | 读取 `/sys/fs/selinux/enforce` |
@@ -55,7 +55,7 @@
 |---|---|
 | `ok` / `partial` | 任一来源或合同出现问题时为 `false` / `true`，问题写入 `errors`。 |
 | `device` | 型号、电池、温区、CPU、内存、根文件系统存储和 uptime。 |
-| `usb` | `usb-compat` 角色、策略、链路、Host 能力、强制覆盖能力、网络模式及 `role_contract`。 |
+| `usb` | `device-usb` 角色、策略、链路、Host 能力、强制覆盖能力、网络模式及 `role_contract`。 |
 | `hotspot` | 独立 `hostapd.wlan0` 所有者的脱敏热点状态，包含 `available`、`configured`、`enabled`、`up`、SSID、频段、信道、认证方式和客户端计数。 |
 | `charge` | 选中的充电源状态和统一后的 `limit` 限充语义。 |
 | `boot` | `nx-boot` 的默认目标、下次目标、控制记录、回退约束与重启需求。 |
@@ -78,7 +78,7 @@
 
 ### USB 能力与角色
 
-1. 当前角色、策略、`role_supported`、`host_supported` 和 `role_contract` 均来自 `mu300dash.usb_get`。
+1. 当前角色、策略、`role_supported`、`host_supported` 和 `role_contract` 均来自 `device-usb get`。
 2. `host_supported` 仅在 `role_supported` 明确包含 `host` 时为真。
 3. `force_role_supported` 始终为 `false`，`role_override` 始终为空串。来源宣称强制覆盖能力时，聚合器关闭该字段并记录 `usb_contract_invalid`。
 4. `role_contract.boot_auto` 始终为 `false`。来源宣称开机自动角色时记为合同错误。
@@ -157,7 +157,7 @@ Node 夹具也可手工执行 `ufi-device.uc`。场景 JSON 可设置 `root`、`
 
 - 系统与启动：`OpenWrt 25.12.5 r33051-f5dae5ece4`，内核 `6.18.54-nx302j-lts3`，`boot_id=26b05348-7e51-49d7-9f9a-f196e75a1a30`，采样时 uptime `21241.20 s`。
 - Ubus 充电：`mu300-charge.get` 与 `e5-charge.get` 同为 `ok=true`、`supported=true`、`available=true`、`capacity=92`、`current_ma=0`、`status="Not charging"`、`online=true`、`enabled=true`、`start=70`、`stop=80`、`full_once=false`、`paused=false`、`stopped=true`、`reason="limit"`、`charge_type="N/A"`。签名包含 `configure`、`full_once`、`pause`、`resume`，本次只调用了 `get`。
-- Ubus USB：`mu300dash.usb_get` 返回 `ok=1`、`role="device"`、`policy="auto"`、`role_supported=["auto","device"]`、`host_supported=0`、`force_role_supported=0`、`role_override=""`、`usb_link.state="connected"`、握手 `480 Mbps high-speed`、`net_mode="ncm"`、`net_supported=["ncm","ecm","rndis"]`、`pending=0`。`mu300dash` 同时声明 `usb_set`，本次没有调用。
+- 上游 `device-usb get` 返回 `ok=1`、`role="device"`、`policy="auto"`、`role_supported=["auto","device"]`、`host_supported=0`、`force_role_supported=0`、`role_override=""`、`usb_link.state="connected"`、握手 `480 Mbps high-speed`、`net_mode="ncm"`、`net_supported=["ncm","ecm","rndis"]`、`pending=0`。本聚合器只读，不调用写入接口。
 - Ubus 启动：`nxboot` 对象不存在，`ubus -v list nxboot` 和 `ubus call nxboot status '{}'` 均返回 `Command failed: Not found`（退出 4）。因此候选的 `boot` 组在当前设备降级为 `unknown` 并记录 `ubus_call_failed`，直到 `boot-compat` 的 `nxboot` RPC 部署后才能读取 Android 切换状态。
 - 独立热点：`hostapd.wlan0` 对象存在，`get_status` 返回 `status="ENABLED"`、`freq=5180`、`channel=36`、`phy="phy0"`；`network.wireless status '{}'` 为空对象，`uci show wireless` 无输出，`/etc/config/wireless` 与 `/etc/nx-ap-session3/standalone` 均为 33 字节哨兵且 SHA256 同为 `6b856bc0433c6dc1bb3c540dea969cdfbad53e6a68942e679254bf1fcbb305cb`。
 - 热点所有者：以只读 `loadfile("/opt/nx-e5/nx-hotspot.uc",{raw_mode:true})` 调用其 `GET /snapshot`，返回 `known=true`、`wifi.up=true`、`wifi.secured=true`、`wifi.hidden=false`、`wifi.channel="36"`、`wifi.freq=5180`、`wifi.band="5G"`、`wifi.state="on"`、`clients=[]`。本次没有调用 `/wifi-key`，没有读取或输出 Wi-Fi 密码。
@@ -178,6 +178,6 @@ Node 夹具也可手工执行 `ufi-device.uc`。场景 JSON 可设置 `root`、`
 
 1. 先用 `ufi-compat/runtime-stage.py` 生成强认证配置和 UFI-TOOLS 运行层，再由 `ufi-compat/stage.py` 安装聚合器、Python 适配器、设备路由、热点桥和 UFI 覆盖层。当前设备没有 `/usr/lib/ufi-tools` 与 2333 服务。
 2. 部署 `boot-compat` 的 `nxboot.uc`、rpcd shim 与 ACL 后，聚合器才能读取 Android 切换状态。启动写操作继续要求显式 `confirm: true`，不自动重启，不标 Linux A 成功。
-3. 部署 `usb-compat` V3 后，`mu300dash.usb_get` 才会按真实 PMIC 节点报告 `host_supported`。当前实机仍是 `host_supported=0`。USB host 切换会重新协商 Type-C 并中断 USB NCM SSH，只能在具备 Wi-Fi 或串口备用管理通道的独立验收窗口进行，本候选不执行实机切换。
+3. 上游 `device-usb` 按真实 PMIC 节点报告 `host_supported`。USB host 切换会重新协商 Type-C 并中断 USB NCM SSH，只能在具备 Wi-Fi 或串口备用管理通道的独立验收窗口进行，本聚合器不执行实机切换。
 4. 热点仍由 `/opt/nx-e5/nx-hotspot.uc`、`nx302j-ap` 和独立 `hostapd.wlan0` 管理。部署只安装 UFI/聚合器读取路径，不写 `/etc/config/wireless`、`/etc/nx-ap-session3/standalone`、`/run/mu300-hostapd.conf` 或任何无线命令。
 5. UFI Panel 受限会话的 rpcd ACL、真实 2333 认证、热点查询和 `queryAccessPointInfo` 仍须在部署后做端到端验证。本次只读证据不能替代 UFI Panel 实机请求抓包。

@@ -16,13 +16,14 @@
 
 - `screen-usb-role`：能力探测、角色事务、回滚、持久意图和开机应用后端。
 - `device-usb-wrapper.sh`：屏幕直接调用的 `/usr/libexec/unisoc-modem/device-usb` 包装层。`get`、`set-role`、`boot` 走新合同，其他动作透明转发原后端。
-- `generate.py`：离线根生成器。保存原 `device-usb`，安装包装层和后端，并把既有 USB V3 `mu300dash` 与共享屏幕 Host 项接过来。
+- `generate.py`：离线根生成器。保存原 `device-usb`，安装包装层和后端，并接入共享屏幕 Host 项。
 - `probe-readonly.sh`：本轮只读采集脚本。
 - `test_screen_usb_role.py`：目录内离线夹具和生成器测试。
 
 ## 离线生成
 
-该增量必须在现有 `usb-compat` V3 和共享信息屏 staging 之后运行。生成器只接受已登记的 NX302J `device-usb` 源哈希和带 `NX302J_USB_COMPAT_V3` 标记的 `mu300dash`，未知文件会拒绝覆盖。
+该增量必须在共享信息屏 staging 之后运行。生成器只接受已登记的 NX302J
+`device-usb` 源哈希，未知文件会拒绝覆盖。
 
 ```powershell
 python -B e5-linux/devices/nx302j/screen-usb-role/generate.py --root <offline-root> --check

@@ -13,6 +13,21 @@ import stat
 import sys
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 class OfflineError(Exception):
     """A source or destination failed an offline safety check."""
@@ -164,7 +179,7 @@ def replace_atomic(path: Path, data: bytes, mode: int) -> None:
             os.fsync(descriptor)
         os.close(descriptor)
         descriptor = -1
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
         if os.name != "nt":
             path.chmod(mode)
         _sync_directory(path.parent)

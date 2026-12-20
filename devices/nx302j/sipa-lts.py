@@ -24,6 +24,21 @@ import struct
 import sys
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[2]
@@ -876,7 +891,7 @@ def _atomic_replace_many(changes: list[tuple[Path, bytes]]) -> None:
                 stream.flush()
                 os.fsync(stream.fileno())
         for path, temporary in staged:
-            os.replace(temporary, path)
+            _replace_file(temporary, path)
         staged.clear()
     finally:
         for _, temporary in staged:

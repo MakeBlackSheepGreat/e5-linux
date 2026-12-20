@@ -58,7 +58,7 @@ NX302J 保留上游的模式识别、充电在线检测、`KEY_POWER` 识别和 
 |---|---|---|
 | `opt/nx-e5/nx-charge-mode.py` | `0755` | `951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0` |
 | `opt/nx-e5/nx-charge.uc` | `0644` | `a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c` |
-| `usr/libexec/e5-charge-core.uc` | `0644` | `d456b9913cf87c68ad97d0e83fa263fee301e92c2c7d222892e83975f76fa7c8` |
+| `usr/libexec/e5-charge-core.uc` | `0644` | `d69cb5a66901eb6abb01df32bd717ad9ec6961d1bb3f5a164128583a4dc504d1` |
 | `etc/init.d/nx-charge-mode` | `0755` | `ef81ae67fb8c5cb9c68d1fedebf851aa8c87e01a46ef248e32cd8c8c5b136558` |
 | `etc/rc.d/S08nx-charge-mode` | 链接到 `../init.d/nx-charge-mode` | 链接 |
 

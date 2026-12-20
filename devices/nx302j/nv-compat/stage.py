@@ -256,7 +256,12 @@ def _write_if_changed(root: Path, name: str, data: bytes, mode: int) -> bool:
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        try:
+            os.replace(temporary, path)
+        except OSError:
+            if os.name != 'nt':
+                raise
+            path.write_bytes(data)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

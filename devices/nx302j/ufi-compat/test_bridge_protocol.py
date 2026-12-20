@@ -146,7 +146,10 @@ class FieldDiscoveryTests(BridgeHarnessCase):
             [("GET", "/snapshot"), ("GET", "/wifi-key")],
         )
         self.assertEqual(len(trace["loadCalls"]), 1)
-        self.assertEqual(trace["loadCalls"][0]["path"], "/opt/nx-e5/nx-hotspot.uc")
+        self.assertEqual(
+            trace["loadCalls"][0]["path"],
+            "/usr/libexec/unisoc-modem/hotspot-ufi.uc",
+        )
 
     def test_2g_open_never_reads_wifi_key(self):
         result, trace = self.run_bridge(
@@ -832,7 +835,7 @@ class DispatchAndErrorTests(BridgeHarnessCase):
             "/etc/init.d/",
         ):
             self.assertNotIn(forbidden, text.lower(), forbidden)
-        self.assertIn("/opt/nx-e5/nx-hotspot.uc", text)
+        self.assertIn("/usr/libexec/unisoc-modem/hotspot-ufi.uc", text)
         self.assertNotIn("(?:", text, "libucode rejects non-capturing regex groups")
         self.assertNotIn("undef", text)
 

@@ -16,6 +16,21 @@ import sys
 import tempfile
 
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != 'nt':
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 HERE = Path(__file__).resolve().parent
 PROFILE = 'nx302j'
 PROFILE_MARKER = 'etc/e5/device-profile'
@@ -187,7 +202,7 @@ def _inspect_hotspot(raw: bytes, template: bytes) -> str:
     if normalized == template:
         return 'standard-uci'
     if MARKER in text:
-        raise ValueError('installed hotspot compatibility marker has unknown content')
+        raise ValueError('hotspot.uc marker has unknown content')
     digest = _sha256(normalized)
     if digest in UPSTREAM_HOTSPOT_SHA256:
         return 'patchable'
@@ -521,8 +536,8 @@ def _write_outputs(root: Path, outputs: dict[str, tuple[bytes, int]]) -> list[st
             staged.append((name, path, temporary, original))
         replaced: list[tuple[Path, tuple[bytes, int] | None]] = []
         try:
-            for name, path, temporary, original in staged:
-                os.replace(temporary, path)
+            for _name, path, temporary, original in staged:
+                _replace_file(temporary, path)
                 replaced.append((path, original))
             for directory in sorted(
                 {path.parent for _name, path, _temporary, _original in staged},
@@ -547,7 +562,7 @@ def _write_outputs(root: Path, outputs: dict[str, tuple[bytes, int]]) -> list[st
                                 stream.flush()
                                 os.chmod(restore, original_mode)
                                 os.fsync(stream.fileno())
-                            os.replace(restore, path)
+                            _replace_file(restore, path)
                             _fsync_directory(path.parent)
                         finally:
                             if os.path.exists(restore):

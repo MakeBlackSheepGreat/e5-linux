@@ -17,6 +17,21 @@ import sys
 import tempfile
 from typing import Any
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 SCHEMA_PROBE = "nx302j-wireless-uci-align-probe/v1"
 SCHEMA_REPORT = "nx302j-wireless-uci-align-report/v1"
@@ -1348,7 +1363,7 @@ def write_artifacts(report: dict[str, Any], output: Path) -> list[str]:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temp_path, output / name)
+            _replace_file(temp_path, output / name)
             temp_paths.remove(temp_path)
             written.append(name)
     finally:

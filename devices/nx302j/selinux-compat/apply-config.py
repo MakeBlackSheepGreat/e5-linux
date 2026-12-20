@@ -21,6 +21,21 @@ from pathlib import Path
 import re
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 HERE = Path(__file__).resolve().parent
 FRAGMENT = HERE / "selinux-permissive.fragment"
@@ -313,7 +328,7 @@ def _write_atomic(path: Path, content: str, overwrite: bool) -> None:
     try:
         with handle:
             handle.write(content)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 

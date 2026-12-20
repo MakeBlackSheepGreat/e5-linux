@@ -175,4 +175,7 @@ node --check `
 | 硬件写入 | 离线测试全部使用模拟所有者，真实热点启停、改名和改密仍需独立实机验收 |
 | 前端超时 | `requests.js` 的字段读取使用 5000 ms，动作请求默认 10000 ms。所有者启停最长约 20 秒，SSID 切换和生效确认最长约 28 秒，客户端可能先中止请求 |
 
-部署后需要单独确认 UFI-TOOLS 服务账号可执行 `/usr/bin/ucode`，并可读取 `/usr/libexec/nx302j/ufi-hotspot.uc`、`/usr/libexec/nx302j/ufi-device.uc` 与 `/opt/nx-e5/nx-hotspot.uc`。设备聚合器还需要只读 ubus 权限：`mu300-charge.get`、`e5-charge.get`、`mu300dash.usb_get` 和 `nxboot.status`。
+部署后需要单独确认 UFI-TOOLS 服务账号可执行 `/usr/bin/ucode`，并可读取
+`/usr/libexec/nx302j/ufi-hotspot.uc`、`/usr/libexec/nx302j/ufi-device.uc` 与
+`/usr/libexec/unisoc-modem/hotspot-ufi.uc`。设备聚合器需要只读 ubus 权限
+`e5-charge.get`、`nxboot.status`，以及执行上游 `device-usb get` 的权限。

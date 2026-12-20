@@ -375,7 +375,7 @@ class PatchTests(unittest.TestCase):
         text = (HERE / "nx-ufi-bridge.uc").read_text(encoding="utf-8")
         for forbidden in ("/etc/config/wireless", "network.wireless", "wifi reload", "ubus call"):
             self.assertNotIn(forbidden, text)
-        self.assertIn("/opt/nx-e5/nx-hotspot.uc", text)
+        self.assertIn("/usr/libexec/unisoc-modem/hotspot-ufi.uc", text)
         self.assertIn("'/settings/hotspot'", text)
         self.assertNotIn("(?:", text, "libucode rejects non-capturing regex groups")
 
@@ -492,6 +492,7 @@ class StageTests(unittest.TestCase):
             first = stage.stage(root)
             expected_files = {
                 stage.BRIDGE,
+                stage.HOTSPOT_UFI,
                 stage.ADAPTER,
                 stage.DEVICE_AGGREGATOR,
                 stage.DEVICE_ADAPTER,
@@ -698,15 +699,15 @@ class StageTests(unittest.TestCase):
                     mock.patch.object(stage.os, "replace", side_effect=record_replace):
                 report = stage.stage(root)
 
-            self.assertEqual(len(report["changed"]), 6)
-            self.assertGreaterEqual(synced.call_count, 6)
+            self.assertEqual(len(report["changed"]), 7)
+            self.assertGreaterEqual(synced.call_count, 7)
             first_replace = next(
                 index for index, event in enumerate(events) if event[0] == "replace"
             )
             fsync_before_replace = [
                 event for event in events[:first_replace] if event[0] == "fsync"
             ]
-            self.assertEqual(len(fsync_before_replace), 6)
+            self.assertEqual(len(fsync_before_replace), 7)
             self.assertEqual(fixed_temp.read_bytes(), b"preexisting temporary data\n")
             self.assertEqual(fixed_backup.read_bytes(), b"preexisting backup data\n")
             self.assertEqual(stage.check(root)["issues"], ())

@@ -40,8 +40,10 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
         root
         / "e5-linux/devices/nx302j/boot-compat/root/usr/libexec/nx-boot-compat/nx-next-boot"
     )
-    usb = _read(root / "e5-linux/devices/nx302j/usb-compat/usb-compat.uc")
-    usb_generate = _read(root / "e5-linux/devices/nx302j/usb-compat/generate.py")
+    usb = _read(root / "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/device-usb")
+    usb_generate = _read(
+        root / "e5-linux/devices/nx302j/screen-usb-role/generate.py"
+    )
 
     frontend_settings = _contains_all(
         app_js,
@@ -104,31 +106,32 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
     usb_state_schema = _contains_all(
         usb,
         (
-            "net_mode: netMode",
-            "net_scope: netScope",
-            "net_auto: flag(base.net_auto, 0)",
-            "lan_auto: flag(base.lan_auto, 0)",
-            "role_supported: supported",
+            "net_mode=setting('net_mode'",
+            "net_scope=setting('net_scope'",
+            "net_auto=int(setting('net_auto'",
+            "lan_auto=int(setting('lan_auto'",
+            "role_supported=role_modes()",
         ),
     )
     usb_role_backend = _contains_all(
         usb,
         (
-            "function setRole(argv)",
-            "readText(backend.control)",
-            "rollbackReadback === previous",
-            "rollbackFailed = 1",
-            "boot-time USB role is disabled to preserve USB NCM SSH",
+            "def queue_role(role, auto)",
+            "path.write_text(role + '\\n')",
+            "if read(path) != role",
+            "save('role_auto', auto)",
         ),
     )
     usb_role_restore = _contains_all(
         usb,
-        ("let rollbackWrote = writeControl", "rollbackReadback === previous"),
+        ("def apply_role(role, auto, token)", "job.update(pending=0, error='')"),
     )
-    usb_boot_auto_rejected = "boot-time USB role is disabled to preserve USB NCM SSH" in usb
+    usb_boot_auto_rejected = (
+        "只有主机模式支持开机自动应用" in usb
+    )
     usb_lan_mapping = _contains_all(
         usb_generate,
-        ("lan|lan-auto) run_m usb_set:lan-auto", "set-lan-auto"),
+        ("NX302J_SCREEN_USB_ROLE_V1", "set-role", "device-usb"),
     )
 
     # The audited NX files do not route these screen IDs to their owners.
@@ -137,7 +140,11 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
         and "default_boot" in nx_upstream
         and "android_once" in nx_upstream
     )
-    usb_screen_bridge = "mu300dash" in nx_api and "usb_set" in nx_upstream
+    usb_screen_bridge = (
+        "screen-usb-role" in nx_upstream
+        and "screen-usb-network" in nx_upstream
+        and "device-usb" in nx_upstream
+    )
     charge_screen_bridge = (
         "e5-charge" in nx_charge_ui
         and "nx-charge-ui.uc" in nx_api
@@ -224,8 +231,8 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
             "ready" if usb_screen_bridge else "missing",
             "usb-get-and-role-reply" if usb_role_backend else "missing",
             "transactional" if usb_role_restore else "not-proven",
-            "usb-compat re-probes the role node, validates the write and restores on mismatch; "
-            "screen routing through mu300dash usb_set is absent from the audited NX sources",
+            "screen-usb-role re-probes the PMIC role node, validates the write and "
+            "restores on mismatch; device-usb owns the shared USB role and network state",
         ),
         row(
             "usb.usb_host_boot",
@@ -234,7 +241,7 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
             "missing",
             "usb-get-state",
             "fail-closed",
-            "usb-compat hard-codes boot_auto=0 and rejects auto=1 to preserve USB NCM SSH",
+            "device-usb only accepts boot auto for the host role and preserves USB NCM SSH",
         ),
         row(
             "usb.usb_net_mode",
@@ -243,8 +250,8 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
             "ready" if usb_screen_bridge else "missing",
             "state-only",
             "not-proven",
-            "usb-compat.uc normalizes net_mode in usb_get; no NX-owned set-net "
-            "write, post-write readback or rollback is present in the audited files",
+            "screen-usb-network routes net_mode through device-usb set-net with "
+            "post-write readback and rollback",
         ),
         row(
             "usb.usb_net_scope",
@@ -253,7 +260,8 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
             "ready" if usb_screen_bridge else "missing",
             "state-only",
             "not-proven",
-            "usb-compat.uc normalizes net_scope in usb_get; set-net persistence and failure recovery are unproven",
+            "screen-usb-network routes net_scope through device-usb set-net with "
+            "post-write readback and rollback",
         ),
         row(
             "usb.usb_net_auto",
@@ -262,7 +270,8 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
             "ready" if usb_screen_bridge else "missing",
             "state-only",
             "not-proven",
-            "usb-compat.uc normalizes net_auto in usb_get; set-net persistence and failure recovery are unproven",
+            "screen-usb-network routes net_auto through device-usb set-net with "
+            "post-write readback and rollback",
         ),
         row(
             "usb.usb_lan_auto",
@@ -271,8 +280,8 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
             "ready" if usb_screen_bridge else "missing",
             "state-only",
             "not-proven",
-            "generate.py maps lan and lan-auto to device-usb set-lan-auto; "
-            "usb_get exposes lan_auto, with no post-write verification or rollback in usb-compat",
+            "screen-usb-network maps usb_lan_auto to device-usb set-lan-auto and "
+            "verifies bridge membership before returning success",
         ),
     ]
 

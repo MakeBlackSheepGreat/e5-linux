@@ -365,8 +365,8 @@ CONTRACTS: dict[str, ControlContract] = {
             "on any mismatch and verify rollback; reconnect after a USB reset"
         ),
         recovery_paths=("policy", "role_contract.boot_auto", "role_pending", "role_error"),
-        backend_owner="usb-compat",
-        backend_operation="mu300dash.usb_set {kind:role,value,auto:0}",
+        backend_owner="screen-usb-role plus device-usb",
+        backend_operation="device-usb set-role {role,auto:0}",
     ),
     "usb.usb_host_boot": ControlContract(
         key="usb.usb_host_boot",
@@ -403,7 +403,7 @@ CONTRACTS: dict[str, ControlContract] = {
         ),
         recovery=(
             "restore boot_auto=false and the previous role before returning; if "
-            "USB NCM is lost, reconnect by Wi-Fi or serial and read usb_get"
+            "USB NCM is lost, reconnect by Wi-Fi or serial and read device-usb get"
         ),
         recovery_paths=("role_contract.boot_auto", "policy", "role_pending", "role_error"),
         backend_owner="screen-settings USB role adapter",
@@ -444,8 +444,8 @@ CONTRACTS: dict[str, ControlContract] = {
             "verify all three fields with usb_get"
         ),
         recovery_paths=("net_mode", "net_scope", "net_auto", "net_boot.mode"),
-        backend_owner="usb-compat plus device-usb",
-        backend_operation="mu300dash.usb_set {kind:net,value,scope,auto}",
+        backend_owner="screen-usb-network plus device-usb",
+        backend_operation="device-usb set-net {mode,scope,auto}",
     ),
     "usb.usb_net_scope": ControlContract(
         key="usb.usb_net_scope",
@@ -481,8 +481,8 @@ CONTRACTS: dict[str, ControlContract] = {
             "verify the persisted boot mode"
         ),
         recovery_paths=("net_mode", "net_scope", "net_auto", "net_boot.mode"),
-        backend_owner="usb-compat plus device-usb",
-        backend_operation="mu300dash.usb_set {kind:net,value,scope,auto}",
+        backend_owner="screen-usb-network plus device-usb",
+        backend_operation="device-usb set-net {mode,scope,auto}",
     ),
     "usb.usb_net_auto": ControlContract(
         key="usb.usb_net_auto",
@@ -518,8 +518,8 @@ CONTRACTS: dict[str, ControlContract] = {
             "verify the auto and boot policy fields"
         ),
         recovery_paths=("net_mode", "net_scope", "net_auto", "net_boot.mode"),
-        backend_owner="usb-compat plus device-usb",
-        backend_operation="mu300dash.usb_set {kind:net,value,scope,auto}",
+        backend_owner="screen-usb-network plus device-usb",
+        backend_operation="device-usb set-net {mode,scope,auto}",
     ),
     "usb.usb_lan_auto": ControlContract(
         key="usb.usb_lan_auto",
@@ -552,8 +552,8 @@ CONTRACTS: dict[str, ControlContract] = {
             "lan_auto and bridge membership before returning success"
         ),
         recovery_paths=("lan_auto", "net_mode"),
-        backend_owner="usb-compat plus device-usb",
-        backend_operation="mu300dash.usb_set {kind:lan,value}",
+        backend_owner="screen-usb-network plus device-usb",
+        backend_operation="device-usb set-lan-auto {value}",
     ),
 }
 

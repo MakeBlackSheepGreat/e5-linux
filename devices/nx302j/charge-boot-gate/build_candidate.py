@@ -38,11 +38,26 @@ from candidate_lib import (  # noqa: E402
 )
 
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 PINNED = {
     "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
     "init": "ef81ae67fb8c5cb9c68d1fedebf851aa8c87e01a46ef248e32cd8c8c5b136558",
-    "raw_policy": "d456b9913cf87c68ad97d0e83fa263fee301e92c2c7d222892e83975f76fa7c8",
-    "patched_policy": "d456b9913cf87c68ad97d0e83fa263fee301e92c2c7d222892e83975f76fa7c8",
+    "raw_policy": "d69cb5a66901eb6abb01df32bd717ad9ec6961d1bb3f5a164128583a4dc504d1",
+    "patched_policy": "d69cb5a66901eb6abb01df32bd717ad9ec6961d1bb3f5a164128583a4dc504d1",
     "cli": "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
     "uci_baseline": "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112",
 }
@@ -66,7 +81,7 @@ def _atomic_write(path: Path, data: bytes, mode: int) -> None:
         stream.flush()
         os.fsync(stream.fileno())
     os.chmod(temporary, mode)
-    os.replace(temporary, path)
+    _replace_file(temporary, path)
 
 
 def _write_if_changed(path: Path, data: bytes, mode: int) -> None:

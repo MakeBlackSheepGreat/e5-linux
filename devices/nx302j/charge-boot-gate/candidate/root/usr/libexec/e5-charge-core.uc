@@ -177,6 +177,12 @@ export function controller(root, config) {
         return state;
     }
 
+    function tick() {
+        let c = settings();
+        if (!available()) return snapshot(c);
+        return apply();
+    }
+
     function get() {
         let c = settings();
         if (c.start >= c.stop) die('charge_threshold_order');
@@ -284,7 +290,7 @@ export function controller(root, config) {
         pause: () => setValue('paused', '1'),
         resume: () => setValue('paused', '0'),
         fullOnce: () => setValue('full_once', '1'),
-        tick: apply, status, init, stop,
+        tick, status, init, stop,
         saved: () => saved
     };
-}
+};

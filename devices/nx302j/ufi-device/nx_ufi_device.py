@@ -373,7 +373,7 @@ def _validate_snapshot(data: Any) -> Dict[str, Any]:
         raise _fail_format()
     if sources["mu300-charge"] != sources["e5-charge"]:
         raise _fail_format()
-    for name in ("mu300-charge", "e5-charge", "usb-compat", "nx-boot",
+    for name in ("mu300-charge", "e5-charge", "device-usb", "nx-boot",
                  "hotspot-owner", "selinux", "storage", "device"):
         source = _require_dict(sources.get(name))
         _require_bool(source, "ok")

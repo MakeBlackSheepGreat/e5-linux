@@ -4,7 +4,7 @@
 
 import * as fs from 'fs';
 
-const OWNER = '/opt/nx-e5/nx-hotspot.uc';
+const OWNER = '/usr/libexec/unisoc-modem/hotspot-ufi.uc';
 const MAX_INPUT = 32768;
 const FALLBACK_WRITE_ERROR = 'NX302J 热点操作失败';
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

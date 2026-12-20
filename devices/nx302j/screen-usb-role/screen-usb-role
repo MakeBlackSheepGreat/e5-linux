@@ -601,6 +601,9 @@ class Controller:
         except ContractError as error:
             intent = 0
             intent_error = error.code
+        role = backend.role or str(baseline.get('role') or 'none')
+        if role == 'none':
+            role = str(baseline.get('role') or 'none')
         supported = list(backend.supported)
         host_supported = int(backend.usable and 'host' in supported)
         boot_supported = int(
@@ -613,13 +616,16 @@ class Controller:
         result.update(
             {
                 'ok': 1,
-                'role': backend.role or str(baseline.get('role') or 'none'),
+                'role': role,
                 'policy': backend.policy or str(baseline.get('policy') or 'auto'),
                 'role_auto': intent,
                 'host_supported': host_supported,
                 'host_sink_supported': backend.host_sink,
                 'usb_host_boot_supported': boot_supported,
                 'role_supported': supported,
+                'force_role_supported': 0,
+                'role_override': '',
+                'role_target': str(baseline.get('role_target') or ''),
                 'role_backend': 'pmic-usb-role-policy' if backend.usable else 'unavailable',
                 'role_control': str(backend.control or ''),
                 'role_probe_error': backend.error or intent_error,
@@ -641,6 +647,7 @@ class Controller:
                         name: int(name in supported)
                         for name in ('auto', 'device', 'host', 'host-sink')
                     },
+                    'boot_auto': intent,
                     'host_sink': backend.host_sink,
                     'boot_host': boot_supported,
                     'persistent_intent': 'unisoc_modem.usb.role_auto',

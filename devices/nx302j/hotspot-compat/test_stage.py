@@ -316,7 +316,8 @@ class StagingBehavior(unittest.TestCase):
             self.assertEqual(set(first['files']), expected)
             self.assertEqual(set(first['changed']), expected)
             self.assertEqual((root / stage.LUCI_WIRELESS).read_bytes(),
-                             stage.patch_luci_wireless((LUCI_FIXTURES / 'wireless.js').read_bytes()))
+                             stage.patch_luci_wireless(
+                                 (LUCI_FIXTURES / 'wireless.js').read_bytes()))
             self.assertEqual(stage.stage(root)['changed'], ())
             self.assertEqual(stage.check(root)['issues'], ())
 
@@ -405,7 +406,11 @@ class StagingBehavior(unittest.TestCase):
                     raise OSError('simulated replace failure')
                 return real_replace(src, dst)
 
-            with mock.patch.object(stage.os, 'replace', side_effect=flaky_replace):
+            with mock.patch.object(
+                stage, '_replace_file', side_effect=flaky_replace
+            ) if os.name == 'nt' else mock.patch.object(
+                stage.os, 'replace', side_effect=flaky_replace
+            ):
                 with self.assertRaises(OSError):
                     stage.stage(root)
             self.assertFalse((root / stage.HOTSPOT).exists())

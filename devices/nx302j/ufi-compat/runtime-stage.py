@@ -21,6 +21,19 @@ import sys
 import tempfile
 
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, copy fallback for Windows offline tests."""
+    if os.name == "nt":
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+        return
+    os.replace(source, target)
+
+
 HERE = Path(__file__).resolve().parent
 E5_ROOT = HERE.parents[2]
 SOURCE_OVERLAY = E5_ROOT / "rootfs" / "overlay"
@@ -578,7 +591,7 @@ def _restore_original(target: Path, raw: bytes, mode: int) -> None:
     try:
         try:
             restore = _write_temp(target.parent, target.name + ".restore", raw, mode)
-            os.replace(restore, target)
+            _replace_file(restore, target)
             _fsync_directory(target.parent)
             restore = None
         except OSError:
@@ -646,7 +659,7 @@ def _write_outputs(
             staged.append((relative, target, temporary, original))
         try:
             for _relative, target, temporary, original in staged:
-                os.replace(temporary, target)
+                _replace_file(temporary, target)
                 installed.append((target, original))
             for directory in sorted(
                 {target.parent for target, _original in installed},

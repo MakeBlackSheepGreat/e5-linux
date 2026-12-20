@@ -19,14 +19,9 @@ WORKSPACE = HERE.parents[3]
 HELPER = HERE / 'screen-usb-role'
 WRAPPER = HERE / 'device-usb-wrapper.sh'
 GENERATOR = HERE / 'generate.py'
-USB_COMPAT_GENERATOR = HERE.parent / 'usb-compat' / 'generate.py'
-MU300_DASH = (
-    WORKSPACE
-    / 'e5-linux/devices/nx302j/vendor/mu300/rpcd/mu300dash'
-)
 DEVICE_USB = (
     WORKSPACE
-    / 'e5-linux/devices/nx302j/vendor/mu300/unisoc-modem/device-usb'
+    / 'e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/device-usb'
 )
 SH = shutil.which('sh')
 if not SH and os.name == 'nt':
@@ -335,9 +330,6 @@ def make_generation_root() -> Path:
         DEVICE_USB.read_bytes(),
         0o755,
     )
-    v3 = runpy.run_path(str(USB_COMPAT_GENERATOR))
-    dash, _info = v3['patch_script'](MU300_DASH.read_bytes(), 'mu300dash')
-    write(temp, 'usr/libexec/rpcd/mu300dash', dash, 0o755)
     write(
         temp,
         'usr/share/e5-infoscreen/settings.uc',
@@ -354,16 +346,15 @@ class GeneratorTests(unittest.TestCase):
         root = make_generation_root()
         self.addCleanup(shutil.rmtree, root, True)
         pending = GENERATOR_NS['check'](root)
-        self.assertEqual(len(pending), 5)
+        self.assertEqual(len(pending), 4)
         changed = GENERATOR_NS['stage'](root)
-        self.assertEqual(len(changed), 5)
+        self.assertEqual(len(changed), 4)
         wrapper = (root / 'usr/libexec/unisoc-modem/device-usb').read_text(
             encoding='utf-8'
         )
         base = (root / 'usr/libexec/unisoc-modem/device-usb.nx302j-base').read_text(
             encoding='utf-8'
         )
-        dash = (root / 'usr/libexec/rpcd/mu300dash').read_text(encoding='utf-8')
         screen = (root / 'usr/share/e5-infoscreen/settings.uc').read_text(
             encoding='utf-8'
         )
@@ -372,7 +363,6 @@ class GeneratorTests(unittest.TestCase):
             GENERATOR_NS['sha256'](base.replace('\r\n', '\n').encode('utf-8')),
             GENERATOR_NS['KNOWN_DEVICE_USB'],
         )
-        self.assertIn('NX302J_SCREEN_USB_ROLE_MU300DASH_V1', dash)
         self.assertIn('NX302J_SCREEN_USB_ROLE_SETTINGS_V1', screen)
         self.assertIn('s.usb_host_boot_supported', screen)
         self.assertEqual(GENERATOR_NS['check'](root), ())

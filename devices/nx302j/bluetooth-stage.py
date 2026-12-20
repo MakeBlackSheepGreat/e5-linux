@@ -1,11 +1,12 @@
 """Build an offline NX302J Marlin3Lite firmware pair using the upstream packer."""
 from pathlib import Path
+import os
 import runpy
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 BT = runpy.run_path(str(HERE.parents[1] / 'tools/sprd-bt-config.py'))
-ADDRESS = runpy.run_path(str(HERE.parent / 'm8/bluetooth-address.py'))
+ADDRESS = runpy.run_path(str(HERE / 'bluetooth-address.py'))
 
 
 def payloads(pskey, rf, btmac):
@@ -50,6 +51,12 @@ def stage_bt(root, pskey, rf, btmac):
             path.write_bytes(data)
             path.chmod(0o600)
         for name in pair:
-            (Path(folder)/name).replace(dest/name)
+            src = Path(folder)/name; dst = dest/name
+            try:
+                src.replace(dst)
+            except OSError:
+                if os.name != 'nt':
+                    raise
+                dst.write_bytes(src.read_bytes())
     ADDRESS['prepare'](root)
 

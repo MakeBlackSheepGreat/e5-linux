@@ -27,6 +27,21 @@ import stat
 import sys
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 PROFILE = 'nx302j'
 PROFILE_MARKER = Path('etc/e5/device-profile')
 MODULE_DIR = Path('etc/modules.d')
@@ -237,7 +252,7 @@ def _write_if_changed(path, data, mode):
         with os.fdopen(descriptor, 'wb') as stream:
             stream.write(data)
         os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

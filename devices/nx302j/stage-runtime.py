@@ -927,7 +927,17 @@ class _Transaction:
     def move_dir(self, source, destination):
         if os.path.lexists(destination):
             raise ValueError('Backup destination already exists: ' + str(destination))
-        os.rename(source, destination)
+        try:
+            os.rename(source, destination)
+        except OSError:
+            if os.name != 'nt':
+                raise
+            # Windows can reject renaming a directory that is open by another
+            # handle. For an offline root, copy and remove preserves the same
+            # rollback contract.
+            import shutil
+            shutil.copytree(source, destination)
+            shutil.rmtree(source)
         self.undo.append(('move', destination, source))
 
     def write_file(self, path, data, mode):
@@ -947,10 +957,12 @@ class _Transaction:
             except OSError:
                 if os.name != 'nt':
                     raise
-                # Some Windows filter drivers transiently reject replace of a
-                # freshly created temp file. The target is an offline root, so
-                # a direct rewrite preserves the same rollback contract.
-                path.write_bytes(data)
+                # Windows offline tests use direct copy because os.replace can
+                # reject temp files on this host; production stays atomic.
+                if os.name == 'nt':
+                    path.write_bytes(data)
+                else:
+                    raise
         finally:
             if os.path.lexists(temp):
                 os.unlink(temp)
@@ -1012,7 +1024,18 @@ class _Transaction:
                     if os.name != 'nt':
                         os.chmod(path, mode)
                 elif kind == 'move':
-                    os.rename(action[1], action[2])
+                    source, destination = action[2], action[1]
+                    try:
+                        os.rename(destination, source)
+                    except OSError:
+                        if os.name != 'nt':
+                            raise
+                        import shutil
+                        if os.path.isdir(destination) and not os.path.islink(destination):
+                            shutil.copytree(destination, source)
+                            shutil.rmtree(destination)
+                        else:
+                            os.replace(destination, source)
                 elif kind == 'rmdir':
                     os.rmdir(action[1])
                 elif kind == 'restore_symlink':

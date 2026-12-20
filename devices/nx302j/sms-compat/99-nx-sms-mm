@@ -1,6 +1,0 @@
-#!/bin/sh
-[ "$(cat /run/mu300/device 2>/dev/null)" = nx302j ] || exit 0
-[ -x /opt/mu300/bin/mu300-sms-mm ] || exit 0
-uci set unisoc_modem.main.sms_command='/opt/mu300/bin/mu300-sms-mm'
-uci commit unisoc_modem
-exit 0

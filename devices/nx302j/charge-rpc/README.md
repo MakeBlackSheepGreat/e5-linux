@@ -26,7 +26,7 @@
 
 | 路径 | 模式 | SHA256 |
 |---|---:|---|
-| `usr/libexec/e5-charge-core.uc` | 0644 | `d456b9913cf87c68ad97d0e83fa263fee301e92c2c7d222892e83975f76fa7c8` |
+| `usr/libexec/e5-charge-core.uc` | 0644 | `d69cb5a66901eb6abb01df32bd717ad9ec6961d1bb3f5a164128583a4dc504d1` |
 | `usr/libexec/e5-charge-cli.uc` | 0644 | `a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c` |
 | `opt/nx-e5/nx-charge.uc` | 0644 | `a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c` |
 | `usr/libexec/e5-charge` | 0755 | `7382377fa51214498cc5084437c2bbea7974298061ec1fe162b6cbb3341aae00` |

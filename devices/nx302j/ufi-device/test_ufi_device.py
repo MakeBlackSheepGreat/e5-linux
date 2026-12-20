@@ -243,7 +243,7 @@ def default_scenario(root: Path, trace_file: Path | None = None):
         "ubus": {
             "mu300-charge.get": {"stdout": make_charge()},
             "e5-charge.get": {"stdout": e5},
-            "mu300dash.usb_get": {"stdout": make_usb()},
+            "device-usb.get": {"stdout": make_usb()},
             "nxboot.status": {"stdout": make_boot()},
         },
         "hotspotOwner": make_hotspot_owner(),
@@ -473,7 +473,7 @@ class AggregatorTests(unittest.TestCase):
         self.assertEqual(
             data["sources"]["mu300-charge"], data["sources"]["e5-charge"]
         )
-        self.assertIs(data["sources"]["usb-compat"]["ok"], True)
+        self.assertIs(data["sources"]["device-usb"]["ok"], True)
         self.assertIs(data["sources"]["nx-boot"]["ok"], True)
         self.assertIs(data["sources"]["hotspot-owner"]["ok"], True)
         self.assertTrue(data["sources"]["selinux"]["error"] == "")
@@ -484,7 +484,7 @@ class AggregatorTests(unittest.TestCase):
             trace["commands"],
             [
                 "ubus -t 4 call e5-charge get '{}'",
-                "ubus -t 4 call mu300dash usb_get '{}'",
+                f"{self.root.as_posix()}/usr/libexec/unisoc-modem/device-usb get",
                 "ubus -t 4 call nxboot status '{}'",
                 "df -Pk '/' 2>/dev/null",
             ],
@@ -494,7 +494,7 @@ class AggregatorTests(unittest.TestCase):
             trace["loadfileCalls"],
             [
                 {
-                    "path": (self.root / "opt/nx-e5/nx-hotspot.uc").as_posix(),
+                    "path": (self.root / "usr/libexec/unisoc-modem/hotspot-ufi.uc").as_posix(),
                     "options": {"raw_mode": True},
                 }
             ],
@@ -614,7 +614,7 @@ class AggregatorTests(unittest.TestCase):
         )
         host["role_contract"]["supported"] = ["auto", "device", "host"]
         host["role_contract"]["roles"]["host"] = 1
-        self.scenario["ubus"]["mu300dash.usb_get"]["stdout"] = host
+        self.scenario["ubus"]["device-usb.get"]["stdout"] = host
         data, _trace = self.run_snapshot()
         self.assertEqual(data["usb"]["role"], "host")
         self.assertIs(data["usb"]["host_supported"], True)
@@ -630,7 +630,7 @@ class AggregatorTests(unittest.TestCase):
         self.assertEqual(data["ufi"]["usb_status"]["maxSpeed"], 480)
 
         self.scenario = default_scenario(self.root)
-        self.scenario["ubus"]["mu300dash.usb_get"]["stdout"] = make_usb(role="auto")
+        self.scenario["ubus"]["device-usb.get"]["stdout"] = make_usb(role="auto")
         data, _trace = self.run_snapshot()
         self.assertEqual(data["usb"]["role"], "auto")
         self.assertIs(data["usb"]["host_supported"], False)
@@ -645,7 +645,7 @@ class AggregatorTests(unittest.TestCase):
             "host_supported": 0,
             "role_supported": ["auto", "device"],
         }
-        self.scenario["ubus"]["mu300dash.usb_get"]["stdout"] = minimal
+        self.scenario["ubus"]["device-usb.get"]["stdout"] = minimal
         data, _trace = self.run_snapshot()
         self.assertIs(data["usb"]["source_ok"], True)
         self.assertEqual(data["usb"]["role"], "device")
@@ -666,7 +666,7 @@ class AggregatorTests(unittest.TestCase):
         ):
             with self.subTest(protocol=label):
                 self.scenario = default_scenario(self.root)
-                self.scenario["ubus"]["mu300dash.usb_get"]["stdout"] = make_usb(
+                self.scenario["ubus"]["device-usb.get"]["stdout"] = make_usb(
                     **fields
                 )
                 data, _trace = self.run_snapshot()
@@ -676,20 +676,20 @@ class AggregatorTests(unittest.TestCase):
 
     def test_usb_inconsistent_or_forbidden_capabilities_never_report_host_or_override(self):
         inconsistent = make_usb(host_supported=1)
-        self.scenario["ubus"]["mu300dash.usb_get"]["stdout"] = inconsistent
+        self.scenario["ubus"]["device-usb.get"]["stdout"] = inconsistent
         data, _trace = self.run_snapshot()
         self.assertIs(data["usb"]["host_supported"], False)
         self.assertIs(data["usb"]["role_contract"]["roles"]["host"], False)
         self.assertIn("usb_contract_invalid", [item["code"] for item in data["errors"]])
 
         forced = make_usb(force_role_supported=1, role_override="host")
-        self.scenario["ubus"]["mu300dash.usb_get"]["stdout"] = forced
+        self.scenario["ubus"]["device-usb.get"]["stdout"] = forced
         data, _trace = self.run_snapshot()
         self.assertIs(data["usb"]["force_role_supported"], False)
         self.assertEqual(data["usb"]["role_override"], "")
         self.assertIn("usb_contract_invalid", [item["code"] for item in data["errors"]])
 
-        self.scenario["ubus"]["mu300dash.usb_get"] = {"exit": 1, "stdout": ""}
+        self.scenario["ubus"]["device-usb.get"] = {"exit": 1, "stdout": ""}
         data, _trace = self.run_snapshot()
         self.assertIs(data["usb"]["source_ok"], False)
         self.assertEqual(data["usb"]["role"], "none")
@@ -898,7 +898,7 @@ class AggregatorTests(unittest.TestCase):
         self.assertEqual(data["ufi"]["fields"]["battery_charging"], "1")
 
     def test_source_process_failures_are_bounded_and_sanitized(self):
-        usb_command = "ubus -t 4 call mu300dash usb_get '{}'"
+        usb_command = f"{self.root.as_posix()}/usr/libexec/unisoc-modem/device-usb get"
 
         def fail_both_charge(override):
             def mutate(scenario):
@@ -967,8 +967,8 @@ class AggregatorTests(unittest.TestCase):
                 lambda scenario: scenario.__setitem__(
                     "popenFailureCommands", [usb_command]
                 ),
-                "usb-compat",
-                "ubus_unavailable",
+                "device-usb",
+                "usb_unavailable",
                 "usb",
             ),
             (
@@ -983,10 +983,10 @@ class AggregatorTests(unittest.TestCase):
             (
                 "close-error",
                 lambda scenario: scenario["ubus"].__setitem__(
-                    "mu300dash.usb_get", {"__closeThrow": True, "__stdout": "{}"}
+                    "device-usb.get", {"__closeThrow": True, "__stdout": "{}"}
                 ),
-                "usb-compat",
-                "ubus_close_failed",
+                "device-usb",
+                "usb_close_failed",
                 "usb",
             ),
         ]
@@ -1217,7 +1217,7 @@ class AggregatorTests(unittest.TestCase):
         for label, raw in cases:
             with self.subTest(label=label):
                 self.scenario = default_scenario(self.root)
-                self.scenario["ubus"]["mu300dash.usb_get"]["stdout"] = raw
+                self.scenario["ubus"]["device-usb.get"]["stdout"] = raw
                 data, _trace = self.run_snapshot()
                 self.assertIs(data["usb"]["source_ok"], False)
                 self.assertEqual(data["usb"]["role"], "none")
@@ -1232,7 +1232,7 @@ class AggregatorTests(unittest.TestCase):
         self.scenario = default_scenario(self.root)
         boot_auto = make_usb()
         boot_auto["role_contract"]["boot_auto"] = 1
-        self.scenario["ubus"]["mu300dash.usb_get"]["stdout"] = boot_auto
+        self.scenario["ubus"]["device-usb.get"]["stdout"] = boot_auto
         data, _trace = self.run_snapshot()
         self.assertIs(data["usb"]["role_contract"]["boot_auto"], False)
         self.assertIs(data["ok"], False)

@@ -13,18 +13,31 @@ import stat
 import sys
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 PROFILE = 'nx302j'
 PROFILE_PATH = Path('etc/e5/device-profile')
 BASE_PATH = Path('usr/libexec/unisoc-modem/device-usb.nx302j-base')
 DEVICE_PATH = Path('usr/libexec/unisoc-modem/device-usb')
 HELPER_PATH = Path('usr/libexec/unisoc-modem/screen-usb-role')
-DASH_PATH = Path('usr/libexec/rpcd/mu300dash')
 SCREEN_PATH = Path('usr/share/e5-infoscreen/settings.uc')
 
 WRAPPER_MARKER = 'NX302J_SCREEN_USB_ROLE_WRAPPER_V1'
 HELPER_MARKER = 'NX302J_SCREEN_USB_ROLE_V1'
-DASH_MARKER = 'NX302J_SCREEN_USB_ROLE_MU300DASH_V1'
 SCREEN_MARKER = 'NX302J_SCREEN_USB_ROLE_SETTINGS_V1'
 
 KNOWN_DEVICE_USB = {
@@ -33,64 +46,6 @@ KNOWN_DEVICE_USB = {
     'b227f60d44982029510db9868a0ce558b58a6535f0ccfec30f53a180e3178b75':
         'e5-t551m-python',
 }
-
-OLD_DASH_FUNCS = '''m_usb_get() {
-    local raw result helper ucode_bin
-    raw=$("$DASH/device-usb" get 2>/dev/null)
-    helper=${MU300_USB_COMPAT_HELPER:-$DASH/usb-compat.uc}
-    ucode_bin=${MU300_USB_UCODE:-ucode}
-    result=$(printf '%s' "$raw" | "$ucode_bin" "$helper" 2>/dev/null)
-    case $result in
-        "{"*) printf '%s\\n' "$result" ;;
-        *)    printf '%s\\n' "$raw" ;;
-    esac
-}
-
-m_usb_set_role() {
-    local value auto helper ucode_bin result
-    value=${1:-}
-    auto=${2:-}
-    [ "$#" -eq 2 ] || {
-        printf '{"ok":0,"error":"Invalid USB role request"}\\n'
-        return 0
-    }
-    case "$value" in
-        auto|device|host) ;;
-        *)
-            printf '{"ok":0,"error":"Invalid USB role"}\\n'
-            return 0
-            ;;
-    esac
-    case "$auto" in
-        0) ;;
-        1)
-            printf '{"ok":0,"error":"Invalid boot-auto value: boot-time USB role is disabled to preserve USB NCM SSH"}\\n'
-            return 0
-            ;;
-        *)
-            printf '{"ok":0,"error":"Invalid boot-auto value"}\\n'
-            return 0
-            ;;
-    esac
-    helper=${MU300_USB_COMPAT_HELPER:-$DASH/usb-compat.uc}
-    ucode_bin=${MU300_USB_UCODE:-ucode}
-    result=$("$ucode_bin" "$helper" set-role "$value" "$auto" 2>/dev/null)
-    case $result in
-        "{"*) printf '%s\\n' "$result" ;;
-        *)    printf '{"ok":0,"error":"USB role helper unavailable"}\\n' ;;
-    esac
-}
-'''
-
-NEW_DASH_FUNCS = f'''# {DASH_MARKER}: the wrapper owns capability, persistence and rollback.
-m_usb_get() {{
-    "$DASH/device-usb" get
-}}
-
-m_usb_set_role() {{
-    "$DASH/device-usb" set-role "$@"
-}}
-'''
 
 OLD_SCREEN_ITEM = '''\t\t\t{ id:'usb_host_boot', type:'toggle', label:L('开机启用主机模式','Start in host mode'), value:!!s.role_auto, confirm:true, reload:true,
 \t\t\t  note:L('开启会切到主机策略；关闭恢复自动识别','Enabling selects host mode; disabling restores automatic detection') },'''
@@ -155,21 +110,6 @@ def template(name: str) -> bytes:
     return text.encode('utf-8')
 
 
-def patch_dash(raw: bytes) -> bytes:
-    try:
-        text = normalized(raw).decode('utf-8')
-    except UnicodeDecodeError as error:
-        raise GenerationError('mu300dash is not UTF-8') from error
-    if DASH_MARKER in text:
-        if text.count(DASH_MARKER) != 1:
-            raise GenerationError('duplicate mu300dash marker')
-        return text.encode('utf-8')
-    if '# NX302J_USB_COMPAT_V3' not in text:
-        raise GenerationError('mu300dash must contain the existing USB V3 increment')
-    text = replace_once(text, OLD_DASH_FUNCS, NEW_DASH_FUNCS, 'USB V3 helper functions')
-    return text.encode('utf-8')
-
-
 def patch_screen(raw: bytes) -> bytes:
     try:
         text = normalized(raw).decode('utf-8')
@@ -212,13 +152,9 @@ def plan(root: Path) -> list[tuple[Path, bytes, int]]:
 
     wrapper = template('device-usb-wrapper.sh')
     helper = template('screen-usb-role')
-    dash = target(root, DASH_PATH)
     screen = target(root, SCREEN_PATH)
-    if not dash.is_file():
-        raise GenerationError('missing mu300dash')
     if not screen.is_file():
         raise GenerationError('missing shared information-screen settings.uc')
-    dash_data = patch_dash(dash.read_bytes())
     screen_data = patch_screen(screen.read_bytes())
 
     changes: list[tuple[Path, bytes, int]] = []
@@ -229,8 +165,6 @@ def plan(root: Path) -> list[tuple[Path, bytes, int]]:
     helper_path = target(root, HELPER_PATH, output=True)
     if not helper_path.is_file() or helper_path.read_bytes().replace(b'\r\n', b'\n') != helper:
         changes.append((helper_path, helper, 0o755))
-    if dash.read_bytes().replace(b'\r\n', b'\n') != dash_data:
-        changes.append((dash, dash_data, stat.S_IMODE(dash.stat().st_mode) or 0o755))
     if screen.read_bytes().replace(b'\r\n', b'\n') != screen_data:
         changes.append((screen, screen_data, stat.S_IMODE(screen.stat().st_mode) or 0o644))
     return changes
@@ -250,7 +184,7 @@ def atomic_write(path: Path, data: bytes, mode: int) -> None:
             os.fsync(stream.fileno())
         if os.name != 'nt':
             os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
         if os.name != 'nt':
             os.chmod(path, mode)
     finally:

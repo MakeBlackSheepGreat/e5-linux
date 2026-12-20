@@ -31,6 +31,21 @@ import sys
 import time
 from typing import Callable, Mapping, Optional, Sequence
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 RUNTIME_MARKER = "# NX302J_SCREEN_RECOVERY_RUNTIME_V1"
 PROFILE = "nx302j"
@@ -448,7 +463,7 @@ def _publish_health_marker(
             stream.flush()
             os.fsync(stream.fileno())
         stream = None
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     except OSError as error:
         if stream is not None:
             try:
@@ -511,7 +526,15 @@ def inspect_management(config: RecoveryConfig) -> dict:
 
 def classify_kernel_line(line: str) -> tuple[str, ...]:
     """Return display-fault categories present in one kernel log record."""
-    lowered = line.casefold()
+    lowered = line.strip().casefold()
+    if (
+        "kernel command line:" in lowered
+        or "unknown kernel command line parameters" in lowered
+        or "cpcmdline=" in lowered
+        or lowered.startswith("hardlockup_panic=")
+        or lowered.startswith("softlockup_panic=")
+    ):
+        return ()
     categories = []
     if re.search(r"\birq\s*54\b", lowered):
         categories.append("irq54")
@@ -532,7 +555,7 @@ def classify_kernel_line(line: str) -> tuple[str, ...]:
         marker in lowered for marker in ("timeout", "fail", "error")
     ):
         categories.append("te")
-    if "esd" in lowered and any(
+    if "esd" in lowered and "esd_enable parse failed" not in lowered and any(
         marker in lowered
         for marker in (
             "timeout",
@@ -546,7 +569,7 @@ def classify_kernel_line(line: str) -> tuple[str, ...]:
         categories.append("esd")
     if "underflow" in lowered:
         categories.append("underflow")
-    if re.search(r"hard[\s_-]?lockup", lowered):
+    if re.search(r"\bhard[\s_-]?lockup\b", lowered):
         categories.append("hard_lockup")
     if (
         "dsi" in lowered
@@ -643,10 +666,10 @@ def inspect_kernel_log(config: RecoveryConfig) -> dict:
     recent = []
     recent_count = 0
     for raw_line in text.splitlines():
-        categories = classify_kernel_line(raw_line)
+        timestamp, message = parse_kernel_record(raw_line)
+        categories = classify_kernel_line(message)
         if not categories:
             continue
-        timestamp, message = parse_kernel_record(raw_line)
         is_recent = (
             timestamp is None
             or threshold is None
@@ -922,7 +945,7 @@ class StateRecorder:
             self.payload, ensure_ascii=False, indent=2, sort_keys=True
         ) + "\n"
         temporary.write_text(data, encoding="utf-8")
-        os.replace(temporary, self.status_path)
+        _replace_file(temporary, self.status_path)
 
     def update(self, phase: Optional[str] = None, **values: object) -> None:
         if phase is not None:
@@ -1125,13 +1148,20 @@ def inspect_graphics(config: RecoveryConfig) -> dict:
 def inspect_display_gate(
     config: RecoveryConfig,
     probe: ConnectorProbe,
+    *,
+    launch_only: bool = False,
 ) -> tuple[dict, Optional[ConnectorState]]:
     """Evaluate management, connector and recent-kernel-log hard gates."""
     management = inspect_management(config)
     connectors = probe.read()
     connector = _choose_connector(connectors, config.expected_mode)
     display_ok = bool(
-        connector and connector.healthy(config.expected_mode)
+        connector
+        and (
+            connector.ready(config.expected_mode)
+            if launch_only
+            else connector.healthy(config.expected_mode)
+        )
     )
     kernel_log = inspect_kernel_log(config)
     reasons = []
@@ -1143,6 +1173,7 @@ def inspect_display_gate(
         reasons.append("kernel_log")
     snapshot = {
         "ready": not reasons,
+        "mode": "launch" if launch_only else "health",
         "reasons": reasons,
         "management": management,
         "connectors": [
@@ -1272,10 +1303,16 @@ def _wait_display_gate(
     probe: ConnectorProbe,
     deadline: float,
     recorder: StateRecorder,
+    *,
+    launch_only: bool = False,
 ) -> dict:
     last_signature = None
     while True:
-        snapshot, _ = inspect_display_gate(config, probe)
+        snapshot, _ = inspect_display_gate(
+            config,
+            probe,
+            launch_only=launch_only,
+        )
         recent = snapshot["kernel_log"]["recent"]
         signature = tuple(
             (
@@ -1327,9 +1364,15 @@ def _display_gate_detail(snapshot: Mapping[str, object]) -> str:
     if "management" in reasons:
         details.append("USB NCM/SSH unavailable")
     if "connector" in reasons:
-        details.append(
-            "DSI connector lacks connected/720x1612/enabled/dpms On"
-        )
+        mode = snapshot.get("mode")
+        if mode == "launch":
+            details.append(
+                "DSI connector lacks connected/720x1612 mode"
+            )
+        else:
+            details.append(
+                "DSI connector lacks connected/720x1612/enabled/dpms On"
+            )
     if "kernel_log" in reasons:
         kernel_log = snapshot.get("kernel_log") or {}
         recent = kernel_log.get("recent") or []
@@ -1817,6 +1860,7 @@ def run_recovery(
             probe,
             display_deadline,
             recorder,
+            launch_only=True,
         )
         recorder.update(
             display=display_gate["display"],
@@ -1871,7 +1915,11 @@ def run_recovery(
                     ok=legacy_result["ok"],
                 )
 
-        pre_start_gate, _ = inspect_display_gate(config, probe)
+        pre_start_gate, _ = inspect_display_gate(
+            config,
+            probe,
+            launch_only=True,
+        )
         recorder.update(
             display=pre_start_gate["display"],
             display_gate=pre_start_gate,
@@ -2116,6 +2164,8 @@ def main(
     run_parser = subparsers.add_parser("run")
     run_parser.add_argument("--sysroot", type=Path)
     run_parser.add_argument("--state-dir", type=Path)
+    run_parser.add_argument("--attempts", type=int, default=1)
+    run_parser.add_argument("--retry-delay", type=float, default=8.0)
 
     status_parser = subparsers.add_parser("status")
     status_parser.add_argument(
@@ -2157,13 +2207,24 @@ def main(
     except RecoveryError as error:
         print(f"screen recovery configuration error: {error}", file=sys.stderr)
         return 2
-    result = run_recovery(
-        config,
-        runner=runner,
-        clock=clock,
-        query=query,
-        signal_process=signal_process,
-    )
+    if not 1 <= args.attempts <= 3 or not 0.0 <= args.retry_delay <= 60.0:
+        print("screen recovery retry policy is out of bounds", file=sys.stderr)
+        return 2
+    result = {}
+    for attempt in range(args.attempts):
+        result = run_recovery(
+            config,
+            runner=runner,
+            clock=clock,
+            query=query,
+            signal_process=signal_process,
+        )
+        if result.get("outcome") == "success" or attempt + 1 >= args.attempts:
+            break
+        if clock is not None:
+            clock.sleep(args.retry_delay)
+        else:
+            time.sleep(args.retry_delay)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0 if result.get("outcome") == "success" else 1
 

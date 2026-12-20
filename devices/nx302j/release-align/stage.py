@@ -14,6 +14,21 @@ import sys
 import tempfile
 import time
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 sys.dont_write_bytecode = True
 
 HERE = Path(__file__).resolve().parent
@@ -389,7 +404,7 @@ def _atomic_write(path: Path, data: bytes, mode: int) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     except BaseException:
         try:
             os.unlink(temporary)
@@ -404,7 +419,7 @@ def _set_symlink(path: Path, target: str) -> None:
         os.unlink(temporary)
     os.symlink(target, temporary)
     try:
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     except BaseException:
         try:
             os.unlink(temporary)

@@ -184,6 +184,16 @@ function commandScenario(command) {
         }
         return { __exit: 0, __stdout: entry };
     }
+    const deviceUsb = /^(.+?\/)?device-usb get$/.exec(command);
+    if (deviceUsb) {
+        const sources = scenario.ubus || {};
+        if (!Object.prototype.hasOwnProperty.call(sources, 'device-usb.get')) {
+            return { __exit: 127, __stdout: '' };
+        }
+        let entry = sources['device-usb.get'];
+        if (isCommandControl(entry)) return entry;
+        return { __exit: 0, __stdout: entry };
+    }
     if (/^df -Pk /.test(command)) {
         const entry = scenario.df;
         if (typeof entry === 'string') return { __exit: 0, __stdout: entry };

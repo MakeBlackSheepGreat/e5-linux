@@ -462,7 +462,7 @@ class CurrentSourceAuditTests(unittest.TestCase):
         self.assertEqual(rows["system.android_once"]["readback"], "act-plus-status")
         self.assertEqual(rows["usb.usb_role"]["recovery"], "transactional")
         self.assertEqual(rows["usb.usb_net_mode"]["backend"], "state-schema-only")
-        self.assertIn("no NX-owned set-net", rows["usb.usb_net_mode"]["evidence"])
+        self.assertIn("device-usb set-net", rows["usb.usb_net_mode"]["evidence"])
         self.assertEqual(rows["usb.usb_lan_auto"]["backend"], "passthrough")
 
 

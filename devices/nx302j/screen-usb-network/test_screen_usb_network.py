@@ -21,7 +21,7 @@ HELPER = HERE / 'screen-usb-network'
 WRAPPER = HERE / 'device-usb-wrapper.sh'
 GENERATOR = HERE / 'generate.py'
 LIVE_DEVICE_USB = (
-    REPO / 'e5-linux/devices/nx302j/vendor/mu300/unisoc-modem/device-usb'
+    REPO / 'e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/device-usb'
 )
 ROLE_WRAPPER = REPO / 'e5-linux/devices/nx302j/screen-usb-role/device-usb-wrapper.sh'
 BASE_SETTINGS = REPO / 'e5-linux/devices/common/infoscreen/base/settings.uc'

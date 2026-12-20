@@ -130,31 +130,17 @@ class Profile(unittest.TestCase):
 
 
 class Registration(unittest.TestCase):
-    def test_handheld_stage_accepts_the_board(self):
-        # stage() keeps its identity table as a local, so prove acceptance by
-        # the error it does *not* raise: an unregistered profile is rejected by
-        # the identity gate, while nx302j only stops at the host/root guard,
-        # which sits after that gate.
-        stage = runpy.run_path(str(TOP / 'devices/m8/stage.py'))['stage']
-        with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaises(ValueError) as caught:
-                stage(Path(directory), profile='not-a-board')
-            self.assertIn('Unsupported UMS9620 handheld profile', str(caught.exception))
-            with self.assertRaises(ValueError) as caught:
-                stage(Path(directory), profile='nx302j')
-            self.assertNotIn('Unsupported UMS9620 handheld profile',
-                             str(caught.exception))
-        source = (TOP / 'devices/m8/stage.py').read_text(encoding='utf-8')
-        self.assertIn("'nx302j': ('努比亚小牛 NX302J', 'nx302j')", source)
+    def test_board_stage_is_owned_by_nx302j(self):
+        # NX302J no longer extends the public M8 profile allowlist.  Its own
+        # stage entry must exist and must keep the board marker separate from
+        # the shared implementation.
+        stage = runpy.run_path(str(HERE / 'stage.py'))['stage']
+        self.assertTrue(callable(stage))
+        self.assertFalse((TOP / 'devices/m8/stage.py').read_text(encoding='utf-8').count("'nx302j'"))
 
-    def test_packaging_knows_the_android_model(self):
+    def test_release_builder_does_not_claim_nx302j(self):
         models = runpy.run_path(str(TOP / 'openwrt/build-profile-tf.py'))['MODELS']
-        self.assertIn('nx302j', models)
-        self.assertIn('ZTE NX302J', models['nx302j'])
-        # The board must not borrow another board's entry.
-        for name, value in models.items():
-            if name != 'nx302j':
-                self.assertNotIn('ZTE NX302J', value, name)
+        self.assertNotIn('nx302j', models)
 
 
 class Patchers(unittest.TestCase):

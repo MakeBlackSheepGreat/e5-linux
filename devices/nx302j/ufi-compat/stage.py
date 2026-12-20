@@ -13,6 +13,21 @@ import tempfile
 from typing import Dict, Tuple
 
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != 'nt':
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 HERE = Path(__file__).resolve().parent
 MARKER = "NX302J_UFI_COMPAT_V1"
 BRIDGE_MARKER = "NX302J_UFI_COMPAT_BRIDGE_V1"
@@ -28,6 +43,7 @@ CONFIG = "var/lib/ufi-tools/config.json"
 TARGET_CONFIG = "etc/ufi-tools/config.json"
 ADAPTER = "usr/lib/ufi-tools/ufitools/api/nx_ufi.py"
 BRIDGE = "usr/libexec/nx302j/ufi-hotspot.uc"
+HOTSPOT_UFI = "usr/libexec/unisoc-modem/hotspot-ufi.uc"
 DEVICE_AGGREGATOR = "usr/libexec/nx302j/ufi-device.uc"
 DEVICE_ADAPTER = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py"
 DEVICE_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py"
@@ -51,11 +67,12 @@ REQUIRED_UPSTREAM_SHA256 = {
     UIFIELDS: "bccd6a302bfd27725fac6aef5a1b489d452a17c406390df057fef15e3f11aa15",
 }
 TEMPLATE_SHA256 = {
-    "nx-ufi-bridge.uc": "9f2bfeb7147f19f79175fbd834ee23b3bf6ee49f33266f25b23464a58a39621d",
+    "hotspot-ufi.uc": "18c03c3817e51888e9835239997ae1c99b36c3b83b0566091c164292b797a7d0",
+    "nx-ufi-bridge.uc": "df9e87e43f0be90c8157d5c8eb1b356987bb22dd78c85ead47dea2ea880677cf",
     "nx_ufi.py": "b88d644703449483c3d3cdcbb4d3c5546d796a6fad3b27c18d2c0bcd0edb9bbc",
     "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
-    "ufi-device.uc": "c66ac78b16e3f31b8489d832ea0c1a606ca98cdf9b9a9661b01e6ac902e4642d",
-    "nx_ufi_device.py": "9207e2f1981c222fbf0488c92cad802115dfaf5322285889d5748c5b1abe2737",
+    "ufi-device.uc": "e37920f17da9c08de5adf06e3a4cd797a23907fa891f6c111813e6660c1c6fd5",
+    "nx_ufi_device.py": "622e107b4e21d63bc30d1542cd77e51b2c7bae4f9805a45bd6981b3b2db1addb",
 }
 
 IMPORT_ANCHOR = "from ..uifields import UiFields, qr_placeholder_svg\n"
@@ -253,7 +270,7 @@ def patch_ui_compat(raw: bytes) -> bytes:
             return _migrate_legacy_ui_compat(text).encode("utf-8")
         raise ValueError("unknown patched ui_compat.py content")
     if digest != UPSTREAM_UI_SHA256:
-        raise ValueError("unknown ui_compat.py source")
+        raise ValueError("unknown ui_compat.py source sha256: " + digest)
     text = _replace_once(text, IMPORT_ANCHOR, IMPORT_PATCH, "ui_compat.py import")
     text = _replace_once(text, FIELDS_ANCHOR, FIELDS_PATCH, "ui_compat.py fields")
     text = _replace_once(text, ACTION_ANCHOR, ACTION_PATCH, "ui_compat.py actions")
@@ -362,19 +379,21 @@ def _template(name: str, marker: str) -> bytes:
 def _outputs(root: Path) -> Dict[str, Tuple[bytes, int]]:
     compat = patch_ui_compat(_path(root, UI_COMPAT).read_bytes())
     bridge = _template("nx-ufi-bridge.uc", BRIDGE_MARKER)
+    hotspot_ufi = _template("hotspot-ufi.uc", "NX302J_UFI_HOTSPOT_PROJECTION_V1")
     adapter = _template("nx_ufi.py", MARKER)
     device_aggregator = _template("ufi-device.uc", "NX302J_UFI_DEVICE_V1")
     device_adapter = _template("nx_ufi_device.py", "NX302J_UFI_DEVICE_V1")
     device_routes = _template("nx_ufi_device_routes.py", "NX302J_UFI_DEVICE_ROUTES_V1")
     outputs = {
         BRIDGE: (bridge, 0o755),
+        HOTSPOT_UFI: (hotspot_ufi, 0o644),
         ADAPTER: (adapter, 0o644),
         DEVICE_AGGREGATOR: (device_aggregator, 0o755),
         DEVICE_ADAPTER: (device_adapter, 0o644),
         DEVICE_ROUTES: (device_routes, 0o644),
         UI_COMPAT: (compat, 0o644),
     }
-    for name in (BRIDGE, ADAPTER, DEVICE_AGGREGATOR, DEVICE_ADAPTER, DEVICE_ROUTES):
+    for name in (BRIDGE, HOTSPOT_UFI, ADAPTER, DEVICE_AGGREGATOR, DEVICE_ADAPTER, DEVICE_ROUTES):
         target = _path(root, name, output=True)
         if os.path.lexists(target) and target.read_bytes() != outputs[name][0]:
             raise ValueError("refusing to overwrite unknown file: " + name)
@@ -462,7 +481,7 @@ def _write_temp(parent: Path, name: str, data: bytes, mode: int) -> Path:
 def _replace_with_original(target: Path, raw: bytes, mode: int) -> None:
     temporary = _write_temp(target.parent, target.name + ".restore", raw, mode)
     try:
-        os.replace(temporary, target)
+        _replace_file(temporary, target)
     finally:
         try:
             if os.path.lexists(temporary):
@@ -547,7 +566,7 @@ def _write(
             temporary = _write_temp(parent, target.name, data, mode)
             staged.append((name, target, temporary, original))
         for _name, target, temporary, original in staged:
-            os.replace(temporary, target)
+            _replace_file(temporary, target)
             installed.append((target, original))
         for _name, target, original in obsolete:
             os.unlink(target)

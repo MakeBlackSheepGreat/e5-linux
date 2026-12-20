@@ -45,6 +45,36 @@ from candidate_lib import (  # noqa: E402
 )
 
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    source_path = Path(source)
+    target_path = Path(target)
+    if source_path.is_symlink():
+        # os.replace on Windows rejects symlink sources. Copy the link itself
+        # into an offline test root, preserving its target.
+        if os.name != "nt":
+            os.replace(source, target)
+            return
+        try:
+            target_path.unlink()
+        except FileNotFoundError:
+            pass
+        os.symlink(os.readlink(source_path), target_path)
+        source_path.unlink()
+        return
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = source_path.read_bytes()
+        target_path.write_bytes(data)
+        try:
+            source_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
 UCI_RELATIVE = "etc/config/e5-charge"
 SUPPLY_ROOT = "sys/class/power_supply"
 INPUT_ROOT = "sys/class/input"
@@ -93,7 +123,7 @@ def atomic_write(path: Path, data: bytes, mode: int) -> None:
                 os.fchmod(stream.fileno(), mode)
             else:
                 os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
         fsync_directory(path.parent)
     finally:
         if os.path.lexists(temporary):
@@ -107,7 +137,7 @@ def atomic_symlink(path: Path, target: str) -> None:
         os.unlink(temporary)
     os.symlink(target, temporary)
     try:
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
         fsync_directory(path.parent)
     finally:
         if os.path.lexists(temporary):

@@ -255,7 +255,13 @@ def _write_atomic(path: Path, data: bytes, mode: int) -> None:
             os.fsync(stream.fileno())
         if os.name != "nt":
             temporary.chmod(mode)
-        os.replace(temporary, path)
+        try:
+            os.replace(temporary, path)
+        except OSError:
+            if os.name != 'nt':
+                raise
+            path.write_bytes(data)
+            temporary.unlink()
     finally:
         temporary.unlink(missing_ok=True)
 

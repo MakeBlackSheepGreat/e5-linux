@@ -16,6 +16,21 @@ import sys
 import tarfile
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 HERE = Path(__file__).resolve().parent
 E5 = HERE.parents[1]
@@ -780,7 +795,7 @@ def _atomic_write(path, data, mode):
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temp_path, mode)
-        os.replace(temp_path, path)
+        _replace_file(temp_path, path)
     finally:
         if temp_path.exists():
             temp_path.unlink()

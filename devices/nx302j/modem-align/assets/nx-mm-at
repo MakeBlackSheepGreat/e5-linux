@@ -8,13 +8,18 @@ cmd=${1:-}
 case "$timeout" in ''|*[!0-9]*) echo "nx-mm-at: invalid timeout" >&2; exit 2 ;; esac
 if [ -n "${MU300_SIM_SLOT:-}" ]; then
     case "$MU300_SIM_SLOT" in 0|1) ;; *) echo "nx-mm-at: invalid SIM slot" >&2; exit 2 ;; esac
+    prefix="AT+SPACTCARD=$MU300_SIM_SLOT;"
+    # The shared AT adapter adds this scope prefix for selected-slot calls.
+    # ModemManager already owns the active SIM, and Unisoc rejects a second
+    # card scope on its command channel. Keep rejecting caller-supplied scope
+    # changes after stripping only the exact generated prefix.
+    case "$cmd" in
+        "$prefix"*) cmd=${cmd#"$prefix"} ;;
+    esac
     upper=$(printf '%s' "$cmd" | tr '[:lower:]' '[:upper:]')
     case "$upper" in
         AT+SPACTCARD\?) ;;
         *+SPACTCARD*|*+SPSWDATA*) echo "nx-mm-at: selected SIM scope cannot be overridden" >&2; exit 2 ;;
-    esac
-    case "$upper" in
-        AT?*) cmd="AT+SPACTCARD=$MU300_SIM_SLOT;$(printf '%s' "$cmd" | cut -c 3-)" ;;
     esac
 fi
 command -v mmcli >/dev/null 2>&1 || { echo "nx-mm-at: mmcli unavailable" >&2; exit 127; }

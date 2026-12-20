@@ -61,7 +61,7 @@ for file in \
     /usr/libexec/unisoc-modem/device-usb \
     /usr/libexec/unisoc-modem/device-usb.nx302j-base \
     /usr/libexec/unisoc-modem/device-usb.nx302j-network-base \
-    /usr/libexec/unisoc-modem/usb-compat.uc \
+    /usr/libexec/unisoc-modem/hotspot-ufi.uc \
     /usr/libexec/unisoc-modem/screen-usb-role \
     /usr/libexec/unisoc-modem/screen-usb-network
 do

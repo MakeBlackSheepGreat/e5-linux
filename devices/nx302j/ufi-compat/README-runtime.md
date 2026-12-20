@@ -340,5 +340,5 @@ OpenWrt 根环境中验收：
 - 真实 libucode、OpenWrt Python ABI 与 `nx-hotspot.uc` 所有者交互
 - 真实 UFI Panel 对 `/api/baseDeviceInfo`、`/api/usb_status`、
   `/api/SELinux` 与 `/api/getOnlyRndisSwitch` 的完整字段、参数、响应键和错误码
-- 真实 `mu300-charge.get`、`e5-charge.get`、`mu300dash.usb_get`、`nxboot.status`
+- 真实 `e5-charge.get`、`device-usb get`、`nxboot.status`
   只读 ubus ACL，以及目标机 sysfs 与 SELinux 路径

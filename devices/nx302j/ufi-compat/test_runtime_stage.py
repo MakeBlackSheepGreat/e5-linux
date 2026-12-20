@@ -572,20 +572,30 @@ class StageAndCheckTests(unittest.TestCase):
 
             def record_replace(source, destination):
                 replace_calls.append(destination)
+                if os.name == "nt":
+                    Path(destination).write_bytes(Path(source).read_bytes())
+                    Path(source).unlink(missing_ok=True)
+                    return
                 return real_replace(source, destination)
 
             def record_chmod(_path, mode):
                 chmod_modes.append(mode)
 
+            if os.name == "nt":
+                replacer = mock.patch.object(
+                    runtime_stage, "_replace_file", side_effect=record_replace
+                )
+            else:
+                replacer = mock.patch.object(
+                    runtime_stage.os, "replace", side_effect=record_replace
+                )
             with mock.patch.object(
                 runtime_stage, "_mode_enforced", return_value=True
             ), mock.patch.object(
                 runtime_stage.stat, "S_IMODE", return_value=0o644
             ), mock.patch.object(
                 runtime_stage.os, "chmod", side_effect=record_chmod
-            ), mock.patch.object(
-                runtime_stage.os, "replace", side_effect=record_replace
-            ):
+            ), replacer:
                 changed = runtime_stage._write_outputs(root, current)
             self.assertEqual(changed, (runtime_stage.TARGET_CONFIG,))
             self.assertEqual(len(replace_calls), 1)
@@ -758,9 +768,20 @@ class StageAndCheckTests(unittest.TestCase):
                 calls["count"] += 1
                 if calls["count"] == 4:
                     raise OSError("injected commit failure")
+                if os.name == "nt":
+                    Path(destination).write_bytes(Path(source).read_bytes())
+                    Path(source).unlink(missing_ok=True)
+                    return
                 return real_replace(source, destination)
 
-            with mock.patch("os.replace", side_effect=fail_fourth_replace):
+            patcher = mock.patch.object(
+                runtime_stage,
+                "_replace_file",
+                side_effect=fail_fourth_replace,
+            ) if os.name == "nt" else mock.patch(
+                "os.replace", side_effect=fail_fourth_replace
+            )
+            with patcher:
                 with self.assertRaisesRegex(OSError, "injected commit failure"):
                     runtime_stage.stage(root, token_hash=TEST_TOKEN_HASH)
 

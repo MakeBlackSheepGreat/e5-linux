@@ -13,12 +13,12 @@ const UBUS_TIMEOUT = 4;
 const RAW_ROOT = getenv('UFI_DEVICE_ROOT') || '/';
 const ROOT = RAW_ROOT == '/' ? '/' : replace(RAW_ROOT, /\/+$/, '');
 const STORAGE_PATH = getenv('UFI_DEVICE_STORAGE_PATH') || '/';
-const HOTSPOT_OWNER = '/opt/nx-e5/nx-hotspot.uc';
+const HOTSPOT_OWNER = '/usr/libexec/unisoc-modem/hotspot-ufi.uc';
 const HOTSPOT_SOURCE = 'nx-hotspot.snapshot';
+const DEVICE_USB = '/usr/libexec/unisoc-modem/device-usb';
 
 const ALLOWED_UBUS = {
 	'e5-charge': { get: true },
-	'mu300dash': { usb_get: true },
 	'nxboot': { status: true }
 };
 
@@ -216,6 +216,52 @@ function runUbus(object, method) {
 	return { ok:true, raw:parsed };
 }
 
+function runUsbState() {
+	let command = rootPath(DEVICE_USB) + ' get';
+	let pipe = null;
+	try {
+		pipe = fs.popen(command, 'r');
+	}
+	catch (error) {
+		pipe = null;
+	}
+	if (!pipe)
+		return { ok:false, code:'usb_unavailable', message:'无法启动 USB 状态读取' };
+	let output = '';
+	try {
+		output = pipe.read('all') ?? '';
+	}
+	catch (error) {
+		try { pipe.close(); } catch (closeError) {}
+		return { ok:false, code:'usb_read_failed', message:'USB 状态读取失败' };
+	}
+	let code = null;
+	try {
+		code = pipe.close();
+	}
+	catch (error) {
+		return { ok:false, code:'usb_close_failed', message:'USB 状态进程失败' };
+	}
+	if (type(output) != 'string')
+		output = '';
+	if (length(output) > MAX_SOURCE_BYTES)
+		return { ok:false, code:'source_too_large', message:'USB 状态输出超过大小限制' };
+	if (code != 0)
+		return { ok:false, code:'usb_command_failed', message:'USB 状态命令失败' };
+	if (!length(trim(output)))
+		return { ok:false, code:'usb_empty', message:'USB 状态返回空输出' };
+	let parsed = null;
+	try {
+		parsed = json(output);
+	}
+	catch (error) {
+		return { ok:false, code:'invalid_json', message:'USB 状态 JSON 无法解析' };
+	}
+	if (type(parsed) != 'object' || parsed == null || type(parsed) == 'array')
+		return { ok:false, code:'invalid_object', message:'USB 状态 JSON 不是对象' };
+	return { ok:true, raw:parsed };
+}
+
 function unavailableCharge(code, detail) {
 	return {
 		ok:false,
@@ -382,7 +428,7 @@ function normalizeUsbLink(raw) {
 function unavailableUsb(code, detail) {
 	return {
 		ok:false,
-		source:'mu300dash.usb_get',
+		source:'device-usb.get',
 		source_ok:false,
 		role:'none',
 		policy:'',
@@ -430,32 +476,31 @@ function unavailableUsb(code, detail) {
 }
 
 function readUsbState(errors) {
-	let reply = runUbus('mu300dash', 'usb_get');
+	let reply = runUsbState();
 	if (!reply.ok) {
-		addProblem(errors, 'usb-compat', reply.code, reply.message);
+		addProblem(errors, 'device-usb', reply.code, reply.message);
 		return unavailableUsb(reply.code, reply.message);
 	}
-
 	let raw = reply.raw;
 	let okFlag = flag(raw.ok);
 	if (okFlag !== true) {
 		let code = safeCode(raw.error);
 		if (!length(code))
 			code = 'source_rejected';
-		addProblem(errors, 'usb-compat', code, 'USB 兼容状态来源返回不可用');
-		return unavailableUsb(code, 'USB 兼容状态来源返回不可用');
+		addProblem(errors, 'device-usb', code, 'USB 状态来源返回不可用');
+		return unavailableUsb(code, 'USB 状态来源返回不可用');
 	}
 
 	if (!inList(ROLE_TARGETS, raw.role) && !inList(CURRENT_ROLES, raw.role)) {
-		addProblem(errors, 'usb-compat', 'usb_contract_invalid', 'USB 当前角色字段无效');
+		addProblem(errors, 'device-usb', 'usb_contract_invalid', 'USB 当前角色字段无效');
 		return unavailableUsb('usb_contract_invalid', 'USB 当前角色字段无效');
 	}
 	if (!inList(ROLE_POLICIES, raw.policy)) {
-		addProblem(errors, 'usb-compat', 'usb_contract_invalid', 'USB 策略字段无效');
+		addProblem(errors, 'device-usb', 'usb_contract_invalid', 'USB 策略字段无效');
 		return unavailableUsb('usb_contract_invalid', 'USB 策略字段无效');
 	}
 	if (type(raw.role_supported) != 'array') {
-		addProblem(errors, 'usb-compat', 'usb_contract_invalid', 'USB 能力列表无效');
+		addProblem(errors, 'device-usb', 'usb_contract_invalid', 'USB 能力列表无效');
 		return unavailableUsb('usb_contract_invalid', 'USB 能力列表无效');
 	}
 
@@ -463,7 +508,7 @@ function readUsbState(errors) {
 	for (let offset = 0; offset < length(raw.role_supported); offset++) {
 		let role = raw.role_supported[offset];
 		if (!inList(ROLE_TARGETS, role) || inList(supported, role)) {
-			addProblem(errors, 'usb-compat', 'usb_contract_invalid', 'USB 能力列表包含无效或重复角色');
+			addProblem(errors, 'device-usb', 'usb_contract_invalid', 'USB 能力列表包含无效或重复角色');
 			return unavailableUsb('usb_contract_invalid', 'USB 能力列表包含无效或重复角色');
 		}
 		push(supported, role);
@@ -471,12 +516,12 @@ function readUsbState(errors) {
 
 	let hostDeclared = flag(raw.host_supported);
 	if (hostDeclared == null) {
-		addProblem(errors, 'usb-compat', 'usb_contract_invalid', 'USB Host 能力字段无效');
+		addProblem(errors, 'device-usb', 'usb_contract_invalid', 'USB Host 能力字段无效');
 		return unavailableUsb('usb_contract_invalid', 'USB Host 能力字段无效');
 	}
 	let forceRole = raw.force_role_supported == null ? false : flag(raw.force_role_supported);
 	if (forceRole == null) {
-		addProblem(errors, 'usb-compat', 'usb_contract_invalid', 'USB 强制角色能力字段无效');
+		addProblem(errors, 'device-usb', 'usb_contract_invalid', 'USB 强制角色能力字段无效');
 		return unavailableUsb('usb_contract_invalid', 'USB 强制角色能力字段无效');
 	}
 
@@ -499,7 +544,7 @@ function readUsbState(errors) {
 		push(contractProblems, 'USB Host 能力声明与能力列表不一致');
 
 	for (let offset = 0; offset < length(contractProblems); offset++)
-		addProblem(errors, 'usb-compat', 'usb_contract_invalid', contractProblems[offset]);
+		addProblem(errors, 'device-usb', 'usb_contract_invalid', contractProblems[offset]);
 
 	let roleBackend = cleanText(raw.role_backend, 64);
 	let roleControl = cleanText(raw.role_control, 256);
@@ -559,7 +604,7 @@ function readUsbState(errors) {
 		if (type(rc.version) == 'int' && rc.version > 0)
 			roleContract.version = rc.version;
 		if (flag(rc.boot_auto) === true) {
-			addProblem(errors, 'usb-compat', 'usb_contract_invalid',
+			addProblem(errors, 'device-usb', 'usb_contract_invalid',
 			           'USB 开机自动角色必须保持关闭');
 			roleContract.boot_auto = false;
 		}
@@ -580,7 +625,7 @@ function readUsbState(errors) {
 
 	return {
 		ok:true,
-		source:'mu300dash.usb_get',
+		source:'device-usb.get',
 		source_ok:true,
 		role:raw.role,
 		policy:raw.policy,
@@ -1447,8 +1492,8 @@ function buildSnapshot() {
 	};
 
 	let usb = readUsbState(errors);
-	sources['usb-compat'] = usb.source_ok ?
-		sourceOk() : sourceFail(usb.error || 'usb_unavailable', 'USB 兼容状态不可用');
+	sources['device-usb'] = usb.source_ok ?
+		sourceOk() : sourceFail(usb.error || 'usb_unavailable', 'USB 状态不可用');
 
 	let boot = readBootState(errors);
 	sources['nx-boot'] = boot.source_ok ?

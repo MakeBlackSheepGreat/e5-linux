@@ -18,6 +18,21 @@ import stat
 import sys
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 HERE = Path(__file__).resolve().parent
 NX_ROOT = HERE.parent
@@ -263,7 +278,7 @@ def atomic_write(path: Path, data: bytes, mode: int) -> None:
             os.fsync(stream.fileno())
         if os.name != "nt":
             os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
         if os.name != "nt":
             os.chmod(path, mode)
     finally:

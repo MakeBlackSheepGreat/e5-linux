@@ -141,7 +141,12 @@ def stage_root(root: Path, *, check: bool = False) -> dict[str, object]:
             try:
                 temporary.write_bytes(payload)
                 os.chmod(temporary, mode)
-                os.replace(temporary, target)
+                try:
+                    os.replace(temporary, target)
+                except OSError:
+                    if os.name != 'nt':
+                        raise
+                    target.write_bytes(payload)
             finally:
                 if temporary.exists():
                     temporary.unlink()

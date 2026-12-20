@@ -44,10 +44,9 @@ profile.json 的 verified 只表示单项证据。编译、部署、整机启动
 `openwrt/luci-app-t551m/` 安装的公共 `mu300dash`、`e5-charge`、`e5-cpu`、
 `e5-nv`、`e5-sms`、`device-usb` 和 `hotspot.uc`。旧 MU300 工作树不再需要。
 
-`dash-compat/`、`usb-compat/`、`cpu-compat/`、`panel-pin/` 和
-`rpc-compat/` 仅保留给旧候选重建和历史兼容测试，新候选不再用它们覆盖
-公共 RPC。仍实际需要的固定 MU300 输入位于 `vendor/mu300/`，来源提交和
-每文件 SHA256 由该目录的 `PROVENANCE.json` 固定。
+`dash-compat/`、`usb-compat/`、`cpu-compat/`、`panel-pin/`、`rpc-compat/`、
+`sms-compat/` 与 `vendor/mu300/` 已删除；板级所需行为迁入 `overlay/`、
+`charge-patches/` 和上游公共实现，不再在旧 MU300 兼容树上继续打补丁。
 
 ## SELinux 能力对齐
 

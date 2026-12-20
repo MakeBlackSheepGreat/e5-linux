@@ -32,6 +32,21 @@ import sys
 import tempfile
 from typing import Any, Callable, Iterable
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 SCHEMA_INSPECT = "nx302j-wifi-align-inspect/v1"
 SCHEMA_OWNERSHIP = "nx302j-wifi-align-ownership/v1"
@@ -366,7 +381,7 @@ def _atomic_write_abs(path: Path, data: bytes, mode: int) -> None:
         os.close(descriptor)
         descriptor = -1
         _chmod_path(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
         _sync_directory(path.parent)
     finally:
         if descriptor >= 0:

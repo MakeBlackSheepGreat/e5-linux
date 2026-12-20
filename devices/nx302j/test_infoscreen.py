@@ -106,13 +106,13 @@ class ProfileBoundary(unittest.TestCase):
             with patch.dict(module['patch_root'].__globals__,
                             patch_vendor_startup=lambda root: (_ for _ in ()).throw(RuntimeError('reached vendor'))):
                 with self.assertRaisesRegex(RuntimeError, 'reached vendor'):
-                    module['patch_root'](root, profile='nx302j')
+                    module['patch_root'](root, profile='m8')
             ui = runpy.run_path(str(shared / 'ui.py'))
             with patch('runpy.run_path', return_value={'patch_root': module['patch_root']}) as loader:
                 with patch.dict(module['patch_root'].__globals__,
                                 patch_vendor_startup=lambda root: (_ for _ in ()).throw(RuntimeError('reached vendor'))):
                     with self.assertRaisesRegex(RuntimeError, 'reached vendor'):
-                        ui['stage'](root, profile='nx302j')
+                        ui['stage'](root, profile='m8')
                 self.assertEqual(Path(loader.call_args.args[0]).name,'network-startup.py')
 
     def test_wrong_or_missing_profile_is_rejected_before_writes(self):
@@ -228,11 +228,11 @@ class StandaloneStage(unittest.TestCase):
                 'usr/libexec/e5-infoscreen/session',
                 'usr/libexec/e5-infoscreen/output-power',
                 'etc/init.d/e5-infoscreen',
-                'usr/share/e5-infoscreen/www/plugins/phone/index.html',
                 *('usr/share/e5-infoscreen/builtin/phone/' + item for item in
                   ('index.html', 'phone.js', 'phone.css', 'manifest.json', 'backend.uc', 'voice.uc')),
             ):
                 self.assertTrue((root / name).is_file(), name)
+            self.assertTrue((root / 'usr/share/e5-infoscreen/www/plugins/phone').is_symlink())
 
             session = (
                 root / 'usr/libexec/e5-infoscreen/session'

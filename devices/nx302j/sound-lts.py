@@ -25,6 +25,21 @@ import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 HERE = Path(__file__).resolve().parent
 TOP = HERE.parents[1]
 
@@ -1618,7 +1633,7 @@ def _write_if_changed(path, data, mode=0o644):
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, existing_mode if existing_mode is not None else mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

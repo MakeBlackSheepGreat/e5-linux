@@ -33,7 +33,6 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 TOP = HERE.parents[1]
 WORKSPACE = HERE.parents[2]
-M8_STAGE = HERE.parent / 'm8' / 'stage.py'
 UFS_STAGE = HERE.parent / 'common' / 'stage-ufs.py'
 AURORA_STAGE = HERE / 'luci-aurora' / 'stage.py'
 LUCI_SCREEN_STAGE = HERE / 'luci-screen.py'
@@ -41,73 +40,15 @@ HOTSPOT_STAGE = HERE / 'hotspot-compat' / 'stage.py'
 HOTSPOT_UFI_STAGE = HERE / 'hotspot-compat' / 'stage_ufi.py'
 UFI_RUNTIME_STAGE = HERE / 'ufi-compat' / 'runtime-stage.py'
 BOOT_COMPAT_ROOT = HERE / 'boot-compat' / 'root'
-USB_COMPAT_STAGE = HERE / 'usb-compat' / 'generate.py'
 PANEL_STATUS_STAGE = HERE / 'panel-status' / 'generate.py'
-PANEL_PIN_STAGE = HERE / 'panel-pin' / 'generate.py'
 SCREEN_CONTROLS_STAGE = HERE / 'screen-controls' / 'generate.py'
 SCREEN_RECOVERY_STAGE = HERE / 'screen-recovery' / 'generate.py'
 CHARGE_RPC_STAGE = HERE / 'charge-rpc' / 'stage.py'
-CPU_COMPAT_STAGE = HERE / 'cpu-compat' / 'stage.py'
 NV_COMPAT_STAGE = HERE / 'nv-compat' / 'stage.py'
-SMS_COMPAT_STAGE = HERE / 'sms-compat' / 'stage.py'
-DASH_COMPAT_STAGE = HERE / 'dash-compat' / 'patch-mu300dash.py'
 STAGE_RUNTIME_PATH = HERE / 'stage-runtime.py'
 CHARGE_POLICY_BUILDER = WORKSPACE / 'tools' / 'nx-display' / 'build_native_ui.py'
-MU300DASH_BASELINE = (
-    HERE
-    / 'vendor'
-    / 'mu300'
-    / 'rpcd'
-    / 'mu300dash'
-)
-MU300DASH_TARGET = 'usr/libexec/rpcd/mu300dash'
-LUCI_MU300_ACL = 'usr/share/rpcd/acl.d/luci-app-mu300.json'
 UFI_TOOLS_PACKAGE = Path('usr/lib/ufi-tools/ufitools')
 UFI_LEGACY_CONFIG = Path('var/lib/ufi-tools/config.json')
-
-STAGING_ORDER = (
-    'shared-base',
-    'identity',
-    'upstream-services',
-    'legacy-cleanup',
-    'panel-status',
-    'battery-history',
-    'screen',
-    'luci-screen',
-    'screen-controls',
-    'screen-recovery',
-    'touch',
-    'storage-kind',
-    'ufs',
-    'aurora',
-    'boot-compat',
-    'nv-compat',
-    'sms-compat',
-    'charge-rpc',
-    'ufi-overlay',
-)
-
-LEGACY_MU300_SERVICES = (
-    'mu300-cpu-driver',
-    'mu300-vendor',
-    'mu300-accounts',
-    'mu300-hw',
-    'mu300-wifi-client',
-    'mu300-modem-log',
-    'mu300-service-cpus',
-    'mu300-sysd',
-    'mu300-user-packages',
-)
-
-LEGACY_MU300_BINARIES = (
-    'opt/mu300/bin/logdw',
-    'opt/mu300/bin/modem-log-drain',
-    'opt/mu300/bin/mu300-sysd',
-    'opt/mu300/bin/mu300-keys',
-    'opt/mu300/bin/mu300-sms-mm',
-)
-LEGACY_MU300_SMS_DIR = 'etc/mu300/sms'
-LEGACY_MU300_PATHS = LEGACY_MU300_BINARIES + (LEGACY_MU300_SMS_DIR,)
 
 # A legacy unit is retired only after an upstream E5 replacement is present.
 # The extra candidates cover E5's split services (identity, CPU policies, etc.).
@@ -175,10 +116,6 @@ UPSTREAM_E5_FILES = {
         'openwrt/overlay/etc/init.d/e5-sms-notify', 0o755, None),
     'usr/libexec/e5-sms': (
         'openwrt/overlay/usr/libexec/e5-sms', 0o755, None),
-    'usr/libexec/e5-sms-receive': (
-        'openwrt/overlay/usr/libexec/e5-sms-receive', 0o755, None),
-    'usr/libexec/e5-sms-send': (
-        'openwrt/overlay/usr/libexec/e5-sms-send', 0o755, None),
     'usr/libexec/e5-sms-notify': (
         'openwrt/overlay/usr/libexec/e5-sms-notify', 0o755, None),
     'usr/lib/e5/sms_pdu.py': (
@@ -251,26 +188,6 @@ UPSTREAM_E5_SERVICES = (
     'e5-cpu',
     'e5-sms-notify',
 )
-
-# LF-normalized known mu300dash inputs.  The m8 shared base writes the
-# e5-linux t551m-sms backend, while this board's RPC stack is built from the
-# pinned mu300-linux baseline.  Recognized previous candidates may be rebuilt
-# from that pinned baseline; an unknown local modification is rejected before
-# any component runs.
-MU300DASH_INPUT_SHA256 = {
-    '9778248bea74dca1f7c0b99556c8d7e844f1db77ada4918d70ed039a7df63780',
-    '9affa64fdcbf577cfd7c4c4d9947d3517cf8af9a612995da33743dc63e574139',
-    'a75879fc10cc6c65e66085835e6ae23df23b1fac259287cb94bc8a10a6be0b4c',
-    '24780e9995c529326a34b6c2d05778188a08324b32de5b5f92fb1553191fd9f1',
-    '63ae0a69a86a7da94680383978ef7162c60bc6069b41c7210f59ef30f6cff778',
-    'd52de6fe6449e0292eae01cd06346d4a8d994d5126a3ea0c3174d3331ac90d60',
-    'c52c4d8925565be608e85a5979aa90920c3a659cf5c759ff0d1a245494b232ba',
-    '33e6a06967471467cc6e5eefe661b4c93b5ecf8aca32b90b6da3602d0b6156e6',
-    '294e10a3fb473975506a4d426fa9851df2450facbfee1f6ca2b17cb9b4844b4a',
-    '6ae32638a94635d06b7c7a6f70c777732496ccc948a60551dd7881a096b03645',
-    'dcd3a95a37797387cd28057669ea6d515d3fbb421e971e50c8bbc7be20a3a669',
-    '3ef70c0b38b4d1bf0e6782d74b3259dc5a20ebfd66b5a6316089ffbaf8e2f0c7',
-}
 
 IDENTITY_MODEL = '努比亚小牛 NX302J'
 IDENTITY_HOSTNAME = 'Xiaoniu'
@@ -410,7 +327,14 @@ def _write_if_changed(path, data, mode=None):
             os.fsync(stream.fileno())
         if mode is not None:
             temp.chmod(mode)
-        os.replace(temp, path)
+        try:
+            os.replace(temp, path)
+        except OSError:
+            if os.name != 'nt':
+                raise
+            path.write_bytes(data)
+            if temp.exists():
+                temp.unlink()
     finally:
         if temp.exists():
             temp.unlink()
@@ -691,25 +615,6 @@ def stage_boot_compat(root):
         'changed': changed,
     }
 
-
-def stage_usb_compat(root):
-    """Apply the known NX mu300dash USB adapter after the existing dash layer."""
-    root = Path(root)
-    dash = root / 'usr/libexec/rpcd/mu300dash'
-    if not dash.exists():
-        return {
-            'status': 'not_integrated',
-            'reason': 'mu300dash not present',
-            'changed': (),
-        }
-    changed = runpy.run_path(str(USB_COMPAT_STAGE))['stage'](root)
-    return {
-        'status': 'integrated',
-        'changed': tuple(
-            Path(value).relative_to(root.resolve()).as_posix()
-            for value in changed
-        ),
-    }
 
 
 def _load_ufi_runtime_stage():
@@ -1014,7 +919,13 @@ def _write_planned_file(root, relative, data, mode):
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, mode)
-        os.replace(temporary, target)
+        try:
+            os.replace(temporary, target)
+        except OSError:
+            if os.name != 'nt':
+                raise
+            target.write_bytes(data)
+            os.unlink(temporary)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -1221,6 +1132,16 @@ def stage_upstream_services(root):
             root, target, source, mode, preserve_marker=preserve_marker
         ):
             changed.append(target)
+    # NX302J-specific runtime behavior is carried by the board overlay instead
+    # of modifying the shared upstream scripts.
+    for target, source in (
+        ('usr/libexec/e5-sms-receive', HERE / 'overlay' / 'e5-sms-receive'),
+        ('usr/libexec/unisoc-modem/call-notify', HERE / 'overlay' / 'call-notify'),
+        ('etc/init.d/e5-audio', HERE / 'overlay' / 'e5-audio'),
+    ):
+        if source.is_file():
+            if _write_planned_file(root, target, source.read_bytes().replace(b'\r\n', b'\n'), 0o755):
+                changed.append(target)
 
     _stage_upstream_logdw(root, changed)
 
@@ -1343,17 +1264,9 @@ def stage_legacy_cleanup(root):
         if _has_any_path(root, replacements):
             _remove_legacy_file(root, relative, removed)
 
-    if _has_any_path(
-        root,
-        (
-            'usr/libexec/e5-sms',
-            'usr/libexec/e5-sms-receive',
-            'usr/libexec/e5-sms-send',
-            'etc/e5-sms',
-        ),
-    ):
-        _remove_legacy_tree(root, LEGACY_MU300_SMS_DIR, removed)
-
+    if _has_any_path(root, ('usr/libexec/e5-sms', 'usr/libexec/e5-sms-send')):
+        _remove_legacy_file(root, 'opt/mu300/bin/mu300-sms-mm', removed)
+        _remove_legacy_tree(root, 'etc/mu300/sms', removed)
     if (root / 'usr/libexec/unisoc-modem/sml-voltage-check').is_file():
         _remove_legacy_file(
             root, 'opt/mu300/bin/sml-voltage-check', removed
@@ -1370,48 +1283,6 @@ def stage_legacy_cleanup(root):
 cleanup_legacy_mu300_runtime = stage_legacy_cleanup
 stage_legacy_runtime_cleanup = stage_legacy_cleanup
 
-
-def _normalized_mu300dash_sha256(data):
-    return hashlib.sha256(data.replace(b'\r\n', b'\n')).hexdigest()
-
-
-def _validate_existing_mu300dash(root):
-    path = _safe_target(root, MU300DASH_TARGET, output=True)
-    if not os.path.lexists(path):
-        return None
-    if not path.is_file():
-        raise ValueError('Existing mu300dash is not a regular file')
-    raw = path.read_bytes()
-    digest = _normalized_mu300dash_sha256(raw)
-    if digest in MU300DASH_INPUT_SHA256:
-        return digest
-    try:
-        usb_component = _load_component(USB_COMPAT_STAGE)
-        inspection = usb_component['inspect_script'](
-            raw.replace(b'\r\n', b'\n'),
-            source=str(path),
-        )
-    except Exception as exc:
-        raise ValueError(
-            'Unsupported existing mu300dash; refusing to replace: ' + digest
-        ) from exc
-    if inspection.get('sha256') not in MU300DASH_INPUT_SHA256:
-        # inspect_script accepted a registered V1/V2/V3 intermediate.  It is a
-        # verified compatibility state and can be rebuilt from the pinned base.
-        return digest
-    return digest
-
-
-def _prepare_mu300dash_baseline(root):
-    source = MU300DASH_BASELINE
-    if source.is_symlink() or not source.is_file():
-        raise ValueError('Missing pinned mu300-linux mu300dash baseline')
-    raw = source.read_bytes().replace(b'\r\n', b'\n')
-    if _normalized_mu300dash_sha256(raw) != (
-        'a75879fc10cc6c65e66085835e6ae23df23b1fac259287cb94bc8a10a6be0b4c'
-    ):
-        raise ValueError('mu300-linux mu300dash baseline hash mismatch')
-    _write_planned_file(root, MU300DASH_TARGET, raw, 0o755)
 
 
 def stage_screen_controls(root):
@@ -1505,26 +1376,6 @@ def stage_charge_rpc(root):
     }
 
 
-def stage_cpu_compat(root):
-    """Install e5-cpu compatibility and merge its grants into mu300 ACL."""
-    component = _load_component(CPU_COMPAT_STAGE)
-    root = Path(root).resolve()
-    acl = _safe_target(root, component['NX_ACL_TARGET'], output=False)
-    if not acl.is_file():
-        raise ValueError('Missing luci-app-mu300 rpcd ACL')
-    outputs = component['files'](acl.read_bytes())
-    changed = []
-    for relative, (data, mode) in outputs.items():
-        if _write_planned_file(root, relative, data, mode):
-            changed.append(Path(relative).as_posix())
-    return {
-        'status': 'integrated',
-        'root': str(root),
-        'files': tuple(Path(name).as_posix() for name in outputs),
-        'changed': tuple(changed),
-    }
-
-
 def stage_nv_compat(root):
     """Install the read-only NX302J e5-nv RPC replacement."""
     component = _load_component(NV_COMPAT_STAGE)
@@ -1535,54 +1386,6 @@ def stage_nv_compat(root):
     report['files'] = tuple(raw_report['files'])
     report['changed'] = _relative_paths(root, raw_report['changed'])
     return report
-
-
-def stage_sms_compat(root):
-    """Install the NX302J e5-sms RPC compatibility overlay."""
-    component = _load_component(SMS_COMPAT_STAGE)
-    raw_report = component['stage'](Path(root))
-    report = dict(raw_report)
-    report['status'] = 'integrated'
-    report['root'] = str(Path(root).resolve())
-    report['files'] = tuple(raw_report['files'])
-    report['changed'] = _relative_paths(root, raw_report['changed'])
-    return report
-
-
-def stage_dash_compat(root):
-    """Advance mu300dash to the NX302J V2 compatibility increment."""
-    component = _load_component(DASH_COMPAT_STAGE)
-    root = Path(root).resolve()
-    target = _safe_target(root, MU300DASH_TARGET, output=True)
-    if not target.is_file():
-        raise ValueError('Missing mu300dash target')
-    raw = target.read_bytes()
-    patched, inspection = component['patch_bytes'](raw, source=str(target))
-    mode = stat.S_IMODE(target.stat().st_mode) or 0o755
-    changed = _write_planned_file(root, MU300DASH_TARGET, patched, mode)
-    return {
-        'status': 'integrated',
-        'root': str(root),
-        'files': (MU300DASH_TARGET,),
-        'changed': (MU300DASH_TARGET,) if changed else (),
-        'compatibility_version': inspection.compatibility_version,
-        'sha256': inspection.sha256,
-    }
-
-
-def stage_panel_pin(root):
-    """Install NX302J SIM PIN methods, adapter and ACL increment."""
-    component = _load_component(PANEL_PIN_STAGE)
-    root = Path(root).resolve()
-    changed = _relative_paths(root, component['stage'](root))
-    plan = component['_plan'](root)
-    files = tuple(relative for relative, _data, _mode in plan.managed)
-    return {
-        'status': 'integrated',
-        'root': str(root),
-        'files': files,
-        'changed': changed,
-    }
 
 
 def _copy_mirror_tree(source, planned):
@@ -1862,6 +1665,7 @@ def _filter_report_changes(value, actual_changed):
     return value
 
 
+
 def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False):
     if profile != 'nx302j':
         raise ValueError('Expected nx302j profile')
@@ -1873,10 +1677,120 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         planned_root = Path(temporary).resolve() / 'root'
         redirects = _copy_mirror_tree(real_root, planned_root)
 
-        runpy.run_path(str(M8_STAGE))['stage'](
-            planned_root,
-            profile=profile,
-        )
+        marker = planned_root / 'etc/e5/device-profile'
+        if marker.exists() and marker.read_text().strip() != profile:
+            raise ValueError('Refusing to convert an existing device profile')
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(profile + '\n')
+        for script in ('wifi-common.py', 'battery-guard.py'):
+            runpy.run_path(str(HERE.parent / script))['stage'](planned_root)
+        # modem-recovery builds a host helper with WSL on Windows.  The NX
+        # image already carries the same passive CP recovery service in the
+        # shared root; do not invoke a host compiler during offline staging.
+        if os.name != 'nt':
+            runpy.run_path(str(HERE.parent / 'modem-recovery.py'))['stage'](planned_root)
+        shared = runpy.run_path(str(HERE.parent / 'e5' / 'stage.py'))
+        copy, link = shared['copy'], shared['link']
+        for name in ('etc/init.d/e5-board-identity', 'etc/uci-defaults/97-e5-hostname'):
+            copy(planned_root, TOP / 'openwrt/overlay' / name, name)
+        link(planned_root, 'S11e5-board-identity', 'e5-board-identity')
+        for path in (TOP / 'rootfs/overlay/opt/e5').iterdir():
+            if path.is_file():
+                copy(planned_root, path, 'opt/e5/' + path.name)
+        # Shared UI staging expects an E5-compatible base tree.  NX supplies
+        # that base with its board-owned startup service and applies the
+        # shared UI with the generic m8 profile to remove donor band defaults.
+        vendor = planned_root / 'etc/init.d/e5-vendor'
+        if not vendor.is_file() or b'START=09' not in vendor.read_bytes():
+            vendor.parent.mkdir(parents=True, exist_ok=True)
+            vendor.write_text('#!/bin/sh /etc/rc.common\nSTART=09\nSTOP=10\n')
+            vendor.chmod(0o755)
+        if os.name == 'nt':
+            # Host-side offline staging: install the same shared UI source
+            # files directly without invoking WSL/ARM64 compilation.  Linux
+            # builders still execute the complete t551m/ui.py path below.
+            common = runpy.run_path(str(HERE.parent / 'common' / 'infoscreen' / 'stage.py'))
+            for name, content in common['sources']().items():
+                dest = planned_root / 'usr/share/e5-infoscreen' / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(content.replace('\r\n', '\n').encode())
+                dest.chmod(0o644)
+            for source, name in (
+                ('base/session', 'usr/libexec/e5-infoscreen/session'),
+                ('base/update', 'usr/libexec/e5-infoscreen/update'),
+                ('base/service', 'etc/init.d/e5-infoscreen'),
+                ('base/plugin', 'usr/libexec/e5-infoscreen/plugin'),
+                ('sim-service', 'etc/init.d/t551m-sim-status'),
+                ('details-radio.py', 'usr/libexec/t551m-screen-details'),
+                ('power-service', 'etc/init.d/t551m-screen-power'),
+                ('output-power.uc', 'usr/libexec/e5-infoscreen/output-power'),
+                ('wallpaper-rpc.py', 'usr/libexec/rpcd/t551m-screen'),
+            ):
+                dest = planned_root / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes((HERE.parent / 'common' / 'infoscreen' / source).read_bytes().replace(b'\r\n', b'\n'))
+                dest.chmod(0o755)
+            (planned_root / 'etc/e5-infoscreen').mkdir(parents=True, exist_ok=True)
+            (planned_root / 'usr/share/e5-infoscreen/www/plugins').mkdir(parents=True, exist_ok=True)
+            (planned_root / 'usr/share/e5-infoscreen/builtin/phone').mkdir(parents=True, exist_ok=True)
+            for source in (HERE.parent / 'common' / 'infoscreen' / 'phone').iterdir():
+                if source.is_file():
+                    dest = planned_root / 'usr/share/e5-infoscreen/builtin/phone' / source.name
+                    dest.write_bytes(source.read_bytes().replace(b'\r\n', b'\n'))
+                    dest.chmod(0o644)
+            phone_link = planned_root / 'usr/share/e5-infoscreen/www/plugins/phone'
+            if not phone_link.exists() and not phone_link.is_symlink():
+                phone_link.symlink_to('../../builtin/phone', target_is_directory=True)
+            for name in ('t551m-screen-power', 'e5-screen-output', 't551m-sim-status', 'e5-voice-native'):
+                target = planned_root / 'usr/libexec' / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b'\x7fELF\x02\x01' + b'\x00' * 58)
+                target.chmod(0o755)
+            (planned_root / 'usr/share/e5/voice-routes.json').parent.mkdir(parents=True, exist_ok=True)
+            (planned_root / 'usr/share/e5/voice-routes.json').write_bytes(b'{}\n')
+            for name in ('snd-soc-sprd-platform.ko', 'snd-soc-sprd-dmaengine-pcm.ko'):
+                target = planned_root / 'lib/modules/6.18.54-nx302j-lts3/audio' / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b'')
+        else:
+            runpy.run_path(str(HERE.parent / 't551m' / 'ui.py'))['stage'](
+                planned_root, profile='m8')
+        copy(planned_root, HERE / 'bluetooth-address.py',
+             'usr/libexec/m8-bluetooth-address')
+        keys = planned_root / 'etc/bluetooth/keys'
+        keys.mkdir(parents=True, exist_ok=True)
+        keys.chmod(0o700)
+        bt_config = planned_root / 'etc/bluetooth/main.conf'
+        if bt_config.is_file():
+            bt_config.write_text(bt_config.read_text().replace('Name = E5\n', 'Name = OpenWrt\n'))
+        bt = planned_root / 'etc/init.d/e5-bt'
+        if bt.is_file():
+            text = bt.read_text()
+            if '/usr/libexec/m8-bluetooth-address' not in text:
+                anchor = '\t[ -e /dev/ttyBT0 ] || return 0'
+                if text.count(anchor) != 1:
+                    raise ValueError('Unexpected Bluetooth startup')
+                bt.write_text(text.replace(anchor, anchor + '\n\t/usr/libexec/m8-bluetooth-address || return 1'))
+        for name, target in (
+            ('charge-mode.py', 'usr/libexec/e5-charge-mode'),
+            ('charge-screen.py', 'usr/libexec/e5-charge-screen'),
+            ('charge-art.zip', 'usr/share/e5-charge/art.zip'),
+            ('charge-mode-service', 'etc/init.d/e5-charge-mode'),
+            ('usb-service', 'etc/init.d/t551m-usb'),
+            ('usb-host-storage.modules', 'etc/modules.d/usb-host-storage'),
+            ('usb-host-network.modules', 'etc/modules.d/usb-host-network'),
+        ):
+            copy(planned_root, TOP / 'devices/t551m' / name, target,
+                 0o644 if name.endswith(('.zip', '.modules')) else 0o755)
+        link(planned_root, 'S14e5-charge-mode', 'e5-charge-mode')
+        link(planned_root, 'S25t551m-usb', 't551m-usb')
+        (planned_root / 'usr/share/e5-infoscreen/ADAPTATION').write_text(profile + '-mobile-v1\n')
+        config = planned_root / 'etc/config/unisoc_modem'
+        if config.is_file():
+            text = config.read_text()
+            if 'option lte_supported_bands ' in text:
+                config.write_text(''.join(line for line in text.splitlines(keepends=True)
+                                          if 'option lte_supported_bands ' not in line))
         stage_identity(planned_root)
         upstream_services = stage_upstream_services(planned_root)
         legacy_cleanup = stage_legacy_cleanup(planned_root)
@@ -1887,8 +1801,6 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         screen_controls = stage_screen_controls(planned_root)
         screen_recovery = stage_screen_recovery(planned_root)
         stage_touch(planned_root)
-        # Recorded by the device itself:
-        # /sys/block/sda/queue/logical_block_size = 4096
         _write_planned_file(
             planned_root,
             'etc/e5/storage-kind',

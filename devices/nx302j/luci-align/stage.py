@@ -21,6 +21,21 @@ import sys
 import tarfile
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 HERE = Path(__file__).resolve().parent
 NX_ROOT = HERE.parent
@@ -28,7 +43,7 @@ E5_ROOT = HERE.parents[2]
 UPSTREAM_COMMIT = "e12e6b0e0547cc3f54ddcdc0989f7214f15a9501"
 UPSTREAM_PLUGIN = "openwrt/luci-app-t551m"
 BOOT_ROOT = NX_ROOT / "boot-compat" / "root"
-RPC_PAYLOAD = NX_ROOT / "rpc-compat" / "payload"
+RPC_PAYLOAD = NX_ROOT / "overlay"
 
 PROFILE = "nx302j"
 PROFILE_MARKER = "etc/e5/device-profile"
@@ -484,7 +499,7 @@ def _write_if_changed(root: Path, target: str, data: bytes, mode: int) -> bool:
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -603,7 +618,7 @@ def stage_archive(path: Path | str) -> dict:
             stream.write(archive_bytes)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, destination)
+        _replace_file(temporary, destination)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

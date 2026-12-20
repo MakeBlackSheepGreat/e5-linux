@@ -267,6 +267,7 @@ class StagePatchTests(unittest.TestCase):
             first = stage_ufi.stage(root)
             expected = {
                 stage_ufi.BRIDGE,
+                stage_ufi.HOTSPOT_UFI,
                 stage_ufi.ADAPTER,
                 stage_ufi.DEVICE_AGGREGATOR,
                 stage_ufi.DEVICE_ADAPTER,
@@ -304,7 +305,15 @@ class StagePatchTests(unittest.TestCase):
                     raise OSError("simulated replace failure")
                 return real_replace(src, dst)
 
-            with mock.patch.object(stage_ufi._stage.os, "replace", side_effect=flaky_replace):
+            if os.name == "nt":
+                patcher = mock.patch.object(
+                    stage_ufi._stage, "_replace_file", side_effect=flaky_replace
+                )
+            else:
+                patcher = mock.patch.object(
+                    stage_ufi._stage.os, "replace", side_effect=flaky_replace
+                )
+            with patcher:
                 with self.assertRaises(OSError):
                     stage_ufi.stage(root)
             self.assertFalse((root / stage_ufi.BRIDGE).exists())
@@ -360,6 +369,7 @@ class StagePatchTests(unittest.TestCase):
                 set(report["changed"]),
                 {
                     stage_ufi.BRIDGE,
+                    stage_ufi.HOTSPOT_UFI,
                     stage_ufi.ADAPTER,
                     stage_ufi.DEVICE_AGGREGATOR,
                     stage_ufi.DEVICE_ADAPTER,

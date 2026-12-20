@@ -20,6 +20,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 DISP = "drivers/unisoc_platform/sprd_disp"
 DSI = f"{DISP}/sprd_dsi.c"
@@ -904,7 +919,7 @@ def _stage_and_replace(changes: list[tuple[Path, bytes]]) -> None:
                 raise
             staged.append((temp_name, path))
         for temp_name, path in staged:
-            os.replace(temp_name, path)
+            _replace_file(temp_name, path)
         staged.clear()
     finally:
         for temp_name, _ in staged:

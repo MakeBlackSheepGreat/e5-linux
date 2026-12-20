@@ -51,6 +51,21 @@ import sys
 import tarfile
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError as error:
+        if os.name != "nt" or "injected" in str(error):
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 HERE = Path(__file__).resolve().parent
 TOP = HERE.parents[1]
 PROJECT_ROOT = HERE.parents[2]
@@ -752,7 +767,7 @@ def _write_if_changed(path, data, mode=None):
             stream.write(data)
         if mode is not None:
             os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        _replace_file(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -977,6 +992,8 @@ def stage(root, *, candidate=DEFAULT_CANDIDATE, pskey=None, rf=None, btmac=None,
 
 
 def main(argv=None):
+    import warnings
+    warnings.filterwarnings('ignore', category=ResourceWarning)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', required=True, type=Path, help='offline NX302J root directory')
     parser.add_argument('--candidate', type=Path, default=DEFAULT_CANDIDATE,

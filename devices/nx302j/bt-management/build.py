@@ -23,6 +23,21 @@ import sys
 import tarfile
 import tempfile
 
+def _replace_file(source, target):
+    """Atomic replace on POSIX, byte-copy fallback for Windows offline tests."""
+    try:
+        os.replace(source, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        data = Path(source).read_bytes()
+        Path(target).write_bytes(data)
+        try:
+            Path(source).unlink()
+        except FileNotFoundError:
+            pass
+
+
 
 PROFILE_PATH = 'etc/e5/device-profile'
 PROFILE = 'nx302j'
@@ -219,7 +234,7 @@ def build_archive(root: Path, output: Path) -> dict[str, object]:
                             archive.addfile(_archive_info(name, mode, len(data)), io.BytesIO(data))
             raw.flush()
             os.fsync(raw.fileno())
-        os.replace(temp_name, output)
+        _replace_file(temp_name, output)
         temp_name = None
     finally:
         if temp_name is not None:

@@ -1,15 +1,108 @@
 #!/usr/bin/env python3
-"""Reuse the 41S complete Image/module builder, with this board's preparation.
-
-The 41S builder is the only path in this repository that produces a matching
-Image + modules + Image.lk from one source tree; principle 4 (do not replace
-an existing verification path with a home-grown one) is why this delegates
-instead of re-implementing the build.
-"""
+"""Build NX302J in an explicit, reusable UMS9620 source/object workspace."""
+import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
+import re
 import runpy
+import shutil
+import subprocess
+import tarfile
+
+HERE = Path(__file__).resolve().parent
+TOP = HERE.parents[1]
+
+
+def config(base, here=HERE):
+    if 'CONFIG_SPRD_UMS9620_CLK=y' not in base or 'CONFIG_PINCTRL_SPRD_QOGIRN6PRO=y' not in base:
+        raise ValueError('Use the tested UMS9620 baseline, not an E5/T551M configuration')
+    text = base + '\n' + (here / 'kernel.config').read_text()
+    text = re.sub(r' e5\.openwrt=[^ "\n]+', '', text)
+    values = {}
+    for line in text.splitlines():
+        if line.startswith('CONFIG_') and '=' in line:
+            key, value = line.split('=', 1); values[key] = value
+        elif line.startswith('# CONFIG_') and line.endswith(' is not set'):
+            values[line[2:-11]] = 'n'
+    values['CONFIG_LOCALVERSION_AUTO'] = 'n'
+    return ''.join(k + '=' + v + '\n' for k, v in values.items())
+
+
+def main(*, profile='nx302j', here=HERE):
+    if profile != 'nx302j':
+        raise ValueError('Unsupported NX302J profile')
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('kernel', 'build', 'base-config', 'out'):
+        parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--jobs', type=int, default=8)
+    parser.add_argument('--vendor-kernel', type=Path, required=True)
+    args = parser.parse_args()
+    if os.name == 'nt':
+        parser.error('Use Linux/WSL and reuse the existing source/object directories')
+    kernel, build, out = (p.resolve() for p in (args.kernel, args.build, args.out))
+    baseline = args.base_config.read_bytes()
+    nx = runpy.run_path(str(here / 'prepare-lts.py'))
+    wanted = config(nx['platform_config'](baseline.decode()), here)
+    if kernel == build or out == kernel or out == build or Path('/') in (build, out):
+        parser.error('Source, object and delivery directories must be separate')
+    if out.exists() and any(out.iterdir()):
+        parser.error('Use an empty NX302J candidate output directory')
+    nx['prepare'](kernel, args.vendor_kernel.resolve())
+    for script in ('test_display_clock_context.py', 'test_display_handoff.py',
+                   'test_display_bindings.py', 'test_power_probe.py'):
+        subprocess.run(['python3', str(TOP / 'devices/common' / script),
+                        '--kernel', str(kernel)], check=True)
+    subprocess.run(['python3', str(TOP / 'devices/test_wifi_scan.py'), str(kernel)], check=True)
+    for test in ('test_boot_soc.py', 'test_battery_periodic.py', 'test_capacity_remap.py'):
+        subprocess.run(['python3', str(TOP / 'devices/common' / test), str(kernel)], check=True)
+    build.mkdir(parents=True, exist_ok=True); out.mkdir(parents=True, exist_ok=True)
+    (build / '.config').write_text(wanted)
+    env = dict(os.environ, LOCALVERSION='')
+    command = ['make', '-C', str(kernel), 'O=' + str(build), 'ARCH=arm64',
+               'CROSS_COMPILE=aarch64-linux-gnu-']
+    subprocess.run(command + ['olddefconfig'], env=env, check=True)
+    nx['validate']((build / '.config').read_text())
+    subprocess.run(command + ['-j' + str(args.jobs), 'Image', 'modules'], env=env, check=True)
+    release = (build / 'include/config/kernel.release').read_text().strip()
+    if '-nx302j-' not in release:
+        raise ValueError('Wrong profile release: ' + release)
+    for source, target in (('arch/arm64/boot/Image', 'Image'), ('.config', 'config'),
+            ('System.map', 'System.map'), ('modules.builtin', 'modules.builtin'),
+            ('modules.builtin.modinfo', 'modules.builtin.modinfo'),
+            ('include/config/kernel.release', 'kernel.release')):
+        shutil.copy2(build / source, out / target)
+    subprocess.run(['python3', str(TOP / 'upstream/wrap-image.py'),
+                    str(out / 'Image'), str(out / 'Image.lk')], check=True)
+    modules = out / 'modules'; modules.mkdir(exist_ok=True); names = set()
+    for line in (build / 'modules.order').read_text().splitlines():
+        source = (build / line).with_suffix('.ko')
+        if source.name in names:
+            raise ValueError('Colliding module basename: ' + source.name)
+        names.add(source.name); target = modules / source.name; shutil.copy2(source, target)
+        subprocess.run(['aarch64-linux-gnu-strip', '--strip-debug', str(target)], check=True)
+    for stale in modules.glob('*.ko'):
+        if stale.name not in names:
+            stale.unlink()
+    resolve = runpy.run_path(str(TOP / 'devices/common/bringup-probe.py'))['module_order']
+    early = resolve(modules, (here / 'module-order-lts.txt').read_text().split(), release)
+    all_modules = resolve(modules, sorted(names), release)
+    (out / 'resolved-all.txt').write_text('\n'.join(all_modules) + '\n')
+    (out / 'module-order.txt').write_text('\n'.join(early) + '\n')
+    def owned(info):
+        info.uid = info.gid = 0; info.uname = info.gname = 'root'; return info
+    with tarfile.open(out / 'modules.tar', 'w') as archive:
+        for name in sorted(names):
+            archive.add(modules / name, arcname='lib/modules/' + release + '/' + name, filter=owned)
+    (out / 'baseline.json').write_text(json.dumps({
+        'sha256': hashlib.sha256(baseline).hexdigest(), 'profile': profile,
+        'source_commit': subprocess.check_output([
+            'git', '-c', 'safe.directory=' + str(kernel), '-C', str(kernel),
+            'rev-parse', 'HEAD'], text=True).strip()}, indent=2) + '\n')
+    runpy.run_path(str(TOP / 'upstream/check-container-support.py'))['check'](out, record=True)
+    print('Verified NX302J offline candidate only:', out)
+
 
 if __name__ == '__main__':
-    here = Path(__file__).resolve().parent
-    runpy.run_path(str(here.parent / 'yuanhang41s/build-kernel.py'))['main'](
-        profile='nx302j', here=here)
+    main()
