@@ -12,15 +12,18 @@ NetworkManager、hostapd CLI 或设备服务。协议测试只绑定本机回环
 
 `nx_ufi.py` 通过固定 argv 启动 `/usr/bin/ucode /usr/libexec/nx302j/ufi-hotspot.uc`。
 桥接脚本只负责输入校验和错误脱敏，热点投影与操作委托给
-`/usr/libexec/unisoc-modem/hotspot.uc` 的标准 UCI 导出：
+`/usr/libexec/nx302j/hotspot-uci.uc` 的板级标准 UCI 扩展：
 
 - `hotspot.ufi_fields(cursor())`
 - `hotspot.ufi_action(cursor(), form)`
 
-`hotspot.uc` 由 `hotspot-compat/hotspot-standard-uci.uc` 安装，使用
-`wireless.radio0` / `wireless.default_radio0`、`network.wireless status` 和
-`wifi reload` 管理热点。旧的独立 hostapd 桥、`hotspot-ufi.uc`、
-`/opt/nx-e5/nx-hotspot.uc` 和 `mu300-charge` 来源别名已删除。
+`hotspot-standard-uci.uc` 由 `hotspot-compat/stage.py` 安装到独立板级路径
+`/usr/libexec/nx302j/hotspot-uci.uc`，使用 `wireless.radio0` /
+`wireless.default_radio0`、`network.wireless status` 和 `wifi reload` 管理热点。
+上游 `/usr/libexec/unisoc-modem/hotspot.uc` 保持 `e5-linux@e12e6b0` 原字节，只
+导出 `config/set`，不再承载 NX302J 扩展；上游信息屏 `api.uc` 与 `dash.uc`
+继续导入上游路径。旧的独立 hostapd 桥、`hotspot-ufi.uc`、
+`/opt/nx-e5/nx-hotspot.uc` 和 `mu300-charge` 来源别名已无运行消费者。
 
 UFI Panel 的热点接口保持如下。
 
@@ -79,7 +82,7 @@ usr/lib/ufi-tools/ufitools/api/ui_compat.py
 ```
 
 单独运行 `ufi-compat/stage.py` 时，离线根应先由 `hotspot-compat/stage.py`
-安装带 UFI 投影的标准 UCI 后端；否则桥接层按读取失败关闭，不伪造热点状态。
+安装上游热点原文件及带 UFI 投影的板级模块；否则桥接层按读取失败关闭，不伪造热点状态。
 
 已有旧根中的已校验 `hotspot-bridge.uc`、`nx_hotspot.py` 和
 `hotspot-ufi.uc` 会在同一事务中移除；未知改动拒绝删除。

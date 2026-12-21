@@ -2,9 +2,10 @@
 
 UFI-TOOLS normally discovers a hotspot through NetworkManager. NX302J uses
 OpenWrt standard ``wireless`` UCI with the shared
-``/usr/libexec/unisoc-modem/hotspot.uc`` backend. This module invokes a fixed
-bridge that delegates to that backend and validates the two UFI fields used by
-the web panel.
+upstream ``/usr/libexec/unisoc-modem/hotspot.uc`` owner and NX302J board
+extensions in ``/usr/libexec/nx302j/hotspot-uci.uc``. This module invokes a
+fixed bridge that delegates to the board module and validates the two UFI
+fields used by the web panel.
 """
 from __future__ import annotations
 

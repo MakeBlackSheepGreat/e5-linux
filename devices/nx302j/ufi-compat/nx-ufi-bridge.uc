@@ -4,7 +4,7 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';
+import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc';
 
 const MAX_INPUT = 32768;
 const FALLBACK_WRITE_ERROR = 'NX302J 热点操作失败';

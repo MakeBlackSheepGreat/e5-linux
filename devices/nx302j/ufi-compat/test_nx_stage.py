@@ -240,6 +240,7 @@ class NxStageUfiTests(unittest.TestCase):
                 "UFI-TOOLS package not present",
             )
             self.assertTrue((root / "usr/libexec/unisoc-modem/hotspot.uc").is_file())
+            self.assertTrue((root / "usr/libexec/nx302j/hotspot-uci.uc").is_file())
             self.assertFalse((root / "usr/bin/ufi-tools").exists())
             self.assertEqual(
                 list(root.rglob("*.ufi-runtime.tmp")),

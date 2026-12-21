@@ -4,7 +4,7 @@
 'use strict';
 
 import * as fs from 'fs';
-import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';
+import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc';
 
 const MAX_INPUT = 16384;
 

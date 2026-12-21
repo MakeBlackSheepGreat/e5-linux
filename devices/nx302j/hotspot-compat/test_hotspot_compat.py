@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
@@ -17,9 +19,17 @@ HARNESS = HERE / 'ucode_harness.cjs'
 RPC = HERE / 'hotspot-rpc.uc'
 STANDARD_UCI = HERE / 'hotspot-standard-uci.uc'
 E5_UPSTREAM = E5_ROOT / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
+COMMON_API_UPSTREAM = E5_ROOT / 'devices/common/infoscreen/base/api.uc'
+E5_DASH_UPSTREAM = E5_ROOT / 'openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc'
 
 FAKE_KEY = 'FixtureOnly-9xA!'
 FAKE_NEW_KEY = 'FixtureOnly-New7Qz!'
+
+
+def git_blob(relative: str) -> bytes:
+    return subprocess.check_output(
+        ['git', '-C', str(E5_ROOT), 'show', 'e12e6b0:' + relative]
+    ).replace(b'\r\n', b'\n')
 
 
 def run_ucode(source: Path | str, scenario: dict):
@@ -89,14 +99,71 @@ def scenario(operation, **extra):
 
 
 class StandardBackendTests(unittest.TestCase):
-    def test_standard_uci_backend_replaces_legacy_standalone_layer(self):
+    def test_upstream_hotspot_is_exact_e12e6b0_23_line_config_set_module(self):
+        relative = 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
+        upstream = git_blob(relative)
+        normalized = E5_UPSTREAM.read_bytes().replace(b'\r\n', b'\n')
+        self.assertEqual(normalized, upstream)
+        self.assertEqual(len(upstream.splitlines()), 23)
+        self.assertEqual(
+            re.findall(rb'^export function ([A-Za-z0-9_]+)', upstream, re.M),
+            [b'config', b'set'],
+        )
+        self.assertEqual(
+            hashlib.sha256(upstream).hexdigest(),
+            '8db507751e195a72d3b9fadcba795e925832c15df78e900457e551cdd60d2edf',
+        )
+
+    def test_upstream_api_and_dash_match_e12e6b0_git_blob_bytes(self):
+        for relative, source in (
+            ('devices/common/infoscreen/base/api.uc', COMMON_API_UPSTREAM),
+            (
+                'openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc',
+                E5_DASH_UPSTREAM,
+            ),
+        ):
+            with self.subTest(relative=relative):
+                self.assertEqual(
+                    source.read_bytes().replace(b'\r\n', b'\n'),
+                    git_blob(relative),
+                )
+        api = COMMON_API_UPSTREAM.read_text('utf8')
+        dash = E5_DASH_UPSTREAM.read_text('utf8')
+        self.assertNotIn('NX302J_STANDARD_UCI_HOTSPOT_V1', api)
+        self.assertNotIn('NX302J_STANDARD_UCI_HOTSPOT_V1', dash)
+        self.assertNotIn('hotspot.runtime()', api)
+        self.assertNotIn('radio=hotspot.runtime()', dash)
+
+    def test_board_uci_module_keeps_nx_extensions_off_upstream_path(self):
         source = STANDARD_UCI.read_text(encoding='utf8')
         self.assertIn('NX302J standard UCI/netifd hotspot backend.', source)
+        self.assertIn(
+            '// Board-only extensions installed as /usr/libexec/nx302j/hotspot-uci.uc.',
+            source,
+        )
+        for name in (
+            'snapshot', 'update', 'ufi_fields', 'ufi_action',
+            'runtime', 'status', 'sleep_status', 'sleep_set',
+        ):
+            with self.subTest(name=name):
+                self.assertIn('export function ' + name + '(', source)
         for contract in ('uci_mod', 'network.wireless', 'wifi reload', 'radio0', 'default_radio0'):
             self.assertIn(contract, source)
         self.assertFalse((HERE / 'hotspot.uc').exists())
         self.assertFalse((HERE / 'hotspot-bridge.uc').exists())
         self.assertFalse((HERE / 'nx_hotspot.py').exists())
+
+    def test_hotspot_rpc_imports_board_module_not_upstream_or_legacy(self):
+        source = RPC.read_text(encoding='utf8')
+        self.assertIn(
+            "import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc';",
+            source,
+        )
+        self.assertNotIn(
+            "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';",
+            source,
+        )
+        self.assertNotIn('/opt/nx-e5/nx-hotspot.uc', source)
 
     def test_snapshot_projects_existing_wireless_values_without_secret(self):
         reply = run_ucode(STANDARD_UCI, scenario({'name': 'snapshot'}))

@@ -8,7 +8,10 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import runpy
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -26,24 +29,63 @@ E5_DASH_UPSTREAM = E5_ROOT / 'openwrt/luci-app-t551m/root/usr/share/ucode/e5/das
 LUCI_FIXTURES = HERE / 'fixtures/luci'
 
 
-def api_fixture() -> bytes:
-    return (
-        "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';\n"
-        "\n"
-        + stage.API_OLD
-        + "\treturn st;\n"
-        "}\n"
-    ).encode('utf8')
+def git_blob(relative: str) -> bytes:
+    return subprocess.check_output(
+        ['git', '-C', str(E5_ROOT), 'show', 'e12e6b0:' + relative]
+    ).replace(b'\r\n', b'\n')
 
 
-def dash_fixture() -> bytes:
-    return (
-        "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';\n"
-        "\n"
-        + stage.DASH_OLD
-        + "    return { radio: ap.radio, live: live };\n"
-        "}\n"
-    ).encode('utf8')
+def legacy_patched_api() -> bytes:
+    canonical = git_blob('devices/common/infoscreen/base/api.uc')
+    text = canonical.decode('utf8')
+    patched = text.replace(stage.API_OLD, stage.API_NEW, 1).encode('utf8')
+    if hashlib.sha256(patched).hexdigest() != stage.LEGACY_PATCHED_COMMON_API_SHA256:
+        raise AssertionError('legacy patched api fixture hash mismatch')
+    return patched
+
+
+def legacy_patched_dash() -> bytes:
+    canonical = git_blob('openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc')
+    text = canonical.decode('utf8')
+    patched = text.replace(stage.DASH_OLD, stage.DASH_NEW, 1).encode('utf8')
+    if hashlib.sha256(patched).hexdigest() != stage.LEGACY_PATCHED_E5_DASH_SHA256:
+        raise AssertionError('legacy patched dash fixture hash mismatch')
+    return patched
+
+
+def staged_upstream_api() -> bytes:
+    common = runpy.run_path(
+        str(E5_ROOT / 'devices/common/infoscreen/stage.py')
+    )
+    return common['sources']()['api.uc'].replace('\r\n', '\n').encode('utf8')
+
+
+def legacy_patched_staged_api() -> bytes:
+    text = staged_upstream_api().decode('utf8')
+    patched = text.replace(stage.API_OLD, stage.API_NEW, 1).encode('utf8')
+    if (
+        hashlib.sha256(patched).hexdigest()
+        != stage.LEGACY_PATCHED_STAGED_COMMON_API_SHA256
+    ):
+        raise AssertionError('legacy patched staged api fixture hash mismatch')
+    return patched
+
+
+def legacy_nx_hotspot_template() -> bytes:
+    current = stage._template_bytes()
+    old_header = (
+        b'// Board-only extensions installed as /usr/libexec/nx302j/hotspot-uci.uc.'
+    )
+    replacement = (
+        b'// Installed as /usr/libexec/unisoc-modem/hotspot.uc '
+        b'for the UCI/netifd owner.'
+    )
+    if current.count(old_header) != 1:
+        raise AssertionError('board module header changed')
+    old = current.replace(old_header, replacement, 1)
+    if hashlib.sha256(old).hexdigest() not in stage.LEGACY_NX_HOTSPOT_SHA256:
+        raise AssertionError('legacy NX hotspot fixture hash mismatch')
+    return old
 
 
 def make_root(
@@ -81,51 +123,148 @@ def make_root(
 
 
 class UpstreamRecognition(unittest.TestCase):
-    def test_current_common_api_and_dashboard_sources_match_patch_anchors(self):
-        api = stage.patch_common_api(COMMON_API_UPSTREAM.read_bytes())
-        dash = stage.patch_e5_dash(E5_DASH_UPSTREAM.read_bytes())
-        self.assertEqual(api.decode('utf8').count(stage.MARKER), 1)
-        self.assertIn('hotspot.runtime()', api.decode('utf8'))
+    def test_upstream_hotspot_matches_e12e6b0_git_blob_and_only_exports_config_set(self):
+        relative = 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
+        upstream = git_blob(relative)
+        self.assertEqual(stage._upstream_hotspot_bytes(), upstream)
+        self.assertEqual(len(upstream.splitlines()), 23)
+        exports = re.findall(rb'^export function ([A-Za-z0-9_]+)', upstream, re.M)
+        self.assertEqual(exports, [b'config', b'set'])
+        digest = hashlib.sha256(upstream).hexdigest()
+        self.assertIn(digest, stage.UPSTREAM_HOTSPOT_SHA256)
+
+    def test_current_common_api_and_dash_restore_to_upstream_blob_bytes(self):
+        api = git_blob('devices/common/infoscreen/base/api.uc')
+        dash = git_blob('openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc')
         self.assertEqual(
-            dash,
-            E5_DASH_UPSTREAM.read_bytes().replace(b'\r\n', b'\n'),
+            stage.patch_common_api(COMMON_API_UPSTREAM.read_bytes()),
+            api,
         )
+        self.assertEqual(
+            stage.patch_e5_dash(E5_DASH_UPSTREAM.read_bytes()),
+            dash,
+        )
+        self.assertNotIn(stage.MARKER.encode(), api)
+        self.assertNotIn(stage.MARKER.encode(), dash)
 
-    def test_patched_status_uses_standard_uci_runtime(self):
-        api = stage.patch_common_api(COMMON_API_UPSTREAM.read_bytes()).decode('utf8')
-        dash = stage.patch_e5_dash(E5_DASH_UPSTREAM.read_bytes()).decode('utf8')
-        self.assertIn("let st = hotspot.runtime()?.[cfg.radio];", api)
-        self.assertIn("radio=runtime?.[ap.radio]", dash)
-        self.assertNotIn(stage.MARKER, dash)
-        self.assertIn(stage.MARKER, api)
+    def test_known_legacy_api_and_dash_patches_restore_to_upstream(self):
+        api_upstream = git_blob('devices/common/infoscreen/base/api.uc')
+        dash_upstream = git_blob(
+            'openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc'
+        )
+        api_restored, api_changed = stage.restore_common_api(legacy_patched_api())
+        dash_restored, dash_changed = stage.restore_e5_dash(legacy_patched_dash())
+        self.assertTrue(api_changed)
+        self.assertTrue(dash_changed)
+        self.assertEqual(api_restored, api_upstream)
+        self.assertEqual(dash_restored, dash_upstream)
 
-    def test_marker_with_modified_optional_content_is_rejected(self):
+    def test_staged_common_api_and_its_legacy_patch_restore_without_marker(self):
+        upstream = staged_upstream_api()
+        self.assertIn(hashlib.sha256(upstream).hexdigest(), stage.UPSTREAM_COMMON_API_SHA256)
+        restored, changed = stage.restore_common_api(legacy_patched_staged_api())
+        self.assertTrue(changed)
+        self.assertEqual(restored, upstream)
+        self.assertNotIn(stage.MARKER.encode(), restored)
+        self.assertNotIn(b'hotspot.runtime()', restored)
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(
+                Path(directory),
+                api=legacy_patched_staged_api(),
+            )
+            report = stage.stage(root)
+            self.assertIn(stage.COMMON_API, report['changed'])
+            self.assertEqual((root / stage.COMMON_API).read_bytes(), upstream)
+
+    def test_modified_or_unknown_api_and_dash_are_rejected(self):
         api = (
             "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';\n"
             + stage.MARKER + '\nmodified\n'
         ).encode('utf8')
-        with self.assertRaisesRegex(ValueError, 'common api.uc hotspot marker has unknown content'):
-            stage.patch_common_api(api)
+        with self.assertRaisesRegex(
+            ValueError, 'common api.uc hotspot marker has unknown content'
+        ):
+            stage.restore_common_api(api)
+        dash = git_blob(
+            'openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc'
+        )
+        with self.assertRaisesRegex(
+            ValueError, 'e5 dash.uc hotspot marker has unknown content'
+        ):
+            stage.restore_e5_dash(dash + b'\n// ' + stage.MARKER.encode() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'unknown common api.uc source sha256'):
+            stage.restore_common_api(git_blob('devices/common/infoscreen/base/api.uc') + b'\n')
+        with self.assertRaisesRegex(ValueError, 'unknown e5 dash.uc source sha256'):
+            stage.restore_e5_dash(dash + b'\n')
 
-    def test_pinned_e5_source_is_accepted_and_staged_standard(self):
-        raw = E5_UPSTREAM.read_bytes()
-        normalized = hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest()
-        self.assertIn(normalized, stage.UPSTREAM_HOTSPOT_SHA256)
-        with tempfile.TemporaryDirectory() as directory:
-            root = make_root(Path(directory), hotspot=raw)
-            report = stage.stage(root)
-            self.assertIn(stage.HOTSPOT, report['changed'])
-            self.assertEqual((root / stage.HOTSPOT).read_bytes(), stage._template_bytes())
+    def test_board_module_contains_nx_extensions_and_upstream_contract(self):
+        source = stage._template_bytes().decode('utf8')
+        self.assertIn(
+            '// Board-only extensions installed as /usr/libexec/nx302j/hotspot-uci.uc.',
+            source,
+        )
+        for name in (
+            'config', 'set', 'snapshot', 'update', 'ufi_fields', 'ufi_action',
+            'runtime', 'status', 'sleep_status', 'sleep_set',
+        ):
+            with self.subTest(name=name):
+                self.assertIn('export function ' + name + '(', source)
+        for contract in (
+            'wireless', 'default_radio0', 'radio0', 'network.wireless',
+            'wifi reload', 'unisoc.wifi-sleep', 'ufi_fields', 'ufi_action',
+        ):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, source)
 
-    def test_legacy_standalone_template_is_replaced_with_standard_uci(self):
+    def test_old_nx_standard_uci_template_migrates_to_upstream_original(self):
         with tempfile.TemporaryDirectory() as directory:
-            legacy = b'// NX302J_HOTSPOT_COMPAT_V1\n// retired standalone hostapd\n'
-            root = make_root(Path(directory), hotspot=legacy)
+            root = make_root(
+                Path(directory),
+                hotspot=legacy_nx_hotspot_template(),
+            )
             report = stage.stage(root)
-            self.assertEqual(set(report['changed']), {stage.HOTSPOT})
-            text = (root / stage.HOTSPOT).read_text('utf8')
-            self.assertIn('NX302J standard UCI/netifd hotspot backend.', text)
-            self.assertNotIn('DEPRECATED legacy standalone-hostapd', text)
+            self.assertEqual(
+                set(report['changed']),
+                {stage.HOTSPOT, stage.HOTSPOT_BOARD},
+            )
+            self.assertEqual(
+                (root / stage.HOTSPOT).read_bytes(),
+                git_blob(
+                    'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
+                ),
+            )
+            self.assertEqual(
+                (root / stage.HOTSPOT_BOARD).read_bytes(),
+                stage._template_bytes(),
+            )
+
+    def test_modified_old_nx_template_is_rejected_before_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            modified = bytearray(legacy_nx_hotspot_template())
+            modified[-2] ^= 1
+            root = make_root(Path(directory), hotspot=bytes(modified))
+            with self.assertRaisesRegex(ValueError, 'hotspot.uc marker has unknown content'):
+                stage.stage(root)
+            self.assertFalse((root / stage.HOTSPOT_BOARD).exists())
+
+    def test_missing_or_pinned_upstream_hotspot_gets_exact_upstream_blob(self):
+        upstream = git_blob(
+            'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
+        )
+        for initial in (None, upstream):
+            with self.subTest(initial=initial is not None):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = make_root(Path(directory), hotspot=initial)
+                    report = stage.stage(root)
+                    self.assertIn(stage.HOTSPOT, report['files'])
+                    self.assertIn(stage.HOTSPOT_BOARD, report['files'])
+                    self.assertEqual((root / stage.HOTSPOT).read_bytes(), upstream)
+                    self.assertEqual(
+                        (root / stage.HOTSPOT_BOARD).read_bytes(),
+                        stage._template_bytes(),
+                    )
+                    if initial is not None:
+                        self.assertNotIn(stage.HOTSPOT, report['changed'])
 
     def test_unknown_hotspot_source_is_rejected_before_any_write(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -140,6 +279,25 @@ class UpstreamRecognition(unittest.TestCase):
             root = make_root(Path(directory), hotspot=(stage.MARKER + '\nmodified\n').encode('utf8'))
             with self.assertRaisesRegex(ValueError, 'marker has unknown content'):
                 stage.stage(root)
+
+    def test_nx_private_callers_import_board_module_only(self):
+        board_import = (
+            "import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc';"
+        )
+        upstream_import = (
+            "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';"
+        )
+        for caller in (
+            WORKSPACE / 'tools/nx-display/nx-api.uc',
+            HERE / 'hotspot-rpc.uc',
+            HERE.parent / 'ufi-compat/nx-ufi-bridge.uc',
+            HERE.parent / 'ufi-device/ufi-device.uc',
+        ):
+            with self.subTest(caller=caller):
+                text = caller.read_text('utf8')
+                self.assertIn(board_import, text)
+                self.assertNotIn(upstream_import, text)
+                self.assertNotIn('/opt/nx-e5/nx-hotspot.uc', text)
 
     def test_pinned_luci_sources_patch_without_uuid_or_secret_inputs(self):
         wireless = stage.patch_luci_wireless((LUCI_FIXTURES / 'wireless.js').read_bytes())
@@ -302,7 +460,8 @@ class StagingBehavior(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(Path(directory), luci=True)
             first = stage.stage(root)
-            expected = {stage.HOTSPOT, stage.LUCI_WIRELESS, stage.LUCI_MENU, stage.LUCI_ACL,
+            expected = {stage.HOTSPOT, stage.HOTSPOT_BOARD,
+                        stage.LUCI_WIRELESS, stage.LUCI_MENU, stage.LUCI_ACL,
                         stage.HOTSPOT_RPC, stage.RPCD_HOTSPOT, stage.LUCI_VIEW,
                         stage.LUCI_MENU_APP}
             self.assertEqual(set(first['files']), expected)
@@ -317,8 +476,20 @@ class StagingBehavior(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(Path(directory))
             report = stage.stage(root)
-            self.assertEqual(report['files'], (stage.HOTSPOT,))
+            self.assertEqual(
+                report['files'],
+                (stage.HOTSPOT, stage.HOTSPOT_BOARD),
+            )
             self.assertFalse((root / stage.HOTSPOT_RPC).exists())
+            if os.name != 'nt':
+                self.assertEqual(
+                    stat.S_IMODE((root / stage.HOTSPOT).stat().st_mode),
+                    0o644,
+                )
+                self.assertEqual(
+                    stat.S_IMODE((root / stage.HOTSPOT_BOARD).stat().st_mode),
+                    0o644,
+                )
 
     def test_partial_or_unknown_luci_baseline_is_rejected_before_writes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -337,21 +508,49 @@ class StagingBehavior(unittest.TestCase):
                 stage.stage(root)
             self.assertFalse((root / stage.HOTSPOT).exists())
 
-    def test_optional_common_fallbacks_are_patched_and_idempotent(self):
+    def test_upstream_api_and_dash_are_validated_without_rewriting(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = make_root(Path(directory), api=api_fixture(), dash=dash_fixture())
+            api = git_blob('devices/common/infoscreen/base/api.uc')
+            dash = git_blob('openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc')
+            root = make_root(Path(directory), api=api, dash=dash)
             unrelated = root / 'etc/unrelated.conf'
             unrelated.write_bytes(b'preserve-me\x00\n')
             unrelated_stat = unrelated.stat()
             first = stage.stage(root)
-            self.assertEqual(set(first['changed']), {stage.HOTSPOT, stage.COMMON_API})
-            self.assertIn('hotspot.runtime()', (root / stage.COMMON_API).read_text('utf8'))
             self.assertEqual(
-                (root / stage.E5_DASH).read_bytes(),
-                dash_fixture().replace(b'\r\n', b'\n'),
+                set(first['changed']),
+                {stage.HOTSPOT, stage.HOTSPOT_BOARD},
             )
+            self.assertNotIn(stage.COMMON_API, first['files'])
+            self.assertNotIn(stage.E5_DASH, first['files'])
+            self.assertEqual((root / stage.COMMON_API).read_bytes(), api)
+            self.assertEqual((root / stage.E5_DASH).read_bytes(), dash)
             self.assertEqual(unrelated.read_bytes(), b'preserve-me\x00\n')
             self.assertEqual(unrelated.stat().st_mtime_ns, unrelated_stat.st_mtime_ns)
+            self.assertEqual(stage.stage(root)['changed'], ())
+            self.assertEqual(stage.check(root)['issues'], ())
+
+    def test_legacy_api_and_dash_patches_migrate_to_upstream_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(
+                Path(directory),
+                api=legacy_patched_api(),
+                dash=legacy_patched_dash(),
+            )
+            first = stage.stage(root)
+            self.assertEqual(
+                set(first['changed']),
+                {stage.HOTSPOT, stage.HOTSPOT_BOARD,
+                 stage.COMMON_API, stage.E5_DASH},
+            )
+            self.assertEqual(
+                (root / stage.COMMON_API).read_bytes(),
+                git_blob('devices/common/infoscreen/base/api.uc'),
+            )
+            self.assertEqual(
+                (root / stage.E5_DASH).read_bytes(),
+                git_blob('openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc'),
+            )
             self.assertEqual(stage.stage(root)['changed'], ())
             self.assertEqual(stage.check(root)['issues'], ())
 
@@ -383,13 +582,15 @@ class StagingBehavior(unittest.TestCase):
                 api=(b"import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';\n"
                      b'function wifi_status() { return null; }\n'),
             )
-            with self.assertRaisesRegex(ValueError, 'unrecognized common api.uc'):
+            with self.assertRaisesRegex(ValueError, 'unknown common api.uc source sha256'):
                 stage.stage(root)
             self.assertFalse((root / stage.HOTSPOT).exists())
 
     def test_failed_multi_file_stage_rolls_back_without_partial_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = make_root(Path(directory), api=api_fixture(), dash=dash_fixture())
+            api = git_blob('devices/common/infoscreen/base/api.uc')
+            dash = git_blob('openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc')
+            root = make_root(Path(directory), api=api, dash=dash)
             original_api = (root / stage.COMMON_API).read_bytes()
             original_dash = (root / stage.E5_DASH).read_bytes()
             real_replace = os.replace
@@ -409,17 +610,23 @@ class StagingBehavior(unittest.TestCase):
                 with self.assertRaises(OSError):
                     stage.stage(root)
             self.assertFalse((root / stage.HOTSPOT).exists())
+            self.assertFalse((root / stage.HOTSPOT_BOARD).exists())
             self.assertEqual((root / stage.COMMON_API).read_bytes(), original_api)
             self.assertEqual((root / stage.E5_DASH).read_bytes(), original_dash)
             self.assertEqual(list(root.rglob('*.hotspot-compat.tmp')), [])
             self.assertEqual(list(root.rglob('*.hotspot-restore.tmp')), [])
             report = stage.stage(root)
-            self.assertEqual(set(report['changed']), {stage.HOTSPOT, stage.COMMON_API})
+            self.assertEqual(
+                set(report['changed']),
+                {stage.HOTSPOT, stage.HOTSPOT_BOARD},
+            )
             self.assertEqual(stage.check(root)['issues'], ())
 
     def test_unique_temps_and_fsync_precede_atomic_replace(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = make_root(Path(directory), api=api_fixture(), dash=dash_fixture())
+            api = git_blob('devices/common/infoscreen/base/api.uc')
+            dash = git_blob('openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc')
+            root = make_root(Path(directory), api=api, dash=dash)
             fixed = root / 'usr/libexec/unisoc-modem/.hotspot.uc.hotspot-compat.tmp'
             fixed.parent.mkdir(parents=True, exist_ok=True)
             fixed.write_bytes(b'preexisting-compatible-name\n')

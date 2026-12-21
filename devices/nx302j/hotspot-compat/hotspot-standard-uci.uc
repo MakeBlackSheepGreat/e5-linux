@@ -1,5 +1,5 @@
 // NX302J standard UCI/netifd hotspot backend.
-// Installed as /usr/libexec/unisoc-modem/hotspot.uc for the UCI/netifd owner.
+// Board-only extensions installed as /usr/libexec/nx302j/hotspot-uci.uc.
 // Presents the upstream config/set contract and the NX302J UFI/LuCI projection
 // on top of the standard wireless.radio0 + wireless.default_radio0 sections.
 

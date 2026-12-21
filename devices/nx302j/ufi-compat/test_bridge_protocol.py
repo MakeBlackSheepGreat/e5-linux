@@ -254,6 +254,10 @@ class BridgeProtocolTests(unittest.TestCase):
     def test_bridge_uses_only_standard_uci_hotspot_module(self):
         text = BRIDGE.read_text(encoding="utf-8")
         self.assertIn(
+            "import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc';",
+            text,
+        )
+        self.assertNotIn(
             "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';",
             text,
         )

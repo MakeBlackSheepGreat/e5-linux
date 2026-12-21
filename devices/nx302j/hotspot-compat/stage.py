@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the NX302J standard UCI/netifd hotspot compatibility layer.
+"""Stage the upstream hotspot owner and NX302J board-only UCI extensions.
 
 The target is an explicit offline OpenWrt root. This program does not call the
 network, adb, ssh, ubus, uci, systemctl, or any device service.
@@ -32,9 +32,11 @@ def _replace_file(source, target):
 
 
 HERE = Path(__file__).resolve().parent
+E5_ROOT = HERE.parents[2]
 PROFILE = 'nx302j'
 PROFILE_MARKER = 'etc/e5/device-profile'
 HOTSPOT = 'usr/libexec/unisoc-modem/hotspot.uc'
+HOTSPOT_BOARD = 'usr/libexec/nx302j/hotspot-uci.uc'
 COMMON_API = 'usr/share/e5-infoscreen/api.uc'
 E5_DASH = 'usr/share/ucode/e5/dash.uc'
 LUCI_WIRELESS = 'www/luci-static/resources/view/network/wireless.js'
@@ -50,11 +52,48 @@ LUCI_MARKER = 'NX302J_HOTSPOT_LUCI_V1'
 LUCI_VIEW_MARKER = 'NX302J_HOTSPOT_LUCI_VIEW_V1'
 RPC_MARKER = 'NX302J_HOTSPOT_RPC_V1'
 
-# LF-normalized upstream hotspot.uc sources pinned by this checkout.
+UPSTREAM_HOTSPOT_SOURCE = (
+    E5_ROOT
+    / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
+)
+UPSTREAM_COMMON_API_SOURCE = (
+    E5_ROOT / 'devices/common/infoscreen/base/api.uc'
+)
+UPSTREAM_E5_DASH_SOURCE = (
+    E5_ROOT
+    / 'openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc'
+)
+
+# Upstream and shared staged LF bytes pinned by this checkout.
 UPSTREAM_HOTSPOT_SHA256 = {
     '8db507751e195a72d3b9fadcba795e925832c15df78e900457e551cdd60d2edf':
         'e5-linux-e12e6b0',
 }
+UPSTREAM_COMMON_API_SHA256 = {
+    'd436c4444b6c421fa8834bf72c90f27ab7ca537e39a1eee7f7d427273541bb45':
+        'e5-linux-e12e6b0 base api.uc',
+    'b0e9b0170c42193d728015766bf266ba69ba06393ad5dbcd2ef58d1db67f5b4e':
+        'devices/common/infoscreen/stage.py staged api.uc',
+    '69d0ec1139f194ad811c76b4cee55d8596a9d52411c11420dad05c11a68381a3':
+        'tools/nx-display/build_native_ui.py staged NX api.uc',
+}
+UPSTREAM_E5_DASH_SHA256 = {
+    '78710ad393829c13ae6cc5e6dd071499a25a1456f782eec341ab756b02f76443':
+        'e5-linux-e12e6b0',
+}
+LEGACY_NX_HOTSPOT_SHA256 = {
+    '7bfe14d07ad7233830b0c9fe52a3285722fcf37fb27c848d3ba76212284ca9e5':
+        'NX302J standard-uci template installed at upstream path',
+}
+LEGACY_PATCHED_COMMON_API_SHA256 = (
+    'c6fc2e2d126c5b3e264cf4fc86be3802bc75d17d694fcb758ce18ab911ae677f'
+)
+LEGACY_PATCHED_STAGED_COMMON_API_SHA256 = (
+    'b43f2b79f120620c0446ce10b2ab78a4cec1b2076bf4795c435815d2301ad0db'
+)
+LEGACY_PATCHED_E5_DASH_SHA256 = (
+    '12053e889936343806741d714d5165eeb6f89f9baf9fbd74d9e44b32752ae037'
+)
 
 UPSTREAM_LUCI_WIRELESS_SHA256 = {
     'ba2be366d1e42afb6c7473a09f0bbb12f0ac22593241c26b3ce8f6dea766828e':
@@ -171,6 +210,10 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _lf_bytes(raw: bytes) -> bytes:
+    return raw.replace(b'\r\n', b'\n')
+
+
 def _decode_lf(raw: bytes, label: str) -> str:
     if not raw or b'\x00' in raw:
         raise ValueError(label + ' is empty or contains NUL bytes')
@@ -192,18 +235,54 @@ def _template_bytes() -> bytes:
     return text.encode('utf-8')
 
 
-def _inspect_hotspot(raw: bytes, template: bytes) -> str:
-    text = _decode_lf(raw, 'installed hotspot.uc')
-    normalized = text.encode('utf-8')
-    if normalized == template:
-        return 'standard-uci'
-    if MARKER in text:
-        raise ValueError('hotspot.uc marker has unknown content')
+def _pinned_lf_source(path: Path, known: dict[str, str], label: str) -> bytes:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('missing upstream ' + label + ' source')
+    normalized = _lf_bytes(path.read_bytes())
     digest = _sha256(normalized)
+    if digest not in known:
+        raise ValueError('unknown upstream ' + label + ' source sha256: ' + digest)
+    return normalized
+
+
+def _upstream_hotspot_bytes() -> bytes:
+    return _pinned_lf_source(
+        UPSTREAM_HOTSPOT_SOURCE,
+        UPSTREAM_HOTSPOT_SHA256,
+        'hotspot.uc',
+    )
+
+
+def _upstream_common_api_bytes() -> bytes:
+    return _pinned_lf_source(
+        UPSTREAM_COMMON_API_SOURCE,
+        UPSTREAM_COMMON_API_SHA256,
+        'common api.uc',
+    )
+
+
+def _upstream_e5_dash_bytes() -> bytes:
+    return _pinned_lf_source(
+        UPSTREAM_E5_DASH_SOURCE,
+        UPSTREAM_E5_DASH_SHA256,
+        'e5 dash.uc',
+    )
+
+
+def _inspect_hotspot(raw: bytes, template: bytes, upstream: bytes) -> str:
+    normalized = _lf_bytes(raw)
+    if normalized == upstream:
+        return 'upstream'
+    if normalized == template:
+        return 'nx-template'
+    digest = _sha256(normalized)
+    if digest in LEGACY_NX_HOTSPOT_SHA256:
+        return 'nx-template'
+    text = _decode_lf(normalized, 'installed hotspot.uc')
+    if MARKER in text or 'NX302J standard UCI/netifd hotspot backend.' in text:
+        raise ValueError('hotspot.uc marker has unknown content')
     if digest in UPSTREAM_HOTSPOT_SHA256:
-        return 'patchable'
-    if LEGACY_MARKER in text:
-        return 'legacy-standalone'
+        return 'upstream'
     raise ValueError('unknown hotspot.uc source sha256: ' + digest)
 
 
@@ -219,27 +298,56 @@ def _replace_block(text: str, old: str, new: str, label: str) -> str:
     return text.replace(old, new, 1)
 
 
-def patch_common_api(raw: bytes) -> bytes:
-    text = _decode_lf(raw, COMMON_API)
-    import_line = "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';"
-    if import_line not in text:
-        raise ValueError('common api.uc does not import the hotspot compatibility module')
+def restore_common_api(raw: bytes) -> tuple[bytes, bool]:
+    normalized = _lf_bytes(raw)
+    digest = _sha256(normalized)
+    if digest in UPSTREAM_COMMON_API_SHA256:
+        return normalized, raw != normalized
+    text = _decode_lf(normalized, COMMON_API)
     if MARKER in text:
         if text.count(API_NEW) != 1 or text.count(MARKER) != 1:
             raise ValueError('common api.uc hotspot marker has unknown content')
-        return text.encode('utf-8')
-    patched = _replace_block(text, API_OLD, API_NEW, 'common api.uc')
-    return patched.encode('utf-8')
+        restored = text.replace(API_NEW, API_OLD, 1).encode('utf-8')
+        if _sha256(restored) not in UPSTREAM_COMMON_API_SHA256:
+            raise ValueError('common api.uc hotspot marker has unknown content')
+        return restored, True
+    raise ValueError('unknown common api.uc source sha256: ' + digest)
+
+
+def _legacy_patched_e5_dash(canonical: bytes) -> bytes:
+    text = canonical.decode('utf-8')
+    if text.count(MARKER) != 0 or text.count(DASH_OLD) != 1:
+        raise ValueError('cannot recognize legacy patched e5 dash.uc')
+    patched = text.replace(DASH_OLD, DASH_NEW, 1).encode('utf-8')
+    if _sha256(patched) != LEGACY_PATCHED_E5_DASH_SHA256:
+        raise ValueError('legacy patched e5 dash.uc hash mismatch')
+    return patched
+
+
+def restore_e5_dash(raw: bytes) -> tuple[bytes, bool]:
+    canonical = _upstream_e5_dash_bytes()
+    normalized = _lf_bytes(raw)
+    if normalized == canonical:
+        return canonical, raw != canonical
+    digest = _sha256(normalized)
+    if digest == LEGACY_PATCHED_E5_DASH_SHA256:
+        if normalized != _legacy_patched_e5_dash(canonical):
+            raise ValueError('e5 dash.uc hotspot marker has unknown content')
+        return canonical, True
+    text = _decode_lf(normalized, E5_DASH)
+    if MARKER in text:
+        raise ValueError('e5 dash.uc hotspot marker has unknown content')
+    raise ValueError('unknown e5 dash.uc source sha256: ' + digest)
+
+
+def patch_common_api(raw: bytes) -> bytes:
+    """Compatibility wrapper: restore the upstream file without patching it."""
+    return restore_common_api(raw)[0]
 
 
 def patch_e5_dash(raw: bytes) -> bytes:
-    text = _decode_lf(raw, E5_DASH)
-    import_line = "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';"
-    if import_line not in text:
-        raise ValueError('e5 dash.uc does not import the hotspot compatibility module')
-    # e12e6b0 already reads network.wireless status and passes it into
-    # wifi_status. Keep the upstream file byte-identical.
-    return text.encode('utf-8')
+    """Compatibility wrapper: restore the upstream file without patching it."""
+    return restore_e5_dash(raw)[0]
 
 
 def patch_luci_wireless(raw: bytes) -> bytes:
@@ -344,12 +452,17 @@ def files(
     luci_acl: bytes | None = None,
 ) -> dict[str, tuple[bytes, int]]:
     outputs: dict[str, tuple[bytes, int]] = {
-        HOTSPOT: (_template_bytes(), 0o644),
+        HOTSPOT: (_upstream_hotspot_bytes(), 0o644),
+        HOTSPOT_BOARD: (_template_bytes(), 0o644),
     }
     if api is not None:
-        outputs[COMMON_API] = (patch_common_api(api), 0o644)
+        restored, needs_write = restore_common_api(api)
+        if needs_write:
+            outputs[COMMON_API] = (restored, 0o644)
     if dash is not None:
-        outputs[E5_DASH] = (patch_e5_dash(dash), 0o644)
+        restored, needs_write = restore_e5_dash(dash)
+        if needs_write:
+            outputs[E5_DASH] = (restored, 0o644)
     luci_inputs = (luci_wireless, luci_menu, luci_acl)
     if any(value is not None for value in luci_inputs):
         if not all(value is not None for value in luci_inputs):
@@ -433,11 +546,12 @@ def _optional_input(root: Path, name: str) -> bytes | None:
 
 def _expected_files(root: Path) -> dict[str, tuple[bytes, int]]:
     template = _template_bytes()
+    upstream = _upstream_hotspot_bytes()
     hotspot = _check_components(root, HOTSPOT, output=False)
     if hotspot.exists():
         if not hotspot.is_file():
             raise ValueError('Offline-root input is not a file: ' + HOTSPOT)
-        _inspect_hotspot(hotspot.read_bytes(), template)
+        _inspect_hotspot(hotspot.read_bytes(), template, upstream)
     wireless = _optional_input(root, LUCI_WIRELESS)
     if wireless is None:
         return files(

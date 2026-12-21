@@ -6,7 +6,7 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';
+import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc';
 
 const SCHEMA = 'nx302j-ufi-device-v1';
 const MAX_SOURCE_BYTES = 262144;

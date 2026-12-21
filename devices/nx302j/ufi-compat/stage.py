@@ -73,10 +73,10 @@ REQUIRED_UPSTREAM_SHA256 = {
     UIFIELDS: "bccd6a302bfd27725fac6aef5a1b489d452a17c406390df057fef15e3f11aa15",
 }
 TEMPLATE_SHA256 = {
-    "nx-ufi-bridge.uc": "51e9e984a05567a360fdab5cc125497fa17d8abdfdbf9ef074dd857c4e6a7da7",
-    "nx_ufi.py": "dd0cfc3bef3a8a042354010ff996f010ea187a653bbf2a64c79bbbd4e708c12e",
+    "nx-ufi-bridge.uc": "f44f513cd3eeef0d172a47745450354fab545d62a764813630827ced8acf7f4e",
+    "nx_ufi.py": "ac77a6385f61c9aabc192967a9f024b6d40881230fa731cf9484334d46c51c95",
     "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
-    "ufi-device.uc": "93099a5c0e5a2a09b0b0b646f5c01136bdf63f99afd75f028125f36e6a46a930",
+    "ufi-device.uc": "98ed4cd70d2f49dc26838a66c94c7248006f2f4b35e0007557c7a2b5e41e42b5",
     "nx_ufi_device.py": "cdb2e0659b6440545eb4031b629267fbe6b200bd5ee91054b99cfcb5591dfe69",
 }
 

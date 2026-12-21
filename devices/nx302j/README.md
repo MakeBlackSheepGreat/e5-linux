@@ -105,6 +105,13 @@ NX302J 板级仍保留的必要适配仅有：`overlay/e5-sms-receive` 的空卡
 策略与启动门控、`nv-compat/` 的只读 NV 安全边界、`boot-compat/` 的 Linux A
 有界试启动与 Android B 回退，以及屏幕、触摸、PWM 背光和 UFI 设备聚合器。
 
+热点与信息屏边界按上游所有者拆分：`/usr/libexec/unisoc-modem/hotspot.uc`
+保持 `e5-linux@e12e6b0` 的 23 行 `config/set` 原字节，上游 `dash.uc` 与
+`/usr/share/e5-infoscreen/api.uc` 不再由热点 staging 改写；NX302J 的
+`snapshot`、`update`、`ufi_fields`、`ufi_action`、`runtime`、`status` 和
+`sleep` 扩展位于独立板级模块 `/usr/libexec/nx302j/hotspot-uci.uc`。旧
+`/opt/nx-e5/nx-hotspot.uc` 已无活动消费者，不作为新运行路径依赖。
+
 ## SELinux 能力对齐
 
 2026-12-18 审计确认：`candidate13` 与 `candidate14` 的完整配置相同，均未编译 SELinux、AUDIT、SECURITYFS 或 SECURITY_NETWORK，`CONFIG_LSM` 也不含 `selinux`。USB NCM SSH 只读复核时设备正在运行 NX302J Linux c13，`boot_id=a809bbfa-1843-4c2f-b964-a0dc7219577d`，运行配置与 candidate13/14 相同；`/sys/fs/selinux`、SELinux 用户态和策略均不存在。

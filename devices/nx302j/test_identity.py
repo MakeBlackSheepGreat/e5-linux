@@ -28,6 +28,7 @@ UFI_DEVICE_FILES = (
     Path('usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py'),
 )
 HOTSPOT = Path('usr/libexec/unisoc-modem/hotspot.uc')
+HOTSPOT_BOARD = Path('usr/libexec/nx302j/hotspot-uci.uc')
 AURORA_BASELINE = (
     ('main.css', 'www/luci-static/aurora/main.css'),
     ('header.ut', 'usr/share/ucode/luci/template/themes/aurora/header.ut'),
@@ -1091,6 +1092,17 @@ class Identity(unittest.TestCase):
             self.assertTrue((root / UFI_BRIDGE).is_file())
             self.assertTrue((root / UFI_ADAPTER).is_file())
             self.assertTrue((root / UFI_UI_COMPAT).is_file())
+            self.assertTrue((root / HOTSPOT_BOARD).is_file())
+            self.assertEqual(
+                (root / HOTSPOT).read_bytes(),
+                (
+                    TOP
+                    / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
+                ).read_bytes().replace(b'\r\n', b'\n'),
+            )
+            api = (root / 'usr/share/e5-infoscreen/api.uc').read_bytes()
+            self.assertNotIn(b'NX302J_STANDARD_UCI_HOTSPOT_V1', api)
+            self.assertNotIn(b'hotspot.runtime()', api)
             for relative in UFI_DEVICE_FILES:
                 self.assertTrue((root / relative).is_file(), relative)
             self.assertEqual(
@@ -1129,6 +1141,14 @@ class Identity(unittest.TestCase):
             self.assertIn('usr/libexec/unisoc-modem/hotspot.uc',
                           report['ufi_overlay']['transaction_changed'])
             self.assertTrue((root / HOTSPOT).is_file())
+            self.assertTrue((root / HOTSPOT_BOARD).is_file())
+            self.assertEqual(
+                (root / HOTSPOT).read_bytes(),
+                (
+                    TOP
+                    / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
+                ).read_bytes().replace(b'\r\n', b'\n'),
+            )
             self.assertFalse((root / UFI_BRIDGE).exists())
             self.assertFalse((root / UFI_ADAPTER).exists())
 

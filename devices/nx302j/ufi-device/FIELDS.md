@@ -22,7 +22,7 @@ Linux 端口的单机默认实现均存在差异，以下逐项记录。
 | `partial` | boolean | 任一来源、合同或子采集失败时为 `true`。 |
 | `device` | object | 本机设备信息。 |
 | `usb` | object | USB 角色与能力状态。 |
-| `hotspot` | object | 标准 UCI `hotspot.uc` 的脱敏发现状态。 |
+| `hotspot` | object | 板级标准 UCI `hotspot-uci.uc` 的脱敏发现状态，合同字段 `source` 固定为 `hotspot.uc`。 |
 | `charge` | object | 充电与限充状态。 |
 | `boot` | object | 启动目标与约束。 |
 | `selinux` | object | SELinux 状态。 |
@@ -175,9 +175,9 @@ Linux 端口的单机默认实现均存在差异，以下逐项记录。
 
 | 字段 | 类型 | 规则 |
 |---|---|---|
-| `ok` / `source_ok` | boolean | 标准 UCI `hotspot.uc` 快照通过读取和字段校验时为真。 |
+| `ok` / `source_ok` | boolean | 板级 `hotspot-uci.uc` 标准 UCI 快照通过读取和字段校验时为真。 |
 | `source` | string | 固定 `hotspot.uc`。 |
-| `available` / `configured` | boolean | 来自 `hotspot.uc` 的标准 UCI 快照；不可读时为假。 |
+| `available` / `configured` | boolean | 来自板级模块的标准 UCI 快照；不可读时为假。 |
 | `enabled` / `up` | boolean | 来自标准快照且必须一致；失败时均为假。 |
 | `iface` / `radio` | string | 固定 `default_radio0` / `radio0`。 |
 | `owner` | string | 固定 `hostapd.wlan0`。 |
@@ -195,10 +195,12 @@ Linux 端口的单机默认实现均存在差异，以下逐项记录。
 | `client_count` | integer 或 null | 去重后的 Wi-Fi 客户端数量；`clients_known=false` 时为 `null`。 |
 | `error` / `detail` | string | 稳定错误码或所有者错误详情，均受长度与控制字符约束。失败时 `error` 非空。 |
 
-聚合器固定导入 `/usr/libexec/unisoc-modem/hotspot.uc` 并调用
-`hotspot.snapshot(cursor())`。该模块由 `hotspot-compat/hotspot-standard-uci.uc`
-安装，读取标准 `wireless` UCI 与 `network.wireless` 运行时状态。聚合器只使用
-快照字段，不输出客户端 MAC 列表或密码，也不调用任何热点写入接口。
+聚合器固定导入 `/usr/libexec/nx302j/hotspot-uci.uc` 并调用
+`hotspot.snapshot(cursor())`。该板级模块由 `hotspot-compat/stage.py` 从
+`hotspot-standard-uci.uc` 安装，读取标准 `wireless` UCI 与
+`network.wireless` 运行时状态。上游 `/usr/libexec/unisoc-modem/hotspot.uc`
+保持 `e5-linux@e12e6b0` 原字节，只导出 `config/set`。聚合器只使用快照字段，
+不输出客户端 MAC 列表或密码，也不调用任何热点写入接口。
 
 标准快照包含以下已消费字段：
 
@@ -365,4 +367,4 @@ Android 原件额外输出的 `billing_cycle_data`、`billing_cycle_start`、`bi
 
 聚合器不读取热点 PSK，因此完整的 `queryAccessPointInfo` 仍依赖 `ufi-compat` 的热点适配层。Android 切换只读取 `nxboot.status`，不提供写动作，也不调度重启。USB host 切换涉及 Type-C 重新协商和管理通道中断，不在本候选的只读路径中执行。
 
-以上差异表基于仓库当前源码和 2026-12-18 实机只读证据核对。部署前仍须在目标环境验证真实 ubus ACL、ucode 版本支持的 `fs.glob`、标准 `hotspot.uc` 导入与 pipe 行为、sysfs 实际布局和 UFI Panel 客户端请求字段。
+以上差异表基于仓库当前源码和 2026-12-18 实机只读证据核对。部署前仍须在目标环境验证真实 ubus ACL、ucode 版本支持的 `fs.glob`、板级 `hotspot-uci.uc` 导入与 pipe 行为、sysfs 实际布局和 UFI Panel 客户端请求字段。

@@ -217,11 +217,15 @@ Application.dispatch()
 ui_compat.get_cmd()
 nx_ufi.hotspot_fields()
 /usr/libexec/nx302j/ufi-hotspot.uc
-/usr/libexec/unisoc-modem/hotspot.uc ufi_fields(cursor())
+/usr/libexec/nx302j/hotspot-uci.uc ufi_fields(cursor())
   -> wireless.radio0 / wireless.default_radio0
   -> network.wireless status
 ```
 
+`/usr/libexec/unisoc-modem/hotspot.uc` 保持上游 `e12e6b0` 的 23 行原字节，只导出
+`config/set`。NX302J 的 `snapshot`、`update`、`ufi_fields`、`ufi_action`、
+`runtime`、`status`、`sleep_status` 和 `sleep_set` 位于独立板级模块
+`/usr/libexec/nx302j/hotspot-uci.uc`。
 `hotspot.ufi_fields()` 只在标准快照声明 `secured === true` 时读取受保护密钥。
 `WiFiModuleSwitch` 与 `AccessPointSwitchStatus` 都以标准 UCI 运行时的 `up`
 为准。
@@ -303,8 +307,9 @@ python -B -X utf8 `
 hostapd 关闭状态、SSID 修改、密码修改、密码脱敏，以及只读设备路由的认证边界、
 聚合器投影、SELinux 公开白名单和失败脱敏。热点所有者由本目录
 `ucode_harness.cjs` 模拟，设备聚合器由 `ufi-device/ucode_harness.cjs` 运行
-已安装的 `ufi-device.uc`。热点模块由 `ucode_harness.cjs` 模拟标准 UCI
-`hotspot.uc` 的 `ufi_fields` 与 `ufi_action`。输出固定为 `hardware_verified=false`。
+已安装的 `ufi-device.uc`。热点模块由 `ucode_harness.cjs` 模拟板级
+`/usr/libexec/nx302j/hotspot-uci.uc` 的 `ufi_fields` 与 `ufi_action`。输出固定为
+`hardware_verified=false`。
 
 `test_protocol_runtime.py` 会再次执行上述 CLI 入口，并在独立临时根中直接核验
 配置、procd 启动命令、HTTP 401/200/500 语义以及导入后不留下 `__pycache__` 或
@@ -337,6 +342,8 @@ hotspot-compat/stage_ufi.py
 父级调用的 `hotspot-compat/stage_ufi.py` 会把 `stage`、`check`、`main` 与
 `_pinned_baseline` 转交给本目录的 `ufi-compat/stage.py`。因此父级规划根中安装的
 是 `nx_ufi.py`、`nx-ufi-bridge.uc`、只读设备聚合器与统一 `ui_compat.py` 补丁。
+`hotspot-compat/stage.py` 同时安装上游 `hotspot.uc` 原字节与板级
+`/usr/libexec/nx302j/hotspot-uci.uc`，并停止改写上游 `api.uc` / `dash.uc`。
 
 三个写入器都在目标目录使用唯一临时文件，写满后 `fsync` 文件，替换或删除后同步
 父目录；提交失败会恢复原文件与旧标记状态。固定路径的临时文件和备份文件不再使用，

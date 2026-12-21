@@ -9,7 +9,7 @@
 | `ufi-device.uc` | 规范实现。只读采集并校验状态，输出单一 `nx302j-ufi-device-v1` 快照。 |
 | `nx_ufi_device.py` | Python 兼容桥接器。固定启动 `/usr/bin/ucode /usr/libexec/nx302j/ufi-device.uc`，限制超时与输出大小，并验证完整输出合同。 |
 | `test_ufi_device.py` | 离线聚合、错误降级和适配器合同测试。 |
-| `ucode_harness.cjs` | Node.js 状态桩，模拟只读 ubus、sysfs 和标准 UCI `hotspot.uc`。 |
+| `ucode_harness.cjs` | Node.js 状态桩，模拟只读 ubus、sysfs 和板级 `hotspot-uci.uc` 快照。 |
 | `FIELDS.md` | 字段定义、降级规则及与 UFI 上游实现的差异。 |
 
 ## 状态来源
@@ -18,13 +18,15 @@
 |---|---|
 | 充电 | `ubus -t 4 call e5-charge get '{}'`，不保留旧 RPC 来源别名 |
 | USB | `/usr/libexec/unisoc-modem/device-usb get` |
-| 热点发现 | `import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc'`，调用 `hotspot.snapshot(cursor())` |
+| 热点发现 | `import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc'`，调用 `hotspot.snapshot(cursor())` |
 | 启动 | `ubus -t 4 call nxboot status '{}'` |
 | SELinux / 存储 / CPU / 温度 | sysfs、`/proc` 与只读 `df -Pk` |
 
-热点模块由 `hotspot-compat/hotspot-standard-uci.uc` 安装为标准 UCI/netifd
-后端。聚合器只读取脱敏快照，不读取 Wi-Fi 密钥，不输出客户端 MAC 列表，也不
-调用热点写入接口。
+板级模块由 `hotspot-compat/hotspot-standard-uci.uc` 安装为
+`/usr/libexec/nx302j/hotspot-uci.uc`，提供标准 UCI/netifd 扩展。上游
+`/usr/libexec/unisoc-modem/hotspot.uc` 保持 `e5-linux@e12e6b0` 原字节，只包含
+`config/set`。聚合器只读取脱敏快照，不读取 Wi-Fi 密钥，不输出客户端 MAC 列表，
+也不调用热点写入接口。
 
 ## 快照合同
 
@@ -33,7 +35,7 @@
 - `sources` 固定包含 `e5-charge`、`device-usb`、`nx-boot`、`hotspot-owner`、
   `selinux`、`storage` 和 `device`，不接受额外旧来源键。
 - `charge.source` 只允许 `e5-charge`、`unavailable`。
-- `hotspot.source` 固定 `hotspot.uc`，`iface=default_radio0`、`radio=radio0`、
+- `hotspot.source` 字段合同固定 `hotspot.uc`，`iface=default_radio0`、`radio=radio0`、
   `owner=hostapd.wlan0`、`manager=netifd`。
 - `ufi.fields.WiFiModuleSwitch` 与 `hotspot.up` 保持一致。
 - 单个来源失败时保持只读 JSON 输出，`ok:false`、`partial:true`，并在 `errors`

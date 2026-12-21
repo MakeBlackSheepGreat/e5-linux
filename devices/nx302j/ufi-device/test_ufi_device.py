@@ -508,6 +508,10 @@ class AggregatorTests(unittest.TestCase):
         self.assertEqual(len(trace["cursorCalls"]), 1)
         source = UCODE_SOURCE.read_text(encoding="utf-8")
         self.assertIn(
+            "import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc';",
+            source,
+        )
+        self.assertNotIn(
             "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';",
             source,
         )
