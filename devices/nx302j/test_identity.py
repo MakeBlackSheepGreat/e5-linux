@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import stat
@@ -49,6 +50,38 @@ UPSTREAM_BOOT_FILES = {
         '2a186dc683a0e164573c2590546062de60b901ac4044ff35166637eb9a16a6b0'
     ),
 }
+UPSTREAM_UCI_DEFAULTS = {
+    'etc/uci-defaults/92-e5-default-boot': (
+        'openwrt/overlay/etc/uci-defaults/92-e5-default-boot',
+        0o755,
+        '8a6d1228a3ebe470957a185eba9cf08d62df50057782bbc5127100343632e125',
+    ),
+    'etc/uci-defaults/95-disable-ap-uapsd': (
+        'openwrt/overlay/etc/uci-defaults/95-disable-ap-uapsd',
+        0o755,
+        'ef75f65b0482373f64d8d34e7067f6bc9d9ed8c76b5508cce9866860ef775ed4',
+    ),
+    'etc/uci-defaults/95-e5-sms-forward': (
+        'openwrt/overlay/etc/uci-defaults/95-e5-sms-forward',
+        0o755,
+        '36c77d87d0e492884eb74a4e7f06066da52c90c1986ea9622c0dd97707ebb9ee',
+    ),
+    'etc/uci-defaults/96-e5-usb-ipv4': (
+        'openwrt/overlay/etc/uci-defaults/96-e5-usb-ipv4',
+        0o755,
+        '2c68b85139552620c3a582f6af651b1c074963d31db6631be4a90189eba22754',
+    ),
+    'etc/uci-defaults/98-e5-lan-address': (
+        'openwrt/overlay/etc/uci-defaults/98-e5-lan-address',
+        0o644,
+        '603f816bc755f2571570a0c004190e45c8e676624a5cbf18a2aed3b12144bf39',
+    ),
+}
+UNSAFE_UPSTREAM_DEFAULTS = (
+    'etc/uci-defaults/90-e5',
+    'etc/uci-defaults/91-e5-wireless',
+    'etc/uci-defaults/93-e5-luci',
+)
 
 
 def load_stage():
@@ -250,6 +283,8 @@ class Identity(unittest.TestCase):
                 for target, source in (
                     ('etc/init.d/e5-board-identity',
                      'openwrt/overlay/etc/init.d/e5-board-identity'),
+                    ('etc/uci-defaults/90-e5-nx302j-network',
+                     'openwrt/overlay/etc/uci-defaults/90-e5-nx302j-network'),
                     ('etc/uci-defaults/97-e5-hostname',
                      'openwrt/overlay/etc/uci-defaults/97-e5-hostname'),
                     ('etc/uci-defaults/98-e5-nx302j-wireless',
@@ -333,6 +368,8 @@ class Identity(unittest.TestCase):
                 (root / 'etc/e5/device-hostname').read_text(encoding='utf-8'),
                 'Xiaoniu\n')
             self.assertTrue((root / 'etc/init.d/e5-board-identity').is_file())
+            self.assertTrue(
+                (root / 'etc/uci-defaults/90-e5-nx302j-network').is_file())
             self.assertTrue((root / 'etc/uci-defaults/97-e5-hostname').is_file())
             self.assertEqual(
                 os.readlink(root / 'etc/rc.d/S11e5-board-identity'),
@@ -380,6 +417,12 @@ class Identity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             prepare_full_stage_root(root)
+            for relative in UNSAFE_UPSTREAM_DEFAULTS:
+                put(
+                    root,
+                    relative,
+                    (TOP / 'openwrt/overlay' / relative).read_bytes(),
+                )
             session = 'usr/libexec/e5-infoscreen/session'
             rc_dir = root / 'etc/rc.d'
             rc_dir.mkdir(parents=True, exist_ok=True)
@@ -531,6 +574,13 @@ class Identity(unittest.TestCase):
             )
             self.assertNotIn('[ ! -e "$GUARD" ]', ready_text)
             self.assertIn('pidof dropbear', ready_text)
+            self.assertIn(
+                'ip -4 -o addr show dev br-lan scope global',
+                ready_text,
+            )
+            self.assertIn('/sys/class/net/br-lan/brif/usb0', ready_text)
+            self.assertIn('/sys/class/net/usb0/master', ready_text)
+            self.assertIn('br-lan|*/br-lan', ready_text)
             self.assertNotIn('reboot', ready_text)
             ready_link = root / 'etc/rc.d/S99nx-boot-ready'
             self.assertTrue(ready_link.is_symlink())
@@ -551,6 +601,80 @@ class Identity(unittest.TestCase):
                 'usr/libexec/e5-sms-receive', 'usr/libexec/e5-sms-send',
             ):
                 self.assertTrue((root / relative).is_file(), relative)
+            for relative in UNSAFE_UPSTREAM_DEFAULTS:
+                self.assertFalse(os.path.lexists(root / relative), relative)
+            module_upstream = module['UPSTREAM_E5_FILES']
+            for relative, (source, mode, digest) in (
+                UPSTREAM_UCI_DEFAULTS.items()
+            ):
+                self.assertIn(relative, module_upstream)
+                expected = (TOP / source).read_bytes().replace(b'\r\n', b'\n')
+                self.assertEqual(
+                    hashlib.sha256(expected).hexdigest(), digest, relative
+                )
+                actual = root / relative
+                self.assertEqual(actual.read_bytes(), expected, relative)
+                self.assertEqual(module_upstream[relative][1], mode, relative)
+                if os.name != 'nt':
+                    self.assertEqual(
+                        stat.S_IMODE(actual.stat().st_mode), mode, relative
+                    )
+            hotplug_target = 'etc/hotplug.d/iface/10-e5-usb0'
+            hotplug_source = (
+                'devices/nx302j/overlay/etc/hotplug.d/iface/10-e5-usb0'
+            )
+            self.assertEqual(
+                module_upstream[hotplug_target][0],
+                hotplug_source,
+            )
+            self.assertEqual(
+                module_upstream[hotplug_target][1],
+                0o644,
+            )
+            upstream_hotplug = (
+                TOP / 'openwrt/overlay/etc/hotplug.d/iface/10-e5-usb0'
+            ).read_bytes().replace(b'\r\n', b'\n')
+            anchor = b'/proc/sys/net/ipv6/conf/usb0/disable_ipv6\n'
+            expected_hotplug = upstream_hotplug.replace(
+                anchor,
+                anchor + b'ip link set dev usb0 up\n',
+                1,
+            )
+            actual_hotplug = (root / hotplug_target).read_bytes()
+            self.assertEqual(actual_hotplug, expected_hotplug)
+            if os.name != 'nt':
+                self.assertEqual(
+                    stat.S_IMODE((root / hotplug_target).stat().st_mode),
+                    0o644,
+                )
+            hotplug_text = actual_hotplug.decode('utf-8')
+            self.assertIn(
+                'echo 1 > /proc/sys/net/ipv6/conf/usb0/disable_ipv6\n'
+                'ip link set dev usb0 up\n'
+                '[ -e /sys/class/net/br-lan/brif/usb0 ] || '
+                'ip link set usb0 master br-lan\n',
+                hotplug_text,
+            )
+            code = '\n'.join(
+                line for line in hotplug_text.splitlines()
+                if not line.lstrip().startswith('#')
+            )
+            self.assertIsNone(
+                re.search(
+                    r'\bip\s+link\s+set\s+(?:dev\s+)?usb0\s+down\b',
+                    code,
+                )
+            )
+            self.assertEqual(code.count('ip link set dev usb0 up'), 1)
+            self.assertLess(
+                code.index('ip link set dev usb0 up'),
+                code.index('ip link set usb0 master br-lan'),
+            )
+            self.assertNotIn('etc/uci-defaults/90-e5', module_upstream)
+            self.assertNotIn('etc/uci-defaults/93-e5-luci', module_upstream)
+            self.assertNotIn(
+                'etc/uci-defaults/94-e5-bluetooth', module_upstream
+            )
             self.assertTrue((root / 'opt/e5/e5-next-boot').is_symlink())
             self.assertEqual(
                 Path(os.readlink(root / 'opt/e5/e5-next-boot')).as_posix(),

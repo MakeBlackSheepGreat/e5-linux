@@ -58,7 +58,7 @@ Linux A 的 `successful` 位始终保持为 0。历史 `9e/9f` 记录可以只�
 | `--rearm` | `e5-next-boot --rearm`、`nx-boot-ready` | 仅在默认意图为 OpenWrt 且 health-ok 或独立 SSH 管理通道成立后重新写入 Linux A 记录；不设置成功位 |
 | `S99e5-boot-ok` | 上游 `e5-boot-ok` | 仅解析 `misc`、校验 helper 状态并启动一次性 auto-default 实例；不在 S99 调用 `--rearm` |
 | `--auto-default` | 上游 `unisoc-boot-default`、`unisoc/boot-default.uc` | 原样复用 e12e6b0 的 60 秒截止定时器与提升逻辑，不使用 NX 私有实现 |
-| `S99nx-boot-ready` | `stage.py` 的 `BOOT_READY_PROGRAM` | 无 `/run/.trial-guard/run` 时也等待当前 boot_id 的 `health-ok` 或独立管理通道，成立后才写 `/run/stay`、终止旧守卫并调用 `/opt/e5/e5-next-boot --rearm` |
+| `S99nx-boot-ready` | `stage.py` 的 `BOOT_READY_PROGRAM` | 无 `/run/.trial-guard/run` 时也等待当前 boot_id 的 `health-ok`，或等待 `usb0` up、`usb0` 属于 `br-lan`、`br-lan` 有 global IPv4、`dropbear` 运行四项同时成立；成立后才写 `/run/stay`、终止旧守卫并调用 `/opt/e5/e5-next-boot --rearm` |
 | 事务、锁、备份与回读 | `e5-next-boot`、`boot/tests/boot-slot-roles.py`、上游启动合同测试 | 使用同一把 `flock` 锁，保存旧意图和旧页，目标目录内 `mktemp`、写入、`fsync`、原子 rename；同步失败不继续提交，失败时恢复旧页和旧意图 |
 | 只读策略交叉校验 | `tools/nx-display/nxbootpolicy.py` | `2f/1e` 通过 `trial_ready`，`1e/9f` 通过 `android_template_ready`，历史 `9e/9f` 产生 A 成功位警告 |
 
@@ -86,7 +86,7 @@ Linux A 的 `successful` 位始终保持为 0。历史 `9e/9f` 记录可以只�
 2. S99 服务先通过 E5 存储解析器定位 `misc`，并把目标写入 `/run/e5linux/misc-dev` 后导出给 helper。缺少 `/usr/lib/e5/storage.sh` 或存储解析结果时服务失败关闭，不借用旧运行态路径。
 3. 服务先用 `status --json` 验证控制块。未知记录或角色冲突不会进入写入路径。
 4. `e5-boot-ok` 以 procd 一次性实例启动 `/usr/bin/ucode /usr/libexec/unisoc-boot-default /opt/e5/e5-next-boot /etc/e5linux/default-boot`。正常 OpenWrt 满上游 60 秒截止时间后，`--auto-default` 可把显式的 Android 或空意图提升为 OpenWrt，并沿用同一事务。
-5. `e5-boot-ok` 不在 S99 提前执行 `--rearm`。独立的 `nx-boot-ready`（`S99nx-boot-ready`）等待当前 boot_id 的 `/run/.trial-guard/health-ok`，或等待 `usb0` 与 `dropbear` 同时在线；即使不存在旧 `/run/.trial-guard/run` 也执行同一健康等待。条件成立后才创建 `/run/stay`、终止旧 c13 守卫并通过 `/opt/e5/e5-next-boot --rearm` 重新武装 Linux A。
+5. `e5-boot-ok` 不在 S99 提前执行 `--rearm`。独立的 `nx-boot-ready`（`S99nx-boot-ready`）等待当前 boot_id 的 `/run/.trial-guard/health-ok`，或等待独立管理通道四项条件同时成立：`/sys/class/net/usb0/operstate` 为 `up`；`/sys/class/net/br-lan/brif/usb0` 存在或 `/sys/class/net/usb0/master` 指向 `br-lan`；`ip -4 -o addr show dev br-lan scope global` 非空；`pidof dropbear` 成功。即使不存在旧 `/run/.trial-guard/run` 也执行同一健康等待。条件成立后才创建 `/run/stay`、终止旧 c13 守卫并通过 `/opt/e5/e5-next-boot --rearm` 重新武装 Linux A。
 6. `--rearm` 只在持久意图为 OpenWrt 且当前不是 `e5.openwrt=` 试运行镜像时把本次消耗后的 A 记录恢复到 `2f/1e`。A 的 `successful` 仍为 0；失败时 LK 可耗尽 A 的 tries 并回到 Android B。
    - `e5.openwrt=` 试运行镜像的 `--rearm` 返回 `changed:false, reason:"trial_image"`，不清除一次性标记，也不补充 A 槽 tries。
    - boot-compat 自身不创建健康标记也不负责重启；`nx-boot-ready` 仅在健康成立后才写入 `/run/stay`，并在之后清理旧 180 秒守卫。
@@ -177,7 +177,7 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 | `www/luci-static/resources/view/nxboot/switch.js` | `0644` | `7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353` |
 | `etc/rc.d/S99e5-boot-ok` | 相对链接 | `../init.d/e5-boot-ok` |
 
-`e5-boot-ok` 只负责启动上游一次性自动默认提升，不在 S99 提前重新武装；单独的 `nx-boot-ready`（`S99nx-boot-ready`）在屏幕健康或独立 SSH 管理通道成立后才写入 `/run/stay`、取消旧 c13 180 秒定时器并调用规范入口 `/opt/e5/e5-next-boot --rearm`。两者都不标记 Linux A 成功，也不自动重启。
+`e5-boot-ok` 只负责启动上游一次性自动默认提升，不在 S99 提前重新武装；单独的 `nx-boot-ready`（`S99nx-boot-ready`）在当前 boot_id 的屏幕健康标记，或 `usb0` up、`usb0` 属于 `br-lan`、`br-lan` 有 global IPv4、`dropbear` 运行四项同时成立后，才写入 `/run/stay`、取消旧 c13 180 秒定时器并调用规范入口 `/opt/e5/e5-next-boot --rearm`。两者都不标记 Linux A 成功，也不自动重启。
 
 离线部署步骤需要单独授权后执行。先备份将被替换的现有文件并记录设备侧 SHA256，再只读确认 GPT、`misc` 首 4096 字节页、默认控制块、Android B 和当前 boot ID。文件核对通过后安装上表条目，重载 rpcd，并让 LuCI/uhttpd 重新读取菜单、ACL 和静态视图。部署过程不得修改 `/run/stay`、`/run/.trial-guard/*`、`boot_b`、Linux A 成功位或槽位属性，也不得自动重启。
 

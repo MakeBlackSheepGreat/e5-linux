@@ -182,6 +182,24 @@ UPSTREAM_E5_FILES = {
         0o755, None),
     'etc/hotplug.d/iface/90-e5-ttyd': (
         'openwrt/overlay/etc/hotplug.d/iface/90-e5-ttyd', 0o755, None),
+    'etc/hotplug.d/iface/10-e5-usb0': (
+        'devices/nx302j/overlay/etc/hotplug.d/iface/10-e5-usb0',
+        0o644, None),
+    'etc/uci-defaults/92-e5-default-boot': (
+        'openwrt/overlay/etc/uci-defaults/92-e5-default-boot',
+        0o755, None),
+    'etc/uci-defaults/95-disable-ap-uapsd': (
+        'openwrt/overlay/etc/uci-defaults/95-disable-ap-uapsd',
+        0o755, None),
+    'etc/uci-defaults/95-e5-sms-forward': (
+        'openwrt/overlay/etc/uci-defaults/95-e5-sms-forward',
+        0o755, None),
+    'etc/uci-defaults/96-e5-usb-ipv4': (
+        'openwrt/overlay/etc/uci-defaults/96-e5-usb-ipv4',
+        0o755, None),
+    'etc/uci-defaults/98-e5-lan-address': (
+        'openwrt/overlay/etc/uci-defaults/98-e5-lan-address',
+        0o644, None),
     'usr/sbin/e5-sim': (
         'openwrt/overlay/usr/sbin/e5-sim', 0o755, None),
     'usr/libexec/e5-luci-revision': (
@@ -318,12 +336,28 @@ IDENTITY_HOSTNAME = 'Xiaoniu'
 LEGACY_HOSTNAMES = {'openwrt', 'm300', 'u30air', 'nx302j'}
 IDENTITY_HOOKS = (
     ('etc/init.d/e5-board-identity', 'openwrt/overlay/etc/init.d/e5-board-identity'),
+    (
+        'etc/uci-defaults/90-e5-nx302j-network',
+        'openwrt/overlay/etc/uci-defaults/90-e5-nx302j-network',
+    ),
     ('etc/uci-defaults/97-e5-hostname', 'openwrt/overlay/etc/uci-defaults/97-e5-hostname'),
     (
         'etc/uci-defaults/98-e5-nx302j-wireless',
         'openwrt/overlay/etc/uci-defaults/98-e5-nx302j-wireless',
     ),
 )
+
+UNSAFE_UPSTREAM_DEFAULTS = {
+    'etc/uci-defaults/90-e5': (
+        '8af7e8c7206cc135333c5c324b617a031212ab0fb0e01ccb3c54dc4785d8cf1b'
+    ),
+    'etc/uci-defaults/91-e5-wireless': (
+        '1b404a6ae378e45f3f69c21d8fe8c43ab1f6c83f952d8e273c740e21a46612c0'
+    ),
+    'etc/uci-defaults/93-e5-luci': (
+        'ba4e2a70f9e26ba0fca07ae486d498d1e214c43bcd1430510612736974462f9c'
+    ),
+}
 
 BOOT_COMPAT_FILES = {
     'usr/libexec/nx-boot-compat/nx-next-boot': (
@@ -398,8 +432,17 @@ while [ "$i" -lt 75 ]; do
         ready=1
     fi
     if [ "$(cat /sys/class/net/usb0/operstate 2>/dev/null)" = up ] &&
+       [ -n "$(ip -4 -o addr show dev br-lan scope global 2>/dev/null)" ] &&
        pidof dropbear >/dev/null 2>&1; then
-        ready=1
+        if [ -e /sys/class/net/br-lan/brif/usb0 ]; then
+            ready=1
+        else
+            master=$(readlink /sys/class/net/usb0/master 2>/dev/null ||
+                     cat /sys/class/net/usb0/master 2>/dev/null || true)
+            case "$master" in
+                br-lan|*/br-lan) ready=1 ;;
+            esac
+        fi
     fi
     if [ "$ready" = 1 ]; then
         : > /run/stay || exit 1
@@ -1275,6 +1318,24 @@ def cleanup_legacy_mu300_runtime(root):
     return tuple(changed)
 
 
+def cleanup_unsafe_upstream_defaults(root):
+    """Remove only exact upstream defaults that conflict with NX302J ownership."""
+    root = Path(root).resolve()
+    changed = []
+    for relative, expected in UNSAFE_UPSTREAM_DEFAULTS.items():
+        path = _safe_target(root, relative, output=False)
+        if not os.path.lexists(path):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes().replace(b'\r\n', b'\n')
+        if hashlib.sha256(data).hexdigest() != expected:
+            continue
+        path.unlink()
+        changed.append(relative)
+    return tuple(sorted(changed))
+
+
 def _file_state(path):
     path = Path(path)
     if not os.path.lexists(path):
@@ -1603,6 +1664,7 @@ def stage_upstream_services(root):
 
     changed = []
     changed.extend(cleanup_legacy_mu300_runtime(root))
+    changed.extend(cleanup_unsafe_upstream_defaults(root))
     changed.extend(stage_busybox_applets(root))
     for target, (source, mode, preserve_marker) in UPSTREAM_E5_FILES.items():
         if _stage_upstream_file(

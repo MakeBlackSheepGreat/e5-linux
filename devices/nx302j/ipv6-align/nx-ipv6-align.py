@@ -520,6 +520,35 @@ def _runtime_blockers(root: Path) -> list[str]:
     return blockers
 
 
+def _usb0_ownership_blockers(root: Path) -> list[str]:
+    """Reject netifd ownership of usb0 unless the upstream hotplug owns it."""
+    network_path = root / "etc/config/network"
+    if network_path.is_symlink() or not network_path.is_file():
+        return []
+    try:
+        text = network_path.read_bytes().replace(
+            b"\r\n", b"\n").decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    lines = text.splitlines(keepends=True)
+    netifd_ports = False
+    for section in _sections(lines):
+        if section.kind != "device":
+            continue
+        if (_get_option(lines, section, "name") != "br-lan"
+                and section.name != "br-lan"):
+            continue
+        if "usb0" in _get_values(lines, section, "ports"):
+            netifd_ports = True
+            break
+    if not netifd_ports:
+        return []
+    hotplug = root / "etc/hotplug.d/iface/10-e5-usb0"
+    if hotplug.is_file() and not hotplug.is_symlink():
+        return []
+    return ["dangerous-usb0-ownership: netifd-port-without-hotplug"]
+
+
 def _modemmanager_blockers(root: Path) -> list[str]:
     blockers: list[str] = []
     required = (
@@ -604,6 +633,7 @@ def build_plan(root_value: str | Path):
     blockers: list[str] = []
     blockers.extend(_modemmanager_blockers(root))
     blockers.extend(_runtime_blockers(root))
+    blockers.extend(_usb0_ownership_blockers(root))
     actions: list[Action] = []
     details: dict = {"network": {}, "dhcp": {}, "firewall": {}}
 

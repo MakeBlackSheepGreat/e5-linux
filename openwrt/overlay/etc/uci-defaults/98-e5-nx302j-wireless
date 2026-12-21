@@ -1,20 +1,133 @@
 #!/bin/sh
-# One-time migration to NX302J's aligned 5 GHz hotspot default.
-[ -r /etc/config/wireless ] || exit 0
-[ ! -e /etc/e5/nx302j-wireless-aligned ] || exit 0
+# NX302J first-boot wireless defaults. Preserve custom configuration and only
+# create a secured hotspot when installation settings provide a key.
+set -u
+
+ROOT=${NX302J_ROOT:-}
+CONFIG="$ROOT/etc/config/wireless"
+INSTALL="$ROOT/etc/e5/install.conf"
+
+E5_WIFI_KEY=
+if [ -f "$INSTALL" ]; then
+	. "$INSTALL" || exit 1
+fi
+
+if [ ! -e "$CONFIG" ]; then
+	[ -n "$E5_WIFI_KEY" ] || exit 0
+	command -v wifi >/dev/null 2>&1 || exit 1
+	wifi config || exit 1
+fi
+[ -r "$CONFIG" ] || exit 1
+
+state=$(uci -q show wireless 2>/dev/null) || {
+	[ ! -s "$CONFIG" ] || exit 1
+	state=
+}
+
+if [ -n "$state" ] && [ -n "$(uci -q changes wireless 2>/dev/null)" ]; then
+	exit 0
+fi
+
+iface_sections=$(printf '%s\n' "$state" |
+	sed -n 's/^wireless\.\([^=]*\)=wifi-iface$/\1/p')
+radio_sections=$(printf '%s\n' "$state" |
+	sed -n 's/^wireless\.\([^=]*\)=wifi-device$/\1/p')
+other_sections=$(printf '%s\n' "$state" |
+	sed -n 's/^wireless\.[^.=]*=\([^.]*\)$/\1/p' |
+	grep -Ev '^(wifi-iface|wifi-device)$' || true)
+[ -z "$other_sections" ] || exit 0
+if [ -n "$state" ] && [ -z "$iface_sections" ]; then
+	exit 0
+fi
+
+for section in $iface_sections; do
+	mode=$(uci -q get "wireless.$section.mode" 2>/dev/null) || mode=
+	ssid=$(uci -q get "wireless.$section.ssid" 2>/dev/null) || ssid=
+	enc=$(uci -q get "wireless.$section.encryption" 2>/dev/null) || enc=
+	key=$(uci -q get "wireless.$section.key" 2>/dev/null) || key=
+	if [ "$mode" != ap ] || [ "$ssid" != OpenWrt ] ||
+	   { [ -n "$enc" ] && [ "$enc" != none ]; } || [ -n "$key" ]; then
+		exit 0
+	fi
+done
+
+for section in $radio_sections; do
+	kind=$(uci -q get "wireless.$section.type" 2>/dev/null) || kind=
+	if [ -n "$kind" ] && [ "$kind" != mac80211 ]; then
+		exit 0
+	fi
+done
+
+if [ -z "$state" ] && [ -z "$E5_WIFI_KEY" ]; then
+	exit 0
+fi
+
+if [ -z "$state" ]; then
+	command -v wifi >/dev/null 2>&1 || exit 1
+	wifi config || exit 1
+	state=$(uci -q show wireless 2>/dev/null) || exit 1
+	iface_sections=$(printf '%s\n' "$state" |
+		sed -n 's/^wireless\.\([^=]*\)=wifi-iface$/\1/p')
+	radio_sections=$(printf '%s\n' "$state" |
+		sed -n 's/^wireless\.\([^=]*\)=wifi-device$/\1/p')
+fi
 
 changed=0
-ssid=$(uci -q get wireless.default_radio0.ssid)
-case "$ssid" in
-''|OpenWrt|E5-Linux|MU300-OpenWrt|Changxing60-OpenWrt)
-	uci set wireless.default_radio0.ssid='Xiaoniu-OpenWrt' && changed=1
-	;;
-esac
-if [ "$(uci -q get wireless.radio0.band)" = 5g ] &&
-   [ "$(uci -q get wireless.radio0.channel)" = 36 ]; then
-	uci set wireless.radio0.channel='149' && changed=1
+
+set_value() {
+	path=$1
+	desired=$2
+	current=$(uci -q get "$path" 2>/dev/null) || current=
+	[ "$current" = "$desired" ] && return 0
+	uci -q set "$path=$desired" || return 1
+	changed=1
+}
+
+if [ -n "$E5_WIFI_KEY" ]; then
+	uci -q get wireless.radio0 >/dev/null 2>&1 || exit 1
+	target=
+	for section in $iface_sections; do
+		device=$(uci -q get "wireless.$section.device" 2>/dev/null) || device=
+		if [ "$device" = radio0 ]; then
+			target=$section
+			break
+		fi
+	done
+	if [ -z "$target" ]; then
+		target=default_radio0
+		uci -q get wireless.$target >/dev/null 2>&1 ||
+			uci -q set wireless.$target=wifi-iface || exit 1
+	fi
+
+	set_value wireless.radio0.band 5g || exit 1
+	set_value wireless.radio0.channel 149 || exit 1
+	set_value wireless.radio0.htmode VHT80 || exit 1
+	set_value wireless.radio0.disabled 0 || exit 1
+	set_value wireless.$target.device radio0 || exit 1
+	set_value wireless.$target.network lan || exit 1
+	set_value wireless.$target.mode ap || exit 1
+	set_value wireless.$target.ssid Xiaoniu-OpenWrt || exit 1
+	set_value wireless.$target.encryption psk2+ccmp || exit 1
+	set_value wireless.$target.uapsd 0 || exit 1
+	set_value wireless.$target.wps_pushbutton 0 || exit 1
+	set_value wireless.$target.disabled 0 || exit 1
+	current_key=$(uci -q get "wireless.$target.key" 2>/dev/null) || current_key=
+	if [ "$current_key" != "$E5_WIFI_KEY" ]; then
+		uci -q set "wireless.$target.key=$E5_WIFI_KEY" || exit 1
+		changed=1
+	fi
+	for section in $iface_sections; do
+		[ "$section" = "$target" ] && continue
+		set_value wireless.$section.disabled 1 || exit 1
+	done
+else
+	for section in $radio_sections; do
+		set_value wireless.$section.disabled 1 || exit 1
+	done
+	for section in $iface_sections; do
+		set_value wireless.$section.disabled 1 || exit 1
+	done
 fi
+
 [ "$changed" = 0 ] || uci commit wireless || exit 1
-mkdir -p /etc/e5
-printf 'v1\n' > /etc/e5/nx302j-wireless-aligned
 exit 0

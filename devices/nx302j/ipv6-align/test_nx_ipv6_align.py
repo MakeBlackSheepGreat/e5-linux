@@ -48,7 +48,6 @@ config device
  option name 'br-lan'
  option type 'bridge'
  option bridge_empty '1'
- option ports 'usb0'
 
 config interface 'lan'
  option device 'br-lan'
@@ -206,6 +205,51 @@ class CandidatePlanTests(unittest.TestCase):
         self.assertIn("etc/config/firewall", paths)
         for relative, _, _ in API["ASSETS"]:
             self.assertIn(relative, paths)
+
+    def test_netifd_usb0_without_hotplug_is_blocked_without_writes(self):
+        for index, ports in enumerate(
+            (" list ports 'usb0'\n", " option ports 'usb0'\n")
+        ):
+            with self.subTest(ports=ports.strip()):
+                root = make_root(self.base / ("danger-" + str(index)))
+                network = root / "etc/config/network"
+                network.write_text(
+                    network.read_text(encoding="utf-8").replace(
+                        " option bridge_empty '1'\n",
+                        " option bridge_empty '1'\n" + ports,
+                    ),
+                    encoding="utf-8",
+                )
+                before = snapshot(root)
+                report, _, _ = API["build_plan"](root)
+                self.assertEqual(report["status"], "blocked")
+                self.assertIn(
+                    "dangerous-usb0-ownership: "
+                    "netifd-port-without-hotplug",
+                    report["blockers"],
+                )
+                blocked = API["apply_candidate"](root, "must-not-write")
+                self.assertEqual(blocked["status"], "blocked")
+                self.assertIsNone(blocked["transaction"])
+                self.assertEqual(snapshot(root), before)
+
+    def test_netifd_usb0_is_allowed_when_hotplug_owner_is_present(self):
+        network = self.root / "etc/config/network"
+        network.write_text(
+            network.read_text(encoding="utf-8").replace(
+                " option bridge_empty '1'\n",
+                " option bridge_empty '1'\n list ports 'usb0'\n",
+            ),
+            encoding="utf-8",
+        )
+        write(
+            self.root,
+            "etc/hotplug.d/iface/10-e5-usb0",
+            "#!/bin/sh\nexit 0\n",
+            0o644,
+        )
+        report, _, _ = API["build_plan"](self.root)
+        self.assertEqual(report["status"], "ready", report["blockers"])
 
     def test_network_patch_preserves_unrelated_sections_and_credentials(self):
         original = """config interface 'lan'

@@ -2,6 +2,12 @@
 
 本目录只保留上游公共实现无法直接覆盖的 NX302J 板级差异。
 
+- `etc/hotplug.d/iface/10-e5-usb0`：基于上游
+  `openwrt/overlay/etc/hotplug.d/iface/10-e5-usb0`，在
+  `ip link set usb0 master br-lan` 前无条件增加
+  `ip link set dev usb0 up`。这是 NX302J 安装版本相对 `e5-linux@e12e6b0`
+  该脚本的唯一差异；脚本没有 `down` 路径，也不通过 netifd `ports` 接管
+  `usb0`。
 - `e5-sms-receive`：基于上游 `openwrt/overlay/usr/libexec/e5-sms-receive`，
   仅增加 ModemManager/Unisoc 无卡错误归一化。NX302J 的 `mmcli` 会返回
   `MobileEquipment.SimNotInserted` 或 `SIM not inserted` 文本，该覆盖将其转成

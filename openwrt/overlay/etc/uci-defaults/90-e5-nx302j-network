@@ -1,0 +1,126 @@
+#!/bin/sh
+# NX302J first-boot network defaults. Preserve unrelated user options.
+set -u
+
+ROOT=${NX302J_ROOT:-}
+MARKER="$ROOT/etc/e5/configured.network"
+CONFIG="$ROOT/etc/config/network"
+
+[ -f "$MARKER" ] && exit 0
+[ -s "$CONFIG" ] || exit 0
+uci -q get network.lan >/dev/null 2>&1 || exit 0
+
+nx_mac() {
+	for path in \
+		"$ROOT/sys/kernel/config/usb_gadget/linux/functions/ncm.usb0/dev_addr" \
+		"$ROOT/sys/class/net/usb0/address"; do
+		[ -r "$path" ] || continue
+		value=$(tr -d '\000\r\n' < "$path" 2>/dev/null | tr 'A-F' 'a-f')
+		case "$value" in
+			[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f])
+				printf '%s\n' "$value"
+				return 0
+				;;
+		esac
+	done
+	printf '%s\n' '02:50:f6:bb:77:01'
+}
+
+ensure_value() {
+	path=$1
+	desired=$2
+	current=$(uci -q get "$path" 2>/dev/null) || current=
+	[ "$current" = "$desired" ] && return 0
+	uci -q set "$path=$desired"
+}
+
+ensure_value network.lan.proto static || exit 1
+ensure_value network.lan.ipaddr 192.168.77.1/24 || exit 1
+ensure_value network.lan.ip6assign 64 || exit 1
+
+dev=$(uci -q show network 2>/dev/null |
+	sed -n "s/^network\.\([^.=]*\)\.name='br-lan'$/\1/p" | head -n 1)
+if [ -z "$dev" ]; then
+	dev=$(uci add network device) || exit 1
+	uci -q set "network.$dev.name=br-lan" || exit 1
+	uci -q set "network.$dev.type=bridge" || exit 1
+fi
+if [ -z "$(uci -q get "network.$dev.type" 2>/dev/null || true)" ]; then
+	uci -q set "network.$dev.type=bridge" || exit 1
+fi
+uci -q delete "network.$dev.ports" >/dev/null 2>&1 || true
+uci -q set "network.$dev.bridge_empty=1" || exit 1
+mac=$(nx_mac)
+uci -q set "network.$dev.macaddr=$mac" || exit 1
+if [ -z "$(uci -q get network.lan.device 2>/dev/null || true)" ]; then
+	uci -q set network.lan.device=br-lan || exit 1
+fi
+
+wan_configure=0
+if ! uci -q get network.wan >/dev/null 2>&1; then
+	wan_configure=1
+	uci -q set network.wan=interface || exit 1
+	uci -q set network.wan.proto=modemmanager || exit 1
+	uci -q set network.wan.device=unisoc-sipc || exit 1
+else
+	proto=$(uci -q get network.wan.proto 2>/dev/null) || proto=
+	device=$(uci -q get network.wan.device 2>/dev/null) || device=
+	ifname=$(uci -q get network.wan.ifname 2>/dev/null) || ifname=
+	case "$proto" in
+		'')
+			wan_configure=1
+			uci -q set network.wan.proto=modemmanager || exit 1
+			case "$device" in
+				''|eth0|eth1)
+					uci -q set network.wan.device=unisoc-sipc || exit 1
+					;;
+			esac
+			;;
+		dhcp|dhcpv6)
+			placeholder=0
+			if [ -n "$device" ]; then
+				case "$device" in
+					eth0|eth1) placeholder=1 ;;
+				esac
+			else
+				case "$ifname" in
+					''|eth0|eth1) placeholder=1 ;;
+				esac
+			fi
+			if [ "$placeholder" = 1 ]; then
+				wan_configure=1
+				uci -q set network.wan.proto=modemmanager || exit 1
+				uci -q set network.wan.device=unisoc-sipc || exit 1
+			fi
+			;;
+		modemmanager)
+			case "$device" in
+				''|eth0|eth1)
+					wan_configure=1
+					uci -q set network.wan.device=unisoc-sipc || exit 1
+					;;
+				unisoc-sipc)
+					wan_configure=1
+					;;
+			esac
+			;;
+	esac
+fi
+
+if [ "$wan_configure" = 1 ]; then
+	ensure_value network.wan.iptype ipv4v6 || exit 1
+	ensure_value network.wan.metric 10 || exit 1
+	ensure_value network.wan.signalrate 30 || exit 1
+	ensure_value network.wan.init_epsbearer keep || exit 1
+	ensure_value network.wan.sourcefilter 0 || exit 1
+	apn=$(uci -q get network.wan.apn 2>/dev/null) || apn=
+	apn_auto=$(uci -q get network.wan.apn_auto 2>/dev/null) || apn_auto=
+	if [ -z "$apn" ] && [ -z "$apn_auto" ]; then
+		uci -q set network.wan.apn_auto=1 || exit 1
+	fi
+fi
+
+uci commit network || exit 1
+mkdir -p "$ROOT/etc/e5" || exit 1
+: > "$MARKER" || exit 1
+exit 0

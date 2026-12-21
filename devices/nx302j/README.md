@@ -11,8 +11,10 @@ Android B 保持原状。源码已收口到 `e5-linux@e12e6b0` 的公共实现�
 - 原厂 MyOS13.0.21_NX302J_UNI，UMS9620，UFS 4096。Android 保留 B 槽，OpenWrt 从
   `/dev/sda77` 的 `/` 运行。当前启动未出现 IRQ 54 unbalanced enable、hard lockup
   或 NETDEV WATCHDOG；Linux A 仍不写成功位。S99 `e5-boot-ok` 只启动 e12e6b0 上游
-  一次性 auto-default 实例，不在健康前重新武装；`nx-boot-ready` 在屏幕健康或 SSH
-  管理通道成立后才写入 `/run/stay`、取消旧 c13 定时器并有界重新武装。
+  一次性 auto-default 实例，不在健康前重新武装；`nx-boot-ready` 在当前 `boot_id`
+  的屏幕健康标记，或 `usb0` operstate 为 `up`、`usb0` 已属于 `br-lan`
+  （`brif/usb0` 或 `master` 指向 `br-lan`）、`br-lan` 有 global IPv4、`dropbear`
+  运行四项同时成立后，才写入 `/run/stay`、取消旧 c13 定时器并有界重新武装。
 - 6.18 已实测 ModemManager 接管模组，5G NR 蜂窝 IPv4/IPv6 与 DNS 可用；SC27xx FGU
   与 BQ256xx 充电节点、70/80 限充和 RPC 回读可用；标准 UCI/wpad 热点默认
   `Xiaoniu-OpenWrt`、5 GHz 信道 149、VHT80；`e5-sms` 收件箱可读；Panfrost、
@@ -49,6 +51,26 @@ python3 devices/nx302j/build-kernel.py --vendor-kernel /work/vendor54 --kernel /
     python -B -X utf8 -m unittest discover -s devices/nx302j -p 'test_*.py'
 
 profile.json 的 verified 只表示单项证据。编译、部署、整机启动、用户体验及发布验收各自独立。
+
+## USB 网络所有权与首次启动默认
+
+- `stage.py` 安装 NX302J 专用的 `etc/hotplug.d/iface/10-e5-usb0`。该脚本以上游
+  e12e6b0 版本为基线，唯一差异是在挂桥前无条件执行
+  `ip link set dev usb0 up`；没有 `ip link ... down` 路径，netifd 继续持有空桥。
+- `UPSTREAM_E5_FILES` 原样安装 `92-e5-default-boot`、
+  `95-disable-ap-uapsd`、`95-e5-sms-forward`、`96-e5-usb-ipv4` 与
+  `98-e5-lan-address`。`90-e5`、`91-e5-wireless`、`93-e5-luci` 不进入 NX 安装集，
+  离线根中与上游字节完全相同的旧副本会被移除；`94-e5-bluetooth` 仍由蓝牙 staging
+  单独管理。
+- `90-e5-nx302j-network` 保留已有用户字段，将 `br-lan` 设为
+  `bridge_empty=1`、删除 netifd `ports`、固定 NX MAC，并设置 LAN
+  `192.168.77.1/24` 与 `ip6assign=64`。WAN 缺失或仍为默认 OpenWrt 占位时建立
+  ModemManager `unisoc-sipc` 配置；已有 APN、认证字段和自定义 WAN 保持原值。
+  成功后写入 `/etc/e5/configured.network`。
+- `98-e5-nx302j-wireless` 不覆盖已有自定义无线配置。干净根没有
+  `/etc/e5/install.conf` 的 `E5_WIFI_KEY` 时不创建热点并保持 radio disabled；
+  提供密钥后才生成 `Xiaoniu-OpenWrt`、5 GHz 信道 149、VHT80、WPA2+CCMP 与
+  `uapsd=0`。
 
 ## E5 主线收口
 

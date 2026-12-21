@@ -96,6 +96,10 @@ BusyBox `1.37.0`，其可用子命令只有 `address/route/link/neigh/rule`。
   存在时拒绝应用。
 - 所有目标父路径不得经过符号链接。已有异源服务链接、重复 UCI section、
   自定义 `wan6` 或外来 WAN 协议都会阻断。
+- `br-lan` 的 netifd device 仍包含 `ports usb0`，同时缺少常规文件
+  `etc/hotplug.d/iface/10-e5-usb0` 时，报告
+  `dangerous-usb0-ownership: netifd-port-without-hotplug` 并拒绝应用；本工具不修改
+  GPT、分区或设备配置。
 - `plan` 不写文件。`apply` 在任何阻断下保持零写入。
 
 ## 使用
@@ -133,7 +137,8 @@ python -B -X utf8 -m unittest -v `
 
 测试覆盖计划只读、畅行 60 配置映射、显式 APN/密码保留与脱敏、UCI
 section 冲突、CRLF、服务链接冲突、缺 MM 资产、旧 AT 所有权阻断、
-apply 幂等、摘要清单、故障前零写入、修改后拒绝回滚和完整恢复。
+危险 `usb0` 半配置阻断、apply 幂等、摘要清单、故障前零写入、修改后拒绝回滚和
+完整恢复。
 
 ## 部署与验收
 
