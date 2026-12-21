@@ -1117,6 +1117,52 @@ def stage_release_align(root):
     return implementation['stage'](root, epoch=epoch)
 
 
+def stage_upstream_release_helpers(root):
+    """Align the stock sysupgrade guard and upstream container helpers."""
+    root = Path(root).resolve()
+    changed = []
+    guard_source = TOP / 'openwrt/overlay/usr/libexec/e5-sysupgrade'
+    if guard_source.is_file() and not guard_source.is_symlink():
+        guard = guard_source.read_bytes().replace(b'\r\n', b'\n')
+        stock = root / 'sbin/sysupgrade'
+        preserved = root / 'sbin/sysupgrade.openwrt'
+        stock_available = preserved.is_file() and not preserved.is_symlink()
+        if stock.is_file() and not stock.is_symlink():
+            current = stock.read_bytes().replace(b'\r\n', b'\n')
+            if current != guard and not stock_available:
+                if _write_planned_file(
+                    root, 'sbin/sysupgrade.openwrt', current, 0o755
+                ):
+                    changed.append('sbin/sysupgrade.openwrt')
+                stock_available = True
+        for target, source in (
+            ('usr/libexec/e5-sysupgrade', guard_source),
+            ('usr/libexec/e5-container-setup',
+             TOP / 'openwrt/overlay/usr/libexec/e5-container-setup'),
+            ('usr/libexec/e5-dockerd',
+             TOP / 'openwrt/overlay/usr/libexec/e5-dockerd'),
+        ):
+            if source.is_file() and not source.is_symlink():
+                data = source.read_bytes().replace(b'\r\n', b'\n')
+                if _write_planned_file(root, target, data, 0o755):
+                    changed.append(target)
+        if stock_available and _write_planned_file(
+            root, 'sbin/sysupgrade', guard, 0o755
+        ):
+            changed.append('sbin/sysupgrade')
+    return {
+        'status': 'aligned',
+        'files': [
+            'usr/libexec/e5-sysupgrade',
+            'usr/libexec/e5-container-setup',
+            'usr/libexec/e5-dockerd',
+            'sbin/sysupgrade',
+            'sbin/sysupgrade.openwrt',
+        ],
+        'changed': tuple(changed),
+    }
+
+
 def stage_luci_screen(root):
     """Install the complete C13-managed LuCI screen controls."""
     installer = runpy.run_path(str(LUCI_SCREEN_STAGE))
@@ -2321,6 +2367,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         charge_boot_gate = stage_charge_boot_gate(planned_root)
         ufi_overlay = _stage_ufi_overlay(planned_root)
         release_align = stage_release_align(planned_root)
+        release_helpers = stage_upstream_release_helpers(planned_root)
         if audio:
             runpy.run_path(str(HERE / 'audio-stage.py'))['stage_audio'](
                 planned_root
@@ -2353,6 +2400,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         'luci_screen': luci_screen,
         'ufi_overlay': ufi_overlay,
         'release_align': release_align,
+        'release_helpers': release_helpers,
     }
     report = _rewrite_report_paths(report, planned_root, real_root)
     return _filter_report_changes(report, plan['changed'])
