@@ -90,6 +90,16 @@ class Card:
 
 
 class Validation(unittest.TestCase):
+    def test_rpcd_list_uses_real_array_and_boolean_json_types(self):
+        output=io.StringIO()
+        with patch.object(sys,'argv',['euicc','list']),patch.object(sys,'stdout',output):
+            e.main()
+        methods=json.loads(output.getvalue())
+        self.assertEqual(methods['start']['sequences'],[])
+        self.assertIs(methods['start']['remove'],False)
+        self.assertIs(methods['start']['scan_se'],False)
+        self.assertIs(methods['answer']['accept'],False)
+
     def test_basic_and_empty_profile_card_scan(self):
         self.assertEqual(e.validate(request())['slot'],'0')
         adapter=e.APDU(Card(),'csim')
