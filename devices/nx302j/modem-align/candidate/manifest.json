@@ -59,7 +59,7 @@
   },
   "candidate": {
     "archive": "e5-linux/devices/nx302j/modem-align/candidate/payload.tar",
-    "archive_sha256": "e8cfa94e280214ff4b2174168d0aec65323c6d4d1ff5bad901c2657b6eefb858",
+    "archive_sha256": "708726cda32365ff4c2e7bfebb2c551de98ae0b5980e4dfa53931717a63bac89",
     "hardware_verified": false,
     "manifest": "e5-linux/devices/nx302j/modem-align/candidate/manifest.json",
     "modemmanager_version": "1.24.0-r951",
@@ -595,6 +595,17 @@
       "source": "e5-linux/openwrt/overlay/etc/init.d/e5-sipc-wwan"
     },
     {
+      "archive_path": "phase-b-cutover/etc/init.d/t551m-at",
+      "kind": "file",
+      "live_path": "etc/init.d/t551m-at",
+      "mode": "0755",
+      "phase": "phase-b-cutover",
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "38f9c4102286486e92bb461a331396b758d43b543ba6c8ce83deb428198a3600",
+      "size": 547,
+      "source": "e5-linux/devices/t551m/at-service"
+    },
+    {
       "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/apn",
       "kind": "file",
       "live_path": "usr/libexec/unisoc-modem/apn",
@@ -650,15 +661,15 @@
       "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/roaming"
     },
     {
-      "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/nx-mm-at",
+      "archive_path": "phase-b-cutover/usr/libexec/unisoc-modem/t551m-at",
       "kind": "file",
-      "live_path": "usr/libexec/unisoc-modem/nx-mm-at",
+      "live_path": "usr/libexec/unisoc-modem/t551m-at",
       "mode": "0755",
       "phase": "phase-b-cutover",
-      "reason": "board-local bridge for future owner cutover",
-      "sha256": "78c6837c6b9f2361398f1a6d1c3b0b3193e5508e0792db7b635d9a03328ef494",
-      "size": 1746,
-      "source": "e5-linux/devices/nx302j/modem-align/assets/nx-mm-at"
+      "reason": "shared changxing60/E5 source, staged outside the live root",
+      "sha256": "2574d0494c9c9790b3bf6a93a61a9fa78acdb83030a0670d552cb9ce6820f4f3",
+      "size": 224,
+      "source": "e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/t551m-at"
     },
     {
       "archive_path": "projections/activation-network.batch",
@@ -667,8 +678,8 @@
       "mode": "0644",
       "phase": "projections",
       "reason": "non-live activation projection, not a live configuration file",
-      "sha256": "444f5dc140d79ff96b342363d36b3c040da6a59a127fd1c0235414438c82b7a0",
-      "size": 273,
+      "sha256": "63aeb2f7a5408587b0c38facda77043e98fdb7059e47ad12ac56bc943562b8a8",
+      "size": 303,
       "source": "e5-linux/devices/nx302j/modem-align/assets/activation-network.batch"
     },
     {
@@ -678,8 +689,8 @@
       "mode": "0644",
       "phase": "projections",
       "reason": "non-live activation projection, not a live configuration file",
-      "sha256": "9d2d4e201475b41dfa1ad01119e2464a02120546c17caed04e34c5cbd2844008",
-      "size": 255,
+      "sha256": "4607f13ff32ce1306a596bfeb9e7ce7796360a7d243631632a10b77c6e17ec9d",
+      "size": 302,
       "source": "e5-linux/devices/nx302j/modem-align/assets/activation-unisoc-modem.batch"
     }
   ],
@@ -733,8 +744,8 @@
       "purpose": "Inert ModemManager binaries, mmcli, libmm-glib, rules, hotplug helpers and D-Bus policy. No rc.d links."
     },
     "phase-b-cutover": {
-      "files": 7,
-      "purpose": "Install only with the reboot-based owner cutover. Contains the sipc_wwan loader, E5 APN/roaming helpers and MM AT bridge."
+      "files": 8,
+      "purpose": "Install only with the reboot-based owner cutover. Contains the sipc_wwan loader, E5 APN/roaming helpers and upstream t551m-at on the disjoint nr2/nr6/nr7 channels."
     },
     "projections": {
       "files": 2,

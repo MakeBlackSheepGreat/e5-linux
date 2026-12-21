@@ -39,6 +39,10 @@ OTA_VIEW = "system/unisoc-ota"
 MENU_ROOT = "usr/share/luci/menu.d"
 ACL_ROOT = "usr/share/rpcd/acl.d"
 RESOURCE_ROOT = "www/luci-static/resources"
+OVERLAY_RESOURCE_FILES = (
+    "modemmanager_helper.js",
+    "view/modemmanager/status.js",
+)
 
 OBSOLETE_ROUTES = {
     "admin/services/e5-sms": {
@@ -65,8 +69,8 @@ BOOT_SUBSTITUTION = {
     "target_view": "nxboot/switch",
     "target_acl": "luci-app-nxboot",
     "reason": (
-        "NX302J uses bounded nxboot.status/act; upstream permanent/temporary "
-        "boot-controls are not deployed"
+        "NX302J replaces the upstream boot route with bounded nxboot.status/act; "
+        "the shared boot-controls module uses the safe e5-next-boot helper"
     ),
 }
 
@@ -407,6 +411,11 @@ def _resource_expectations(
     e5_root: Path, pages: Iterable[PageExpectation]
 ) -> tuple[ResourceExpectation, ...]:
     source_assets: dict[str, Path] = {}
+    for relative in OVERLAY_RESOURCE_FILES:
+        source = e5_root / OVERLAY / RESOURCE_ROOT / relative
+        if not source.is_file() or source.is_symlink():
+            raise FileNotFoundError(f"Missing upstream overlay resource {source}")
+        source_assets[relative] = source
     module_root = e5_root / LUCI_APP / "htdocs/luci-static/resources/mu300"
     for source in sorted(module_root.rglob("*")):
         if source.is_file() and not source.is_symlink():

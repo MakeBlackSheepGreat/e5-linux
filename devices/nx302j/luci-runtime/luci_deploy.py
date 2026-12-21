@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import tempfile
 from typing import Any, Callable
@@ -32,6 +33,23 @@ RETIRED_NX_VIEW_HASHES = {
         }
     ),
 }
+
+UPGRADABLE_UPSTREAM_RESOURCE_HASHES = {
+    "www/luci-static/resources/modemmanager_helper.js": frozenset(
+        {
+            "91cd0167099719953688f41fb13153c5c13e5f3d7401672a9cd5e8d0fff023ac",
+        }
+    ),
+    "www/luci-static/resources/view/modemmanager/status.js": frozenset(
+        {
+            "a59ed3e7cb3b91a468dc30e925d6751e740931252f07855298ee7064f7a00415",
+        }
+    ),
+}
+
+MODEM_MANAGER_PROTOCOL = (
+    "www/luci-static/resources/protocol/modemmanager.js"
+)
 
 
 def _replace_file(source, target):
@@ -407,13 +425,47 @@ def build_plan(contract: Contract, root: Path) -> list[DeployAction]:
 
     for resource in contract.resources:
         destination = safe_destination(root, resource.file.path)
-        if resource.file.path == "www/luci-static/resources/mu300/boot-controls.js":
-            actions.append(
-                _boot_unsafe_skip(
-                    resource.file.path, "resource", boot_substitution
+        if resource.file.path in UPGRADABLE_UPSTREAM_RESOURCE_HASHES:
+            expected = resource.file.data
+            if destination.exists():
+                if destination.is_symlink() or not destination.is_file():
+                    actions.append(
+                        DeployAction(
+                            "block",
+                            resource.file.path,
+                            "resource",
+                            "Existing resource is not a regular file",
+                            b"",
+                        )
+                    )
+                    continue
+                current = destination.read_bytes()
+                if current == expected:
+                    continue
+                if digest_bytes(current) in UPGRADABLE_UPSTREAM_RESOURCE_HASHES[
+                    resource.file.path
+                ]:
+                    actions.append(
+                        DeployAction(
+                            "replace",
+                            resource.file.path,
+                            "resource",
+                            "Replace OpenWrt package resource with upstream overlay",
+                            expected,
+                        )
+                    )
+                    expected_paths.add(resource.file.path)
+                    continue
+                actions.append(
+                    DeployAction(
+                        "block",
+                        resource.file.path,
+                        "resource",
+                        "Existing divergent resource requires review",
+                        b"",
+                    )
                 )
-            )
-            continue
+                continue
         if not destination.exists():
             actions.append(
                 DeployAction(
@@ -425,6 +477,37 @@ def build_plan(contract: Contract, root: Path) -> list[DeployAction]:
                 )
             )
             expected_paths.add(resource.file.path)
+
+    protocol = safe_destination(root, MODEM_MANAGER_PROTOCOL)
+    if protocol.is_file() and not protocol.is_symlink():
+        text = protocol.read_text(encoding="utf-8")
+        if "o.value('keep'" not in text:
+            patched, count = re.subn(
+                r"(o\.value\(\s*'custom'\s*,\s*'custom'\s*\);)",
+                r"\1o.value('keep', _('Keep existing initial EPS bearer'));",
+                text,
+            )
+            if count == 1:
+                actions.append(
+                    DeployAction(
+                        "replace",
+                        MODEM_MANAGER_PROTOCOL,
+                        "resource",
+                        "Apply upstream keep-existing initial EPS option",
+                        patched.encode("utf-8"),
+                    )
+                )
+                expected_paths.add(MODEM_MANAGER_PROTOCOL)
+            else:
+                actions.append(
+                    DeployAction(
+                        "block",
+                        MODEM_MANAGER_PROTOCOL,
+                        "resource",
+                        "Unrecognised package protocol/modemmanager.js",
+                        b"",
+                    )
+                )
 
     return sorted(
         actions,
@@ -565,7 +648,7 @@ def plan_document(contract: Contract, root: Path) -> dict[str, Any]:
             "NV ACL role grants only status reads and no writes.",
             "Retired NX sounds stub views are replaced with the upstream public view.",
             "The e5-sounds ACL keeps the upstream public grants.",
-            "Upstream permanent/temporary boot views and boot-controls are never deployed.",
+            "Upstream boot view is replaced by nxboot; shared boot-controls stays deployed for dashboard actions through the safe NX helper.",
             "Existing menu JSON receives only absent routes.",
             "Ordinary ACL JSON receives only missing grants and roles; the dedicated NV role stays read-only.",
             "Foreign files, routes, roles and permissions are retained.",

@@ -21,7 +21,11 @@ import modem_align as ma
 
 HERE = Path(__file__).resolve().parent
 PROBE = HERE / "probe-readonly.sh"
-HELPER = HERE / "assets/nx-mm-at"
+HELPER = (
+    HERE.parents[2]
+    / "openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/t551m-at"
+)
+AT_SERVICE = HERE.parents[2] / "devices/t551m/at-service"
 NETWORK_BATCH = HERE / "assets/activation-network.batch"
 MODEM_BATCH = HERE / "assets/activation-unisoc-modem.batch"
 
@@ -235,15 +239,18 @@ class CandidateTests(unittest.TestCase):
         self.assertIn("set network.wan.proto='modemmanager'", content)
         self.assertIn("set network.wan.device='unisoc-sipc'", content)
         self.assertIn("set network.wan.apn_auto='1'", content)
-        self.assertIn("set network.wan.iptype='ipv4'", content)
-        self.assertNotIn("ipv4v6", content)
+        self.assertIn("set network.wan.iptype='ipv4v6'", content)
+        self.assertIn("set network.wan.metric='10'", content)
         self.assertIn("set network.wan.init_epsbearer='keep'", content)
         self.assertIn("set network.wan.sourcefilter='0'", content)
         self.assertIn("delete network.wan6", content)
         modem = self.entries["projections/activation-unisoc-modem.batch"][1].decode()
         self.assertIn("set unisoc_modem.main.at_backend='custom'", modem)
-        self.assertIn("/usr/libexec/unisoc-modem/nx-mm-at", modem)
-        self.assertIn("set unisoc_modem.main.replay_timeout='0'", modem)
+        self.assertIn("set unisoc_modem.main.at_port='/dev/stty_nr2'", modem)
+        self.assertIn(
+            "/usr/libexec/unisoc-modem/t551m-at", modem
+        )
+        self.assertIn("set unisoc_modem.main.replay_timeout='90'", modem)
 
     def test_activation_report_blocks_live_cutover_and_keeps_ipv4(self):
         report = ma._activation_report(self.manifest, ma._load_snapshot())
@@ -298,18 +305,17 @@ class CandidateTests(unittest.TestCase):
 
 
 class RuntimeAssetTests(unittest.TestCase):
-    def test_at_bridge_uses_only_existing_mm_owner(self):
+    def test_native_at_service_uses_disjoint_t551m_channels(self):
         text = HELPER.read_text(encoding="utf-8")
-        self.assertIn("mmcli -m any --timeout=\"$timeout\" --command=\"$cmd\"", text)
-        self.assertIn("pidof ModemManager", text)
-        self.assertIn("E5_SIM_SLOT", text)
-        self.assertIn("MU300_SIM_SLOT", text)
-        self.assertIn("SPACTCARD", text)
-        self.assertNotIn("/dev/stty", text)
+        self.assertIn('/opt/e5/e5-at -t "$1" "$2"', text)
+        self.assertIn("nr2 by default, nr6/nr7", text)
+        self.assertNotIn("nx-mm-at", text)
         self.assertNotIn("/opt/mu300", text)
         self.assertNotIn("mu300-at", text)
         self.assertNotIn("unisoc-cpd", text)
-        self.assertNotIn("ATZ", text)
+        service = AT_SERVICE.read_text(encoding="utf-8")
+        self.assertIn("MM owns nr1", service)
+        self.assertIn("for channel in 2 6 7", service)
 
     def test_probe_is_read_only_and_has_no_at_or_control_operations(self):
         text = PROBE.read_text(encoding="utf-8").lower()

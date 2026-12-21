@@ -1,9 +1,10 @@
 set network.wan.proto='modemmanager'
 set network.wan.device='unisoc-sipc'
 set network.wan.apn_auto='1'
-set network.wan.iptype='ipv4'
+set network.wan.iptype='ipv4v6'
 set network.wan.disable_modem='0'
 set network.wan.init_epsbearer='keep'
 set network.wan.sourcefilter='0'
+set network.wan.metric='10'
 delete network.wan6
 commit network

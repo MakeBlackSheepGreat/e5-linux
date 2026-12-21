@@ -216,6 +216,28 @@ class RuntimeContractTests(unittest.TestCase):
             "mu300/euicc", resources["mu300/vendor/jsQR.js"].required_by
         )
 
+    def test_contract_includes_upstream_modemmanager_overlay_resources(self) -> None:
+        resources = {
+            item.file.path: item for item in self.contract.resources
+        }
+        helper = resources["www/luci-static/resources/modemmanager_helper.js"]
+        self.assertEqual(
+            "openwrt/overlay/www/luci-static/resources/modemmanager_helper.js",
+            helper.file.source,
+        )
+        self.assertEqual(
+            "e5da0149f7dd21b93fa1c7c3e0677066bfe2536d7f579a7fda21906ac19a2e6c",
+            digest_bytes(helper.file.data),
+        )
+        status = resources[
+            "www/luci-static/resources/view/modemmanager/status.js"
+        ]
+        self.assertEqual(
+            "openwrt/overlay/www/luci-static/resources/view/modemmanager/status.js",
+            status.file.source,
+        )
+        self.assertIn(b"e5-revision-rows", status.file.data)
+
     def test_contract_document_is_deterministic(self) -> None:
         first = contract_document(self.contract)
         second = contract_document(build_contract(self.e5_root))
@@ -534,11 +556,15 @@ class DeploymentTests(unittest.TestCase):
                 / "www/luci-static/resources/view/mu300/boot.js"
             ).is_file()
         )
-        self.assertFalse(
+        boot_controls = {
+            item.file.path: item for item in self.contract.resources
+        }["www/luci-static/resources/mu300/boot-controls.js"]
+        self.assertEqual(
+            boot_controls.file.data,
             (
                 self.root
                 / "www/luci-static/resources/mu300/boot-controls.js"
-            ).exists()
+            ).read_bytes(),
         )
         self.assertEqual(
             NV_SAFE_PAGE.view_bytes,
@@ -757,9 +783,16 @@ class DeploymentTests(unittest.TestCase):
             actions[sounds_page.view_file.path].data,
         )
         self.assertEqual("skip", actions["www/luci-static/resources/view/mu300/boot.js"].action)
+        boot_controls = {
+            item.file.path: item for item in self.contract.resources
+        }["www/luci-static/resources/mu300/boot-controls.js"]
         self.assertEqual(
-            "skip",
+            "create",
             actions["www/luci-static/resources/mu300/boot-controls.js"].action,
+        )
+        self.assertEqual(
+            boot_controls.file.data,
+            actions["www/luci-static/resources/mu300/boot-controls.js"].data,
         )
         nv_acl = actions[NV_SAFE_PAGE.acl_target]
         self.assertEqual("create", nv_acl.action)
@@ -987,6 +1020,57 @@ class DeploymentTests(unittest.TestCase):
             safe_destination(self.root, "../../outside")
         with self.assertRaises(ValueError):
             safe_destination(self.root, str(Path(self.root).anchor))
+
+    def test_upstream_modemmanager_resources_replace_known_package_files(self) -> None:
+        helper_path = "www/luci-static/resources/modemmanager_helper.js"
+        old_helper = b"'use strict';old package helper\n"
+        self.put(helper_path, old_helper)
+        self.put(
+            "www/luci-static/resources/protocol/modemmanager.js",
+            b"o.value('custom','custom');\n",
+        )
+        known = {
+            **luci_deploy.UPGRADABLE_UPSTREAM_RESOURCE_HASHES,
+            helper_path: frozenset({digest_bytes(old_helper)}),
+        }
+        with mock.patch.object(
+            luci_deploy,
+            "UPGRADABLE_UPSTREAM_RESOURCE_HASHES",
+            known,
+        ):
+            actions = {
+                action.path: action
+                for action in build_plan(self.contract, self.root)
+            }
+            self.assertEqual("replace", actions[helper_path].action)
+            self.assertIn(
+                b"getModemSims",
+                actions[helper_path].data,
+            )
+            protocol = actions[
+                "www/luci-static/resources/protocol/modemmanager.js"
+            ]
+            self.assertEqual("replace", protocol.action)
+            self.assertIn(b"o.value('keep'", protocol.data)
+            result = apply_plan(
+                self.root,
+                list(actions.values()),
+                require_marker=True,
+            )
+            self.assertTrue(result["applied"], result)
+        self.assertEqual(
+            (self.root / helper_path).read_bytes(),
+            {
+                item.file.path: item for item in self.contract.resources
+            }[helper_path].file.data,
+        )
+        self.assertIn(
+            b"Keep existing initial EPS bearer",
+            (
+                self.root
+                / "www/luci-static/resources/protocol/modemmanager.js"
+            ).read_bytes(),
+        )
 
     def test_root_marker_is_required_for_explicit_apply(self) -> None:
         (self.root / "etc/openwrt_release").unlink()

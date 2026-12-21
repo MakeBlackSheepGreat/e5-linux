@@ -118,11 +118,17 @@ UPSTREAM_PHASE_B = {
         "openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/radio-allowed",
         0o755,
     ),
+    "usr/libexec/unisoc-modem/t551m-at": (
+        "openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/t551m-at",
+        0o755,
+    ),
+    "etc/init.d/t551m-at": (
+        "devices/t551m/at-service",
+        0o755,
+    ),
 }
 
-GENERATED_PHASE_B = {
-    "usr/libexec/unisoc-modem/nx-mm-at": ("assets/nx-mm-at", 0o755),
-}
+GENERATED_PHASE_B: dict[str, tuple[str, int]] = {}
 
 PROJECTIONS = {
     "projections/activation-network.batch": "assets/activation-network.batch",
@@ -214,6 +220,7 @@ RULE_MARKERS = (b"ID_MM_UNISOC_SIPC", b"sprd-spipe", b"sipa_eth0")
 FORBIDDEN_ARCHIVE_MARKERS = (
     "/etc/rc.d/",
     "/etc/config/network",
+    "/usr/libexec/unisoc-modem/nx-mm-at",
     "/usr/libexec/e5-network-recovery",
     "/usr/libexec/rpcd/modemmanager",
     "/usr/libexec/e5-mm-state",
@@ -881,7 +888,8 @@ def build_candidate(
             "phase-b-cutover": {
                 "purpose": (
                     "Install only with the reboot-based owner cutover. Contains "
-                    "the sipc_wwan loader, E5 APN/roaming helpers and MM AT bridge."
+                    "the sipc_wwan loader, E5 APN/roaming helpers and upstream "
+                    "t551m-at on the disjoint nr2/nr6/nr7 channels."
                 ),
                 "files": sum(
                     1 for item in file_records if item["phase"] == "phase-b-cutover"
@@ -982,7 +990,8 @@ def verify_candidate(candidate: Path = DEFAULT_CANDIDATE) -> dict[str, object]:
         "phase-a-core/usr/bin/mmcli",
         "phase-a-core/lib/netifd/proto/modemmanager.sh",
         "phase-b-cutover/etc/init.d/e5-sipc-wwan",
-        "phase-b-cutover/usr/libexec/unisoc-modem/nx-mm-at",
+        "phase-b-cutover/etc/init.d/t551m-at",
+        "phase-b-cutover/usr/libexec/unisoc-modem/t551m-at",
         "projections/activation-network.batch",
     }
     if not required_members <= seen:

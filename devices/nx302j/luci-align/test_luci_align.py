@@ -98,11 +98,11 @@ class SourceContractTests(unittest.TestCase):
     def test_boot_outputs_are_current_reviewed_sources_with_modes(self):
         expected = {
             "etc/init.d/nx-boot-default": (
-                "8b99a5e604db9cb35ba65bd51e49b5cd85de927cdc16c73fe3a90abe920da25d",
+                "92a10b9d0f7aa811489ac8bac5ed1b64c06ad286059e71835c8e3a0194d3cb12",
                 0o755,
             ),
             "usr/libexec/nx-boot-compat/nx-next-boot": (
-                "851890c5abf6d30349075287aa24619b6a3aa8954c61c37f955d5260001ef3f5",
+                "cb53eb10cfe3191fda5d5c486847a2797c2e9e22ee7d5ec2c189ba2a98107e67",
                 0o755,
             ),
             "usr/libexec/nx-boot-compat/nxboot.uc": (
@@ -110,7 +110,7 @@ class SourceContractTests(unittest.TestCase):
                 0o644,
             ),
             "usr/libexec/nx-boot-compat/boot-default.uc": (
-                "d658f475a33b73f040322a0e8add293670ad566c5ec9ce1ea4fed129d7f2f33a",
+                "03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5",
                 0o644,
             ),
             "usr/libexec/rpcd/nxboot": (
@@ -316,7 +316,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertEqual(entry["depends"], {"acl": ["luci-app-nxboot"]})
         service = self.outputs["etc/init.d/nx-boot-default"][0]
         self.assertIn(b"boot-default.uc", service)
-        self.assertIn(b"--rearm", service)
+        self.assertNotIn(b"--rearm", service)
         self.assertIn(b"START=99", service)
         self.assertNotIn(b"reboot ", service.replace(b"reboot_scheduled", b""))
         default_helper = self.outputs["usr/libexec/nx-boot-compat/boot-default.uc"][0]

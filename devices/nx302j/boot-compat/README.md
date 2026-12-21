@@ -97,12 +97,12 @@ Linux A 的 `successful` 位始终保持为 0。历史 `9e/9f` 记录可以只�
 
 ## API 契约
 
-`nx-next-boot` 支持以下调用。写入操作都先取得 `/run/openwrt-default-boot.lock`，锁竞争时返回 `boot control busy`。
+`nx-next-boot` 支持以下调用。写入操作都先取得 `/run/openwrt-default-boot.lock`，锁竞争时返回 `boot control busy`。`/opt/e5/e5-next-boot` 指向该 helper，`/usr/bin/e5-next-boot` 指向 `/opt/e5/e5-next-boot`，供上游 `action`、`boot-temporary.uc` 和看板 `boot-controls.js` 复用。
 
 | 调用 | 持久默认意图 | `misc[0x800:0x820]` | 再启动 | 返回要点 |
 |---|---|---|---|---|
-| `default-openwrt` | `linux` | Linux A `2f/1e` | 不自动重启 | `persistent_default=openwrt`，`linux_successful=false`，`reboot_required=false` |
-| `android-switch` | `android` | Android B `1e/9f` | 由调用方决定 | `android_b_preserved=true`，`reboot_required=true`，`reboot_scheduled=false` |
+| `default-openwrt` / `linux` | `linux` | Linux A `2f/1e` | 不自动重启 | `persistent_default=openwrt`，`linux_successful=false`，`reboot_required=false` |
+| `android-switch` / `android` | `android` | Android B `1e/9f` | 由调用方决定 | `android_b_preserved=true`，`reboot_required=true`，`reboot_scheduled=false` |
 | `android-once` | 保持 `linux` | Android B `1e/9f` | 由调用方决定 | `android_b_preserved=true`，`pending_android_once=true`，`automatic_return=false`，`return_contract=android_handoff_required` |
 | `--rearm` | 仅 `linux` 时执行 | Linux A `2f/1e` | 无 | 默认意图为 Android 时无操作。存在一次性 Android 请求且控制页仍为 Android 时无操作 |
 | `--auto-default` | 由 `android` 或空值提升为 `linux` | Linux A `2f/1e` | 无 | 手动选择、failsafe、充电启动、试运行镜像和未知意图均无操作 |
@@ -166,7 +166,7 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 
 | 目标路径 | 模式 | SHA256 / 链接目标 |
 |---|---:|---|
-| `usr/libexec/nx-boot-compat/nx-next-boot` | `0755` | `5c3077407dcb4f00f2d32dec24d9089e7031587100389e681724722b3e2bd638` |
+| `usr/libexec/nx-boot-compat/nx-next-boot` | `0755` | `cb53eb10cfe3191fda5d5c486847a2797c2e9e22ee7d5ec2c189ba2a98107e67` |
 | `usr/libexec/nx-boot-compat/nxboot.uc` | `0644` | `a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a` |
 | `usr/libexec/nx-boot-compat/boot-default.uc` | `0644` | `03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5` |
 | `usr/libexec/rpcd/nxboot` | `0755` | `c2990eef2c28449d404cba056bd0a489866d1a5f3ec9e59124a302f491007432` |

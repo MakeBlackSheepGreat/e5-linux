@@ -95,8 +95,10 @@ NX page trims desktop-only controls; navigation and wallpapers are exact.
   changxing60 implementation. The retired NX read-only availability stub is
   replaced when it matches the recorded digest, and an old status-only
   `e5-sounds` ACL is merged up to the upstream public grants.
-- Upstream `view/mu300/boot.js`, `mu300/boot-controls.js` and the
-  `admin/system/android` menu entry are never deployed. When the `luci-align`
+- Upstream `view/mu300/boot.js` and the `admin/system/android` menu entry are
+  never deployed. The shared `mu300/boot-controls.js` is deployed because it
+  calls `mu300dash.act`, whose `os` actions resolve through the NX-safe
+  `/opt/e5/e5-next-boot` helper. When the `luci-align`
   `admin/system/nxboot` menu, `luci-app-nxboot` ACL and `nxboot/switch` view
   are present, the checklist marks the Android route as `custom_substitution`
   and removes it from `effective_missing`.
@@ -172,8 +174,9 @@ invokes rpcd, writes a block device or modifies package state.
   Existing custom methods and permissions are retained. The dedicated
   `e5-nv` role is normalized to status-only read access with `write: {}`;
   `e5-sounds` follows the upstream public ACL.
-- `mu300/boot.js` and `mu300/boot-controls.js` are always skipped. Install the
-  bounded `luci-align` `nxboot` substitution for Android switching.
+- `mu300/boot.js` is always skipped. `mu300/boot-controls.js` is deployed for
+  the upstream dashboard, while the bounded `luci-align` `nxboot` substitution
+  remains the dedicated Android switching page.
 - Target-only modules and pages are retained. This includes NX `buttons.js`,
   `nfc.js`, `product-form.js`, `refresh.js`, `wifi-ciphers.js`, charge and Wi-Fi
   sleep pages, and `nxboot` pages.

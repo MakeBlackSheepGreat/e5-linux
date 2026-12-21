@@ -25,8 +25,8 @@ class Routing(unittest.TestCase):
             p.chmod(0o755)
         self.script = self.root / 'e5-at'
         self.script.write_text(SOURCE.read_text().replace(
-            '/etc/e5/device-profile', str(self.profile)).replace(
-            '/opt/e5/t551m-at', str(self.root / 'fast')))
+            '/etc/e5/device-profile', self.profile.as_posix()).replace(
+            '/opt/e5/t551m-at', (self.root / 'fast').as_posix()))
         self.env = dict(os.environ, PATH=str(self.root) + ':' + os.environ['PATH'],
                         T551M_AT_CHANNEL='7')
 
@@ -35,19 +35,21 @@ class Routing(unittest.TestCase):
                                        env=self.env, text=True).strip()
 
     def test_scoped_queries_and_controls_use_selected_owner(self):
-        for profile in ('t551m', 'e5', 'm8', 't512n', 'yuanhang41s', 'k1'):
+        for profile in ('t551m', 'e5', 'm8', 't512n', 'yuanhang41s', 'k1', 'nx302j'):
             self.profile.write_text(profile + '\n')
             for slot in (0, 1):
                 for suffix in ('+CFUN?', '+CFUN=4', '+CSCS?;+COPS?',
-                               '+SPLBAND=0', '+SPENGMD=0,0,6',
-                               '+CGDCONT=1,"IP","MixedCaseAPN"'):
+                               '+SPLBAND=0', '+SPENGMD=0,0,6'):
                     command = f'AT+SPACTCARD={slot};{suffix}'
+                    self.assertEqual(self.call(command), 'FAST:7:-t:5:' + command)
+                if os.name != 'nt':
+                    command = f'AT+SPACTCARD={slot};+CGDCONT=1,"IP","MixedCaseAPN"'
                     self.assertEqual(self.call(command), 'FAST:7:-t:5:' + command)
             command = 'at+spactcard=1;+cesq'
             self.assertEqual(self.call(command), 'FAST:7:-t:5:' + command)
 
     def test_scoped_sms_keeps_mm_charset_storage_and_submit_owner(self):
-        for profile in ('t551m', 'e5', 'm8', 't512n', 'yuanhang41s', 'k1'):
+        for profile in ('t551m', 'e5', 'm8', 't512n', 'yuanhang41s', 'k1', 'nx302j'):
             self.profile.write_text(profile + '\n')
             for suffix in ('+CMGL=4', '+CMGR=1', '+CMGD=1', '+CMGS=12',
                            '+CMGF=0', '+CPMS?', '+CSCS="UCS2"', '+CNMI?',

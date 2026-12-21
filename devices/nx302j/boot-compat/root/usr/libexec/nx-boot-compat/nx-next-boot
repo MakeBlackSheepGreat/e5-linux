@@ -48,7 +48,7 @@ say_err() {
 }
 
 die_usage() {
-    say_err "usage: $HELPER_NAME default-openwrt|android-once|android-switch|--rearm|--auto-default|status [--json]|next"
+    say_err "usage: $HELPER_NAME default-openwrt|linux|android-once|android-switch|android|--rearm|--auto-default|status [--json]|next"
     exit 2
 }
 
@@ -1033,7 +1033,7 @@ case "$action" in
         acquire_lock
         cmd_android_once
         ;;
-    android-switch)
+    android-switch|android)
         [ "$#" -eq 1 ] || die_usage
         acquire_lock
         cmd_android_switch

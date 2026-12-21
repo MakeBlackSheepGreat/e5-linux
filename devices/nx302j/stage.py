@@ -137,8 +137,6 @@ UPSTREAM_E5_FILES = {
         0o644, None),
     'opt/e5/e5-at': (
         'rootfs/overlay/opt/e5/e5-at', 0o755, None),
-    'opt/e5/e5-next-boot': (
-        'rootfs/overlay/opt/e5/e5-next-boot', 0o755, None),
     'opt/e5/logdw.py': (
         'rootfs/overlay/opt/e5/logdw.py', 0o755, None),
     'opt/e5/vendor-start.sh': (
@@ -155,6 +153,109 @@ UPSTREAM_E5_FILES = {
         'rootfs/overlay/opt/e5/regdb-load.sh', 0o755, None),
     'opt/e5/gadget-guard.sh': (
         'rootfs/overlay/opt/e5/gadget-guard.sh', 0o755, None),
+    'etc/init.d/t551m-at': (
+        'devices/t551m/at-service', 0o755, None),
+    'etc/init.d/e5-luci': (
+        'openwrt/overlay/etc/init.d/e5-luci', 0o755, None),
+    'etc/init.d/e5-usb-watch': (
+        'openwrt/overlay/etc/init.d/e5-usb-watch', 0o755, None),
+    'etc/init.d/unisoc-battery': (
+        'openwrt/overlay/etc/init.d/unisoc-battery', 0o755, None),
+    'etc/init.d/unisoc-sms-forward': (
+        'openwrt/luci-app-t551m/root/etc/init.d/unisoc-sms-forward',
+        0o755, None),
+    'etc/hotplug.d/power_supply/80-unisoc-battery': (
+        'openwrt/overlay/etc/hotplug.d/power_supply/80-unisoc-battery',
+        0o755, None),
+    'etc/hotplug.d/usb/80-e5-usb-watch': (
+        'openwrt/overlay/etc/hotplug.d/usb/80-e5-usb-watch', 0o755, None),
+    'etc/hotplug.d/udc/80-e5-usb-watch': (
+        'openwrt/overlay/etc/hotplug.d/udc/80-e5-usb-watch', 0o755, None),
+    'etc/hotplug.d/extcon/80-e5-usb-watch': (
+        'openwrt/overlay/etc/hotplug.d/extcon/80-e5-usb-watch',
+        0o755, None),
+    'etc/hotplug.d/iface/90-e5-ttyd': (
+        'openwrt/overlay/etc/hotplug.d/iface/90-e5-ttyd', 0o755, None),
+    'usr/sbin/e5-sim': (
+        'openwrt/overlay/usr/sbin/e5-sim', 0o755, None),
+    'usr/libexec/e5-luci-revision': (
+        'openwrt/overlay/usr/libexec/e5-luci-revision', 0o755, None),
+    'usr/libexec/e5-ttyd-bind': (
+        'openwrt/overlay/usr/libexec/e5-ttyd-bind', 0o755, None),
+    'usr/libexec/e5-usb-watch': (
+        'openwrt/overlay/usr/libexec/e5-usb-watch', 0o755, None),
+    'usr/libexec/e5-usb-watch.uc': (
+        'openwrt/overlay/usr/libexec/e5-usb-watch.uc', 0o644, None),
+    'usr/libexec/e5-call-history': (
+        'openwrt/overlay/usr/libexec/e5-call-history', 0o755, None),
+    'usr/share/e5/call-history.uc': (
+        'openwrt/overlay/usr/share/e5/call-history.uc', 0o644, None),
+    'lib/upgrade/keep.d/e5-cpu': (
+        'openwrt/luci-app-t551m/root/lib/upgrade/keep.d/e5-cpu',
+        0o644, None),
+    'lib/upgrade/keep.d/unisoc-forward': (
+        'openwrt/luci-app-t551m/root/lib/upgrade/keep.d/unisoc-forward',
+        0o644, None),
+    'etc/uci-defaults/97-unisoc-upgrade-policy': (
+        'openwrt/luci-app-t551m/root/etc/uci-defaults/97-unisoc-upgrade-policy',
+        0o755, None),
+    'etc/uci-defaults/98-unisoc-ttl': (
+        'openwrt/luci-app-t551m/root/etc/uci-defaults/98-unisoc-ttl',
+        0o755, None),
+    'etc/uci-defaults/98-unisoc-wifi-sleep': (
+        'openwrt/luci-app-t551m/root/etc/uci-defaults/98-unisoc-wifi-sleep',
+        0o755, None),
+    'etc/uci-defaults/99-disable-channel-analysis': (
+        'openwrt/luci-app-t551m/root/etc/uci-defaults/99-disable-channel-analysis',
+        0o755, None),
+    'etc/uci-defaults/99-unisoc-wifi-widths': (
+        'openwrt/luci-app-t551m/root/etc/uci-defaults/99-unisoc-wifi-widths',
+        0o755, None),
+    'usr/libexec/unisoc-modem/t551m-at': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/t551m-at',
+        0o755, None),
+    'usr/libexec/unisoc-modem/forward-native': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/forward-native',
+        0o755, None),
+    'usr/libexec/unisoc-modem/lock': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/lock',
+        0o755, None),
+    'usr/libexec/unisoc-modem/lock-control': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/lock-control',
+        0o755, None),
+    'usr/libexec/unisoc-modem/boot-status': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/boot-status',
+        0o755, None),
+    'usr/libexec/unisoc-modem/wifi-station-metrics': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/wifi-station-metrics',
+        0o755, None),
+    'usr/libexec/unisoc-modem/euicc': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/euicc',
+        0o755, None),
+    'usr/libexec/rpcd/unisoc-network-performance': (
+        'openwrt/luci-app-t551m/root/usr/libexec/rpcd/unisoc-network-performance',
+        0o755, None),
+    'usr/libexec/rpcd/unisoc-euicc': (
+        'openwrt/luci-app-t551m/root/usr/libexec/rpcd/unisoc-euicc',
+        0o755, None),
+    'usr/libexec/unisoc-battery/checkpoint.uc': (
+        'openwrt/overlay/usr/libexec/unisoc-battery/checkpoint.uc',
+        0o644, None),
+    'usr/libexec/unisoc-battery/events.uc': (
+        'openwrt/overlay/usr/libexec/unisoc-battery/events.uc',
+        0o644, None),
+    'usr/libexec/unisoc-battery/read.uc': (
+        'openwrt/overlay/usr/libexec/unisoc-battery/read.uc',
+        0o644, None),
+    'usr/libexec/unisoc-battery/watch.uc': (
+        'openwrt/overlay/usr/libexec/unisoc-battery/watch.uc',
+        0o644, None),
+    'www/luci-static/resources/modemmanager_helper.js': (
+        'openwrt/overlay/www/luci-static/resources/modemmanager_helper.js',
+        0o644, None),
+    'www/luci-static/resources/view/modemmanager/status.js': (
+        'openwrt/overlay/www/luci-static/resources/view/modemmanager/status.js',
+        0o644, None),
 }
 
 MODEM_NODE_PERMS_MARKER = '# NX302J modem loader nodes:'
@@ -190,6 +291,10 @@ UPSTREAM_E5_SERVICES = (
     'e5-modem-log',
     'e5-cpu',
     'e5-sms-notify',
+    't551m-at',
+    'e5-luci',
+    'e5-usb-watch',
+    'unisoc-sms-forward',
 )
 
 IDENTITY_MODEL = '努比亚小牛 NX302J'
@@ -206,7 +311,7 @@ IDENTITY_HOOKS = (
 
 BOOT_COMPAT_FILES = {
     'usr/libexec/nx-boot-compat/nx-next-boot': (
-        '5c3077407dcb4f00f2d32dec24d9089e7031587100389e681724722b3e2bd638',
+        'cb53eb10cfe3191fda5d5c486847a2797c2e9e22ee7d5ec2c189ba2a98107e67',
         0o755,
     ),
     'usr/libexec/nx-boot-compat/nxboot.uc': (
@@ -234,6 +339,10 @@ BOOT_COMPAT_FILES = {
         0o644,
     ),
 }
+BOOT_HELPER_LINK = 'opt/e5/e5-next-boot'
+BOOT_HELPER_TARGET = '/usr/libexec/nx-boot-compat/nx-next-boot'
+BOOT_COMMAND_LINK = 'usr/bin/e5-next-boot'
+BOOT_COMMAND_TARGET = '/opt/e5/e5-next-boot'
 
 BOOT_DEFAULT_SERVICE = """#!/bin/sh /etc/rc.common
 # NX302J boot-control service. OpenWrt remains a bounded trial: no path marks
@@ -685,6 +794,14 @@ def stage_boot_compat(root):
     if create_link:
         link.symlink_to(target)
         changed.append(BOOT_DEFAULT_RC_LINK)
+    if _ensure_link(
+        root, BOOT_HELPER_LINK, BOOT_HELPER_TARGET, replace=True
+    ):
+        changed.append(BOOT_HELPER_LINK)
+    if _ensure_link(
+        root, BOOT_COMMAND_LINK, BOOT_COMMAND_TARGET, replace=True
+    ):
+        changed.append(BOOT_COMMAND_LINK)
     return {
         'status': 'integrated',
         'enabled': True,
@@ -1321,6 +1438,144 @@ def _sync_upstream_service_links(root, service):
     return changed
 
 
+def _migrate_uci_option(text, option, desired, replaceable):
+    """Replace a known legacy value or insert the upstream default."""
+    lines = text.splitlines(keepends=True)
+    pattern = re.compile(
+        r'^(\s*option\s+' + re.escape(option) +
+        r'\s+)(?:\'([^\']*)\'|"([^"]*)"|([^\s#]+))(.*)$'
+    )
+    insert_at = None
+    for index, line in enumerate(lines):
+        body = line.rstrip('\r\n')
+        ending = line[len(body):] or '\n'
+        match = pattern.match(body)
+        if match:
+            value = next(
+                value for value in match.groups()[1:4] if value is not None
+            )
+            if value in replaceable:
+                lines[index] = (
+                    match.group(1) + "'" + desired + "'" + match.group(5) + ending
+                )
+                return ''.join(lines)
+            return text
+        if insert_at is None and re.match(
+            r'^\s*config\s+core\s+[\'"]main[\'"]\s*$', body
+        ):
+            insert_at = index + 1
+    if insert_at is None:
+        return text
+    if insert_at == len(lines) and lines and not lines[-1].endswith(('\n', '\r')):
+        lines[-1] += '\n'
+    lines.insert(
+        insert_at,
+        '\toption ' + option + " '" + desired + "'\n",
+    )
+    return ''.join(lines)
+
+
+def _stage_native_modem_defaults(root, changed):
+    """Align ModemManager/LuCI consumers with upstream e12e6b0."""
+    root = Path(root).resolve()
+    config_path = root / 'etc/config/e5-sim'
+    if not config_path.exists():
+        source = TOP / 'openwrt/overlay/etc/config/e5-sim'
+        if _write_planned_file(
+            root,
+            'etc/config/e5-sim',
+            source.read_bytes().replace(b'\r\n', b'\n'),
+            0o644,
+        ):
+            changed.append('etc/config/e5-sim')
+
+    modem_path = root / 'etc/config/unisoc_modem'
+    if modem_path.is_file() and not modem_path.is_symlink():
+        text = modem_path.read_text(encoding='utf-8')
+        updated = text
+        updated = _migrate_uci_option(
+            updated, 'at_backend', 'custom', {'auto', 'mu300'}
+        )
+        updated = _migrate_uci_option(
+            updated, 'at_port', '/dev/stty_nr2', {'/dev/stty_nr1'}
+        )
+        updated = _migrate_uci_option(
+            updated,
+            'at_command',
+            '/usr/libexec/unisoc-modem/t551m-at',
+            {'/usr/libexec/unisoc-modem/nx-mm-at'},
+        )
+        updated = _migrate_uci_option(
+            updated, 'replay_timeout', '90', {'0'}
+        )
+        if updated != text and _write_planned_file(
+            root, 'etc/config/unisoc_modem',
+            updated.encode('utf-8'), _mode_for(modem_path, 0o644),
+        ):
+            changed.append('etc/config/unisoc_modem')
+
+    protocol = root / 'www/luci-static/resources/protocol/modemmanager.js'
+    if protocol.is_file() and not protocol.is_symlink():
+        text = protocol.read_text(encoding='utf-8')
+        if "o.value('keep'" not in text:
+            updated, count = re.subn(
+                r"(o\.value\(\s*'custom'\s*,\s*'custom'\s*\);)",
+                r"\1o.value('keep', _('Keep existing initial EPS bearer'));",
+                text,
+            )
+            if count != 1:
+                raise ValueError(
+                    'Unexpected ModemManager LuCI initial-EPS option'
+                )
+            if _write_planned_file(
+                root,
+                'www/luci-static/resources/protocol/modemmanager.js',
+                updated.encode('utf-8'),
+                0o644,
+            ):
+                changed.append(
+                    'www/luci-static/resources/protocol/modemmanager.js'
+                )
+
+    notify = root / 'etc/config/e5-notify'
+    if not notify.exists():
+        source = TOP / 'openwrt/overlay/etc/config/e5-notify'
+        data = re.sub(
+            rb"(?m)^(\s*option\s+sound\s+)'1'",
+            rb"\1'0'",
+            source.read_bytes().replace(b'\r\n', b'\n'),
+            count=1,
+        )
+        if _write_planned_file(
+            root, 'etc/config/e5-notify', data, 0o644
+        ):
+            changed.append('etc/config/e5-notify')
+    elif notify.is_file() and not notify.is_symlink():
+        text = notify.read_text(encoding='utf-8')
+        updated = re.sub(
+            r"(?m)^(\s*option\s+sound\s+)'1'",
+            r"\1'0'",
+            text,
+            count=1,
+        )
+        if updated != text and _write_planned_file(
+            root,
+            'etc/config/e5-notify',
+            updated.encode('utf-8'),
+            _mode_for(notify, 0o644),
+        ):
+            changed.append('etc/config/e5-notify')
+
+    adapter = HERE / 'overlay/usr/libexec/unisoc-battery/adapter.uc'
+    if _write_planned_file(
+        root,
+        'usr/libexec/unisoc-battery/adapter.uc',
+        adapter.read_bytes().replace(b'\r\n', b'\n'),
+        0o644,
+    ):
+        changed.append('usr/libexec/unisoc-battery/adapter.uc')
+
+
 def stage_upstream_services(root):
     """Install the upstream E5 runtime units."""
     root = Path(root).resolve()
@@ -1355,6 +1610,7 @@ def stage_upstream_services(root):
                 changed.append(target)
 
     _stage_upstream_logdw(root, changed)
+    _stage_native_modem_defaults(root, changed)
 
     if (root / 'opt/e5/e5-at').is_file():
         if _ensure_link(
@@ -1859,6 +2115,8 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
             copy(planned_root, TOP / 'openwrt/overlay' / name, name)
         link(planned_root, 'S11e5-board-identity', 'e5-board-identity')
         for path in (TOP / 'rootfs/overlay/opt/e5').iterdir():
+            if path.name == 'e5-next-boot':
+                continue
             if path.is_file():
                 copy(planned_root, path, 'opt/e5/' + path.name)
         stage_modem_node_perms(planned_root)

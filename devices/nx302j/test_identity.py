@@ -510,10 +510,15 @@ class Identity(unittest.TestCase):
                     (root / 'etc/init.d' / service).is_file(), service
                 )
             for relative in (
-                'opt/e5/bin/logdw', 'opt/e5/e5-at', 'opt/e5/e5-next-boot',
+                'opt/e5/bin/logdw', 'opt/e5/e5-at',
                 'usr/libexec/e5-sms-receive', 'usr/libexec/e5-sms-send',
             ):
                 self.assertTrue((root / relative).is_file(), relative)
+            self.assertTrue((root / 'opt/e5/e5-next-boot').is_symlink())
+            self.assertEqual(
+                Path(os.readlink(root / 'opt/e5/e5-next-boot')).as_posix(),
+                '/usr/libexec/nx-boot-compat/nx-next-boot',
+            )
             self.assertEqual(
                 Path(os.readlink(root / 'usr/bin/e5-at')).as_posix(),
                 '/opt/e5/e5-at',
@@ -690,6 +695,8 @@ class Identity(unittest.TestCase):
                 set(module['BOOT_COMPAT_FILES']) | {
                     'etc/init.d/nx-boot-default',
                     'etc/rc.d/S99nx-boot-default',
+                    'opt/e5/e5-next-boot',
+                    'usr/bin/e5-next-boot',
                 },
             )
 
@@ -1177,6 +1184,64 @@ class Identity(unittest.TestCase):
             second = module['stage_shared_nv_runtime'](root)
             self.assertEqual(second, ())
             self.assertEqual(content_snapshot(root), state)
+
+    def test_native_modem_defaults_migrate_legacy_owner_and_protocol(self):
+        module = load_stage()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            put(
+                root,
+                'etc/config/unisoc_modem',
+                "config core 'main'\n"
+                "\toption at_backend 'auto'\n"
+                "\toption at_port '/dev/stty_nr1'\n"
+                "\toption at_command '/usr/libexec/unisoc-modem/nx-mm-at'\n"
+                "\toption replay_timeout '0'\n",
+            )
+            put(
+                root,
+                'www/luci-static/resources/protocol/modemmanager.js',
+                b"o.value('custom','custom');\n",
+            )
+            changed = []
+            module['_stage_native_modem_defaults'](root, changed)
+            modem = (root / 'etc/config/unisoc_modem').read_text(encoding='utf-8')
+            self.assertIn("\toption at_backend 'custom'\n", modem)
+            self.assertIn("\toption at_port '/dev/stty_nr2'\n", modem)
+            self.assertIn(
+                "\toption at_command '/usr/libexec/unisoc-modem/t551m-at'\n",
+                modem,
+            )
+            self.assertIn("\toption replay_timeout '90'\n", modem)
+            protocol = (
+                root / 'www/luci-static/resources/protocol/modemmanager.js'
+            ).read_text(encoding='utf-8')
+            self.assertIn("o.value('keep'", protocol)
+            self.assertTrue((root / 'etc/config/e5-sim').is_file())
+            adapter = (
+                root / 'usr/libexec/unisoc-battery/adapter.uc'
+            ).read_text(encoding='utf-8')
+            self.assertIn('/etc/e5/device-profile', adapter)
+            self.assertIn("snapshot(root, ['sc27xx-fgu', 'battery'])", adapter)
+            notify = (root / 'etc/config/e5-notify').read_text(encoding='utf-8')
+            self.assertIn("option sound '0'", notify)
+            self.assertIn("config forward 'forward'", notify)
+            self.assertEqual(
+                {
+                    'etc/config/unisoc_modem',
+                    'www/luci-static/resources/protocol/modemmanager.js',
+                    'etc/config/e5-sim',
+                    'etc/config/e5-notify',
+                    'usr/libexec/unisoc-battery/adapter.uc',
+                },
+                set(changed),
+            )
+            before = content_snapshot(root)
+            second = []
+            module['_stage_native_modem_defaults'](root, second)
+            self.assertEqual(second, [])
+            self.assertEqual(content_snapshot(root), before)
 
 
 if __name__ == '__main__':

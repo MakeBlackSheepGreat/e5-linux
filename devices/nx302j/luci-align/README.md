@@ -63,7 +63,7 @@
 | `device.js` | `ae59e6a8256365b6107a20b3a7a11030cfb0b9e3265ce4e78d2b831b6e887f0d` | `a69d72233ed46380d48cbd4aec246815b9319d29c49cc22461697a4a8f19588a` | 保留 NX | 真机含 `NFC.mount`、`Buttons.mount` 和 NX USB/LAN 策略；上游及当前 `common.js` 合并成本高，未覆盖 |
 | `euicc.js` | `d78dacc88804abeb5e0f98effa60f40eb22240befb4d16f14fe9ba5f86b5badc` | `909a0a06f72b9e523a4a74f17b6cb6f08d3eaf2df3f8ad1f1aeacafad700e5b2` | 保留 NX | 真机含 `crypto.getRandomValues` 任务令牌、取消和通知细化逻辑；上游版本缺少这些 NX 功能 |
 | `forward.js` | `05d9743cb18f9d35f06ac96f79059a18ee050a943263d3d1074e86f18043eaf6` | `348f18a4ca28dcf11c666d8636bbec5d492f71e7de789f1cb2258dc5e081329b` | **对齐并保留身份** | 采用上游 `handleSave*` 钩子，仅把默认 Bark `group` 从 `SMS` 改为 `NX302J`，输出 `c17d47af...` |
-| `home.js` | `b3030e237526c5d89d98422540ccf666382909ee841bb7c455b34146c879e938` | `ebf3515d27edcd6d60046b5e791b3015c3fce1d5fa4ecf916983ee746427ffac` | 保留 NX | 上游引用 `boot-controls` 和 `callBootAct`，属于永久/临时启动合同；NX 看板使用 `selectedSlot`、`mergeCell` 并保持有界启动 |
+| `home.js` | `b3030e237526c5d89d98422540ccf666382909ee841bb7c455b34146c879e938` | `ebf3515d27edcd6d60046b5e791b3015c3fce1d5fa4ecf916983ee746427ffac` | 保留 NX | 上游看板已部署公共 `boot-controls.js`，其 `callBootAct` 经安全 `/opt/e5/e5-next-boot` 软链接到 NX helper；NX 看板继续保留 `selectedSlot`、`mergeCell` 和有界启动扩展 |
 | `locks.js` | `4d686911bcc34e4efbea05ffbc446129831bb62633140e877790dcf24e432547` | `46c1e8d91192440c258c377a8e6ac2f27588f73f9a100c14f2df5e2496847998` | 保留 NX | 真机含 `selectedSlot` 操作前后校验、`mergeCell` 和清除锁定二次确认；上游基于全局 `simSlot` |
 | `settings.js` | `30a76141150b2759cae5c35b0549a42b2ea8232b3057480ab072b36fed608dd6` | `ec911eb680e111487dfa146da346e2ade33e9d807938154d88ebbd2b0f2b619e` | 保留 NX | 真机含 `product-form` 产品表单、双卡设置和 `refresh`；上游覆盖会丢 NX 专有扩展 |
 | `sim.js` | `a46eeaa1cc3ea37e01ee6235f0ae29d0b01cbaf937435b5becc973779510f89e` | `22d47a9681fc32a29c271d14abed81387feee57132248f76ab2f91f749d67c08` | 保留 NX | 真机为 NX 双卡与 V50 物理卡源页面；上游 `data-sim.js`、`sim-pin.js` 尚未纳入本 overlay |
@@ -81,7 +81,7 @@
 | `view/mu300/forward.css` | `07375ba1777753ba02572fa93d317de9fdc084e4739190c665776f80c3058ca9` | 原样补齐。 |
 | `view/mu300/sounds.js` | `68bb181042ab1a1363ee89b2280388891ff2fdd993fa6d0efb1ac80f64d93ea4` | 排除。属于音频范围，本次不修改音频或蓝牙。 |
 
-真机 `/www/luci-static/resources/mu300/vendor/jsQR.js` 与上游同为 `bc40c8a1...`，许可文件同为 `c6596eb7...`，无需覆盖。上游缺失的支持模块 `boot-controls.js`、`data-sim.js`、`sim-pin.js`、`traffic-alert.js` 未加入，因为它们会引入永久/临时启动或 NX `common.js` 不存在的接口，且没有对应安全后端合同。
+真机 `/www/luci-static/resources/mu300/vendor/jsQR.js` 与上游同为 `bc40c8a1...`，许可文件同为 `c6596eb7...`，无需覆盖。公共 `boot-controls.js` 已随 `luci-runtime` 部署，`data-sim.js`、`sim-pin.js`、`traffic-alert.js` 也已在真机资源目录中，需继续逐页核对浏览器行为与后端合同。
 
 ## 使用方式
 
@@ -121,7 +121,7 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/luci-align -p 
 ## 未解决项与验收边界
 
 - 11 个 NX 页面差异选择保留现有真机版本，尚未做上游增量与 NX 扩展的三向合并。它们是 `apn.js`、`at.js`、`device.js`、`euicc.js`、`home.js`、`locks.js`、`settings.js`、`sim.js`、`sms.css`、`sms.js`、`traffic.js`。直接覆盖会分别丢失 IPv6/附着、NFC/按键、crypto 任务令牌、有界启动、产品表单、双卡或操作前后卡槽校验。
-- 上游 `boot-controls.js`、`data-sim.js`、`sim-pin.js`、`traffic-alert.js` 和相关后端接线未纳入。若要采用上游 `home.js`、`sim.js`、`traffic.js`，需要先完成共享前端模块和安全后端评审。
+- 上游 `boot-controls.js` 已通过安全 `e5-next-boot` 链接接入。`data-sim.js`、`sim-pin.js`、`traffic-alert.js` 的真实浏览器操作与后端结果仍待逐页验收。
 - 本 overlay 仍不写 `sounds.js`；音频由独立 `audio-stage.py`、`sound-lts.py` 与上游公共 `e5-sounds` 组件处理。
 - `e5-cpu` 采用独立 `e5-cpu` ACL，未并入现有 `luci-app-mu300` 角色。若目标使用只获 `luci-app-mu300` 权限的非 root LuCI 会话，需要在部署方案中单独决定授权组。
 - 本组件是增量 overlay，归档不携带真机已有 NX 扩展、`common.js` 或上游未采用的页面；应用到现有 NX 根目录后保持这些文件原位。

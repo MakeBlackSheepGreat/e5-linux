@@ -1,5 +1,9 @@
 # NX302J ModemManager 与 Unisoc 对齐分片
 
+> 历史离线候选记录，2026-12-18 快照用于保留迁移来源。当前真机已运行
+> ModemManager + Unisoc，并以 `e5-linux@e12e6b0` 的公共 `t551m-at`
+> 接口对齐；当前状态见项目根仓库 2026-12-21 验收文档。
+
 本目录推进 NX302J 原生 ModemManager 和内置 Unisoc 插件对齐畅行 60。当前交付为
 可离线检查和打包的候选，真机状态保持原样。`hardware_verified=false`，候选尚未
 部署，快照中旧移动 IPv4 仍由既有 AT 所有者维持。
@@ -93,12 +97,13 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/modem-align -p
 
 ### phase-b-cutover
 
-共 7 个文件。包含共享 `e5-sipc-wwan`、畅行 60 的 APN 与漫游工具，以及仅供
-未来切换使用的 `usr/libexec/unisoc-modem/nx-mm-at`。
+共 8 个文件。包含共享 `e5-sipc-wwan`、畅行 60 的 APN 与漫游工具，以及
+上游公共 `usr/libexec/unisoc-modem/t551m-at` 和 `etc/init.d/t551m-at`。
 
-`nx-mm-at` 适配 NX302J 的 custom AT 后端契约，只调用现有 MM 的
-`mmcli --command`。MM 未运行或 `mmcli` 缺失时立即失败，不打开
-`/dev/stty_nr*`，不退回旧 AT 工具或其他旧网络所有者。
+ModemManager 独占 nr1，`t551m-at` 使用 nr2 作为交互通道、nr6/nr7 作为采集
+通道；环号集合与 `sipc_wwan` 的 `cmd_ring=1`、`urc_ring=0`、
+`drain_rings=3` 不重叠。NX302J 的 `e5-at` 将该设备 profile 接入同一条
+上游公共路由，不再保留私有 `nx-mm-at`。
 
 ### projections
 
@@ -107,9 +112,9 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/modem-align -p
 - `projections/activation-network.batch` 将 WAN 设为 `modemmanager`、
   `device=unisoc-sipc`、`apn_auto=1`、`iptype=ipv4`、
   `init_epsbearer=keep`、`sourcefilter=0`，并删除 `wan6`。
-- `projections/activation-unisoc-modem.batch` 将 AT 后端切到
-  `nx-mm-at`，把 `replay_timeout` 暂设为 `0`，并将两个 SIM 的
-  `allow_roaming` 设为 `0`。
+- `projections/activation-unisoc-modem.batch` 将 AT 后端切到上游
+  `t551m-at`、端口设为 `/dev/stty_nr2`、`replay_timeout` 恢复为 `90`，
+  并将两个 SIM 的 `allow_roaming` 设为 `0`。
 
 这两个文件只用于后续有界试启动时生成 UCI 差异。不得把它们复制到
 `/etc/config/network` 或 `/etc/config/unisoc_modem`。
@@ -167,8 +172,8 @@ hardware_verified=0
    `/sys/class/wwan/wwan*at*` 和 `/dev/wwan0at0`。
 5. 在试启动根应用两个投影中的 UCI 差异。初始 WAN 只请求 IPv4。当前实测默认
    路由与目标 `sipa_eth0` 一致，可继续保留现有 IPv4 出口目标。
-6. `replay_timeout=0` 只用于首次有界试启动。该设置会跳过当前 `lte`、`nr` 锁状态
-   的启动回放，相关功能在重新设计 MM 顺序的回放流程前保持未完成。
+6. `replay_timeout=90` 使用上游启动锁回放合同；`lock-control` 与
+   `t551m-at` 的独立通道必须同时存在，避免占用 ModemManager 的 nr1。
 7. 首次启动只验证 MM 枚举、单 AT 所有者、IPv4 地址、默认路由、DNS、HTTP
    出口和断线恢复。短信、通话、eSIM、双卡切换和 IPv6 不在本轮启用范围。
 8. `e5-linux/AGENTS.md` 要求运行迁移至少六轮记录完整回归。当前测试均为离线测试，
@@ -181,7 +186,7 @@ hardware_verified=0
 | SIPC 双读者 | 风险最高。`sipc_wwan` 与 `stty_nr0/1` 的任何旧读者互斥，错误并发可占满 ring 并触发 CP 断言 |
 | WWAN 端口硬件注册 | 未加载 `sipc_wwan`，只确认平台拓扑为 `sipc-virt/core@5/channel@6`，真实 `wwan*at*` 路径待试启动验证 |
 | APN 与漫游工具 | 当前 ucode 版本与 MM 补丁版协议不兼容，必须在试启动根整体替换为 `phase-b-cutover` |
-| 启动锁回放 | MM 启动前回放依赖平台 AT 后端，`replay_timeout=0` 会暂时跳过 `lte`、`nr` 回放，后续需要单独设计 |
+| 启动锁回放 | 已改为上游 `lock-control` 与 `t551m-at` 的 nr2/nr6/nr7 独立通道，仍需跨重启回归 |
 | `e5-network-recovery` | 缺少 `dbus-utils`，并且依赖的两字段 `roaming policy` 与当前实现不符 |
 | `modemmanager-rpcd` | 缺少 `lua-cjson`，当前未纳入候选 |
 | `e5-mm-state` | 缺少 `/usr/libexec/e5-background` 与 `dbus_next` wheel，当前未纳入候选 |
@@ -196,9 +201,8 @@ hardware_verified=0
 |---|---|
 | `modem_align.py` | 离线构建、校验和激活阻塞报告工具 |
 | `probe-readonly.sh` | 固定只读采集脚本，已通过实机只读运行 |
-| `assets/nx-mm-at` | MM 唯一 AT 转发适配器 |
-| `assets/activation-network.batch` | 非运行 WAN IPv4 投影 |
 | `assets/activation-unisoc-modem.batch` | 非运行 AT 后端与漫游投影 |
+| `assets/activation-network.batch` | 非运行 WAN IPv4 投影 |
 | `evidence/nx302j-readonly-20261218.json` | 脱敏只读快照 |
 | `candidate/manifest.json` | 候选来源、哈希、阶段、依赖和阻塞条件 |
 | `candidate/payload.tar` | 可离线检查的三阶段候选归档 |

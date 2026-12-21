@@ -786,6 +786,24 @@ class RuntimeTransactionTests(unittest.TestCase):
         self.assertEqual(state["next_boot"], "android")
         self.assertFalse(state["reboot_required"])
 
+    def test_upstream_next_boot_linux_and_android_aliases(self) -> None:
+        fixture = self.fixture
+        fixture.seed(ANDROID_BLOCK, intent="android")
+        linux_alias = fixture.run("linux")
+        self.assertEqual(linux_alias.returncode, 0, linux_alias.stderr)
+        linux_payload = json.loads(linux_alias.stdout)
+        self.assertEqual(linux_payload["op"], "default_openwrt")
+        self.assertEqual(linux_payload["next_boot"], "openwrt")
+        self.assertFalse(linux_payload["reboot_scheduled"])
+
+        android_alias = fixture.run("android")
+        self.assertEqual(android_alias.returncode, 0, android_alias.stderr)
+        android_payload = json.loads(android_alias.stdout)
+        self.assertEqual(android_payload["op"], "android_switch")
+        self.assertEqual(android_payload["next_boot"], "android")
+        self.assertTrue(android_payload["reboot_required"])
+        self.assertFalse(android_payload["reboot_scheduled"])
+
     def test_android_once_keeps_openwrt_default_and_requires_handoff(self) -> None:
         fixture = self.fixture
         fixture.seed(LINUX_BLOCK, intent="linux")
