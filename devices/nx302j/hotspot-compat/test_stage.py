@@ -85,31 +85,27 @@ class UpstreamRecognition(unittest.TestCase):
         api = stage.patch_common_api(COMMON_API_UPSTREAM.read_bytes())
         dash = stage.patch_e5_dash(E5_DASH_UPSTREAM.read_bytes())
         self.assertEqual(api.decode('utf8').count(stage.MARKER), 1)
-        self.assertEqual(dash.decode('utf8').count(stage.MARKER), 1)
         self.assertIn('hotspot.runtime()', api.decode('utf8'))
-        self.assertIn('hotspot.runtime()', dash.decode('utf8'))
+        self.assertEqual(
+            dash,
+            E5_DASH_UPSTREAM.read_bytes().replace(b'\r\n', b'\n'),
+        )
 
     def test_patched_status_uses_standard_uci_runtime(self):
         api = stage.patch_common_api(COMMON_API_UPSTREAM.read_bytes()).decode('utf8')
         dash = stage.patch_e5_dash(E5_DASH_UPSTREAM.read_bytes()).decode('utf8')
         self.assertIn("let st = hotspot.runtime()?.[cfg.radio];", api)
-        self.assertIn("radio=hotspot.runtime()?.[ap.radio]", dash)
+        self.assertIn("radio=runtime?.[ap.radio]", dash)
+        self.assertNotIn(stage.MARKER, dash)
         self.assertIn(stage.MARKER, api)
-        self.assertIn(stage.MARKER, dash)
 
     def test_marker_with_modified_optional_content_is_rejected(self):
         api = (
             "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';\n"
             + stage.MARKER + '\nmodified\n'
         ).encode('utf8')
-        dash = (
-            "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';\n"
-            + stage.MARKER + '\nmodified\n'
-        ).encode('utf8')
         with self.assertRaisesRegex(ValueError, 'common api.uc hotspot marker has unknown content'):
             stage.patch_common_api(api)
-        with self.assertRaisesRegex(ValueError, 'e5 dash.uc hotspot marker has unknown content'):
-            stage.patch_e5_dash(dash)
 
     def test_pinned_e5_source_is_accepted_and_staged_standard(self):
         raw = E5_UPSTREAM.read_bytes()
@@ -348,9 +344,12 @@ class StagingBehavior(unittest.TestCase):
             unrelated.write_bytes(b'preserve-me\x00\n')
             unrelated_stat = unrelated.stat()
             first = stage.stage(root)
-            self.assertEqual(set(first['changed']), {stage.HOTSPOT, stage.COMMON_API, stage.E5_DASH})
+            self.assertEqual(set(first['changed']), {stage.HOTSPOT, stage.COMMON_API})
             self.assertIn('hotspot.runtime()', (root / stage.COMMON_API).read_text('utf8'))
-            self.assertIn('hotspot.runtime()', (root / stage.E5_DASH).read_text('utf8'))
+            self.assertEqual(
+                (root / stage.E5_DASH).read_bytes(),
+                dash_fixture().replace(b'\r\n', b'\n'),
+            )
             self.assertEqual(unrelated.read_bytes(), b'preserve-me\x00\n')
             self.assertEqual(unrelated.stat().st_mtime_ns, unrelated_stat.st_mtime_ns)
             self.assertEqual(stage.stage(root)['changed'], ())
@@ -415,7 +414,7 @@ class StagingBehavior(unittest.TestCase):
             self.assertEqual(list(root.rglob('*.hotspot-compat.tmp')), [])
             self.assertEqual(list(root.rglob('*.hotspot-restore.tmp')), [])
             report = stage.stage(root)
-            self.assertEqual(set(report['changed']), {stage.HOTSPOT, stage.COMMON_API, stage.E5_DASH})
+            self.assertEqual(set(report['changed']), {stage.HOTSPOT, stage.COMMON_API})
             self.assertEqual(stage.check(root)['issues'], ())
 
     def test_unique_temps_and_fsync_precede_atomic_replace(self):
@@ -439,12 +438,12 @@ class StagingBehavior(unittest.TestCase):
             with mock.patch.object(stage.os, 'fsync', side_effect=record_fsync) as synced, \
                     mock.patch.object(stage.os, 'replace', side_effect=record_replace):
                 report = stage.stage(root)
-            self.assertEqual(len(report['changed']), 3)
+            self.assertEqual(len(report['changed']), 2)
             first_replace = next(index for index, event in enumerate(events)
                                  if event[0] == 'replace')
             self.assertEqual(len([event for event in events[:first_replace]
-                                  if event[0] == 'fsync']), 3)
-            self.assertGreaterEqual(synced.call_count, 3)
+                                  if event[0] == 'fsync']), 2)
+            self.assertGreaterEqual(synced.call_count, 2)
             self.assertEqual(fixed.read_bytes(), b'preexisting-compatible-name\n')
             self.assertEqual(stage.check(root)['issues'], ())
 

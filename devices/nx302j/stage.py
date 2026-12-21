@@ -159,6 +159,12 @@ UPSTREAM_E5_FILES = {
         'openwrt/overlay/etc/init.d/e5-luci', 0o755, None),
     'etc/init.d/e5-usb-watch': (
         'openwrt/overlay/etc/init.d/e5-usb-watch', 0o755, None),
+    'etc/init.d/e5-telnetd': (
+        'openwrt/overlay/etc/init.d/e5-telnetd', 0o755, None),
+    'etc/sysctl.d/10-e5-printk.conf': (
+        'openwrt/overlay/etc/sysctl.d/10-e5-printk.conf', 0o644, None),
+    'usr/share/e5/mgmt.nft': (
+        'openwrt/overlay/usr/share/e5/mgmt.nft', 0o644, None),
     'etc/init.d/unisoc-battery': (
         'openwrt/overlay/etc/init.d/unisoc-battery', 0o755, None),
     'etc/init.d/unisoc-sms-forward': (
@@ -294,6 +300,7 @@ UPSTREAM_E5_SERVICES = (
     't551m-at',
     'e5-luci',
     'e5-usb-watch',
+    'e5-telnetd',
     'unisoc-sms-forward',
 )
 

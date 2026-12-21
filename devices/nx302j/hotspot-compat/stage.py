@@ -237,12 +237,9 @@ def patch_e5_dash(raw: bytes) -> bytes:
     import_line = "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';"
     if import_line not in text:
         raise ValueError('e5 dash.uc does not import the hotspot compatibility module')
-    if MARKER in text:
-        if text.count(DASH_NEW) != 1 or text.count(MARKER) != 1:
-            raise ValueError('e5 dash.uc hotspot marker has unknown content')
-        return text.encode('utf-8')
-    patched = _replace_block(text, DASH_OLD, DASH_NEW, 'e5 dash.uc')
-    return patched.encode('utf-8')
+    # e12e6b0 already reads network.wireless status and passes it into
+    # wifi_status. Keep the upstream file byte-identical.
+    return text.encode('utf-8')
 
 
 def patch_luci_wireless(raw: bytes) -> bytes:
