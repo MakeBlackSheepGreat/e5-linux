@@ -1,21 +1,36 @@
-# NX302J 原生 e5-charge 充电后端
+# NX302J 上游 e5-charge RPC 与板级分派
 
 ## 设计
 
-本目录只安装上游 `e5-charge` 对象和 NX302J 板级策略：
+本目录以 `e5-linux@e12e6b0` 的上游 `luci-app-t551m` 为 RPC 基线，并保留
+NX302J 的 BQ256xx/SC27xx 板级策略：
 
-- UCI：`e5-charge.main`，配置文件 `/etc/config/e5-charge`
-- 原生服务：`/etc/init.d/e5-charge`、`/usr/libexec/e5-charge`
-- 运行状态：`/run/e5-charge.json`
-- 写锁：`/run/e5-charge.lock`
-- 板级策略：`/usr/libexec/e5-charge-core.uc`
-- 策略 CLI：`/usr/libexec/e5-charge-cli.uc`
-- RPC helper：`/usr/libexec/rpcd/e5-charge`
+- `/usr/libexec/rpcd/e5-charge` 原字节安装上游 Python shim，权限 `0755`。
+- `/usr/lib/e5/e5_charge.py` 以上游模块为基线，仅在文件末尾追加 NX302J
+  板级分派代码，权限 `0644`。
+- 只有 `/etc/e5/device-profile` 等于 `nx302j` 时启用板级分派。此时
+  `METHODS` 保留上游的 `get`、`configure`、`full_once`，并增加
+  `pause`、`resume`。其他板型继续执行上游的 `/sys/class/power_supply`
+  状态读取、UCI 写入和 `/etc/init.d/e5-charge reload` 逻辑。
+- `/usr/libexec/e5-charge-core.uc` 是 NX302J 唯一策略所有者，
+  `/usr/libexec/e5-charge-cli.uc` 是导入该控制器的薄 CLI。
+  `/opt/nx-e5/nx-charge.uc` 仅为兼容转发入口，不拥有策略。
+- NX 的 `get` 无锁执行 `/usr/bin/ucode /usr/libexec/e5-charge-cli.uc get`。
+- NX 的 `configure`、`full_once`、`pause`、`resume` 统一通过
+  `/usr/bin/flock -n /run/e5-charge.lock` 串行调用 CLI。子进程使用固定
+  argv 列表，禁用 shell 拼接。
+- `configure` 在启动子进程前严格验证 `enabled`、`start`、`stop` 和可选的
+  `power_on`。`power_on` 缺省、`None` 或空字符串时省略该参数，整数 `0`
+  会原样传递。
+- RPC 解析 CLI 的 JSON 对象并保留 core 返回的 `ok`、`error` 与全部字段。
+  写操作无输出且退出码为 `1` 时返回 `charge_busy`，其余缺失输出、坏
+  JSON 或非对象结果返回 `charge_unavailable`。
 
-`tools/nx-display/nx-charge.uc` 是唯一包含 NX302J bq256xx/sc27xx-fgu 策略和
-硬件写入逻辑的板级实现。原生 `/usr/libexec/e5-charge`、RPC helper、屏幕 UI 和
-薄别名 `/opt/nx-e5/nx-charge.uc` 都进入同一个控制器。RPC 只注册
-`e5-charge` 一个对象；ACL 不再声明旧对象名，状态和锁也不再使用旧路径。
+本目录不覆盖 `www/luci-static/resources/mu300/charge.js`，也不安装
+`usr/share/rpcd/acl.d/luci-app-nx-charge.json`。上游 `charge.js` 与上游
+`luci-app-mu300.json` ACL 保持原样。屏幕 UI 和 UFI 继续复用 core 返回的
+`supported/available/capacity/current_ma/status/online/enabled/start/stop/`
+`power_on/full_once/paused/stopped/reason/pending/nx_gate/charge_type` 字段。
 
 ## 生成目标
 
@@ -24,13 +39,12 @@
 | `usr/libexec/e5-charge-core.uc` | 0644 |
 | `usr/libexec/e5-charge-cli.uc` | 0644 |
 | `opt/nx-e5/nx-charge.uc` | 0644 |
+| `usr/lib/e5/e5_charge.py` | 0644 |
 | `usr/libexec/e5-charge` | 0755 |
 | `etc/init.d/e5-charge` | 0755 |
 | `usr/libexec/rpcd/e5-charge` | 0755 |
-| `usr/share/rpcd/acl.d/luci-app-nx-charge.json` | 0644 |
-| `www/luci-static/resources/mu300/charge.js` | 0644 |
 
-`stage.py` 返回这些目标文件，`charge-stage.py` 是兼容委托入口。基础 e5 rootfs
+`stage.py` 返回上述文件，`charge-stage.py` 是兼容委托入口。基础 e5 rootfs
 提供 `/etc/config/e5-charge`，staging 保留现有用户配置。
 
 ## 保留的 NX302J 行为
@@ -47,13 +61,17 @@
 
 ```powershell
 python -B -X utf8 -m unittest discover -s devices/nx302j/charge-rpc -p "test_*.py" -q
-python -B -X utf8 -m unittest discover -s devices/nx302j/charge-boot-gate -p "test_*.py" -q
+python -B -X utf8 devices/nx302j/test_identity.py -q
+python -B -X utf8 devices/nx302j/test_stage_runtime.py -q
 ```
 
 ## 剩余风险
 
-- 当前主机没有真实 `ucode` 可执行文件，Node harness 只验证语义，最终仍须在目标机
-  验证真实 ucode 模块导入、rpcd 与 ubus ACL。
+- 当前主机没有真实 `ucode` 可执行文件，离线测试验证 Python 分派、CLI
+  argv、JSON 映射和既有 core 策略语义，最终仍须在目标机验证真实 ucode
+  模块导入、rpcd 与 ubus ACL。
+- 上游 `luci-app-mu300.json` ACL 只授权 `get`、`configure`、`full_once`。
+  `pause` 与 `resume` 为 NX 板级扩展，上游网页不提供对应按钮。
 - 仓库外旧的 Python 回退路径如果仍被独立工具调用，需要按各自所有权迁移。
-- `tools/nx-display/build_native_ui.py` 仍负责组合板级策略与原生 UI；本目录不修改
-  该上游公共打包脚本。
+- `tools/nx-display/build_native_ui.py` 仍负责组合板级策略与原生 UI；本目录
+  不修改该上游公共打包脚本。

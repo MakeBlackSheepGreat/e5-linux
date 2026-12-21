@@ -27,11 +27,7 @@ def audit_project(root: Path) -> list[dict[str, Any]]:
     nx_charge_ui = _read(root / "tools/nx-display/nx-charge-ui.uc")
     app_js = _read(root / "e5-linux/devices/common/infoscreen/base/app.js")
     mobile_js = _read(root / "e5-linux/devices/common/infoscreen/mobile.js")
-    charge = (
-        _read(root / "e5-linux/devices/nx302j/charge-rpc/charge-dispatch.uc")
-        + "\n"
-        + _read(root / "e5-linux/devices/nx302j/charge-rpc/stage.py")
-    )
+    charge = _read(root / "e5-linux/devices/nx302j/charge-rpc/stage.py")
     boot_rpc = _read(
         root
         / "e5-linux/devices/nx302j/boot-compat/root/usr/libexec/nx-boot-compat/nxboot.uc"
