@@ -27,7 +27,7 @@ MODULE_PATH = HERE / 'stage-runtime.py'
 ARTIFACT_ROOT = HERE.parents[2]
 DEFAULT_ARCHIVE = ARTIFACT_ROOT / 'artifacts/nx-display/native/native-ui.tgz'
 EXPECTED_MANIFEST_SHA256 = (
-    '65e6a00c256d3324d840b17aac6d1563a141b4d08a8b977bc8ffae0f1476e38c'
+    'fdc19d6f69eda3bb11d9736c3522d327023afab5294c3c0fcf7a010eb2919046'
 )
 
 ROOT_LIBRARIES = (
