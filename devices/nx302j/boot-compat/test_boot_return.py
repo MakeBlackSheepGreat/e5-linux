@@ -471,6 +471,14 @@ class StaticSafetyTests(unittest.TestCase):
         self.assertIn("LINUX_HEX=5f61000042434142010200002f001e", text)
         self.assertIn("ANDROID_LEGACY_HEX", text)
         self.assertIn("misc readback mismatch; original page restored", text)
+        self.assertIn(
+            '[ -b /dev/block/by-name/boot_a ] || [ "$TEST_MODE" = 1 ]',
+            text,
+        )
+        self.assertNotIn(
+            '[ ! -b /dev/block/by-name/boot_a ] || [ "$TEST_MODE" = 1 ]',
+            text,
+        )
 
     def test_all_three_components_carry_review_markers(self) -> None:
         self.assertIn("NX302J_HEALTH_GUARD_V2", GUARD.read_text(encoding="utf-8"))

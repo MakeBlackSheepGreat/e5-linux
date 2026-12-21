@@ -14,6 +14,7 @@ import os
 import re
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -36,6 +37,53 @@ def run(*args, **kwargs):
     subprocess.run([str(x) for x in args], check=True, **kwargs)
 
 
+def profile_boot_cmdline(profile, stage=None):
+    if profile == 'nx302j':
+        if stage is None:
+            stage = runpy.run_path(str(TOP / 'devices/nx302j/stage.py'))
+        return stage['BOOT_CMDLINE']
+    if profile in ('t512n', 'lym10k'):
+        return 'e5.lkpad=0000000000'
+    return ''
+
+
+def expected_boot_cmdline(profile, stage=None):
+    cmdline = profile_boot_cmdline(profile, stage)
+    return ' '.join(part for part in (cmdline, 'e5.part_v=2') if part)
+
+
+def installed_packages(root):
+    return set(re.findall(
+        r'^P:(.+)$', (root / 'lib/apk/db/installed').read_text(), re.M))
+
+
+def host_apk_command(apk, root, *args):
+    return [
+        str(apk), '--root', str(root), '--arch', 'aarch64_generic',
+        '--allow-untrusted', '--no-progress', '--no-scripts', *args,
+    ]
+
+
+def write_host_wrappers(work, root, apk, qemu):
+    hostbin = work / 'hostbin'
+    hostbin.mkdir()
+    ucode = hostbin / 'ucode'
+    ucode.write_text(
+        '#!/bin/sh\n'
+        'unset LD_PRELOAD\n'
+        f'exec {shlex.quote(str(qemu))} -L {shlex.quote(str(root))} '
+        f'{shlex.quote(str(root / "usr/bin/ucode"))} "$@"\n'
+    )
+    ucode.chmod(0o755)
+    apk_wrapper = hostbin / 'apk'
+    apk_wrapper.write_text(
+        '#!/bin/sh\n'
+        f'exec {shlex.quote(str(apk))} "$@"\n'
+    )
+    apk_wrapper.chmod(0o755)
+    return hostbin
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--profile', choices=MODELS, required=True)
@@ -47,6 +95,10 @@ def main():
     p.add_argument('--lpac-apks', type=Path, required=True)
     p.add_argument('--release-version', help='Optional explicit private release version')
     p.add_argument('--cc', default='aarch64-linux-gnu-gcc')
+    p.add_argument('--host-apk', type=Path,
+                   help='x86_64 apk tool for hosts without reliable arm64 user emulation')
+    p.add_argument('--qemu-aarch64', type=Path,
+                   default=Path('/usr/bin/qemu-aarch64-static'))
     a = p.parse_args()
     runpy.run_path(str(TOP / 'openwrt/bundle/flash.py'))['validate_installer_busybox'](a.busybox)
     wifi_build = runpy.run_path(str(TOP / 'openwrt/wifi-sae-state.py'))['inspect'](a.wifi_apks)
@@ -110,34 +162,88 @@ def main():
         for old in (f'etc/modules.d/usb-host-{kind}', f'etc/modules.d/56-usb-host-{kind}'):
             (root / old).unlink(missing_ok=True)
     # apk handles the package database/dependencies; never copy just /sbin/block.
-    run('docker', 'run', '--rm', '--platform', 'linux/arm64',
-        '-v', f'{root}:/target', '-v', f'{a.block_apk.resolve()}:/input/block.apk:ro',
-        '-v', f'{TOP / "out/openwrt"}:/modem:ro',
-        '-v', f'{a.wifi_apks.resolve()}:/wifi-sae:ro',
-        '-v', f'{a.iwinfo_apks.resolve()}:/iwinfo-ap-scan:ro',
-        '-v', f'{TOP / "openwrt/upgrade-uhttpd.sh"}:/upgrade-uhttpd.sh:ro',
-        '--entrypoint', '/bin/sh', a.apk_image, '-ec',
-        # Match the existing MU300 builder: transient index/download failures
-        # retry in this staging tree, without restarting every model's package.
-        'apk_retry() { attempt=1; while ! apk "$@"; do '
-        '[ "$attempt" -lt 3 ] || return 1; attempt=$((attempt + 1)); '
-        'echo "Retrying apk download (attempt $attempt/3)" >&2; sleep 3; done; }; '
-        'apk --root /target --no-scripts --no-network add --allow-untrusted /input/block.apk ' + modem_args + ' ' + wifi_args + ' ' + iwinfo_args + ' && '
-        'mkdir /tmp/modem-verify && apk extract --allow-untrusted --destination /tmp/modem-verify /modem/' + modem_daemon + ' && '
-        'cmp /target/usr/sbin/ModemManager /tmp/modem-verify/usr/sbin/ModemManager && '
-        'ucode /target/usr/libexec/unisoc-modem/disable-channel-analysis /target && '
-        'ucode /target/usr/libexec/unisoc-modem/limit-wifi-widths /target && '
-        # Incremental builds must also add newly mandatory packages to old bases.
-        'apk_retry --root /target update >/dev/null && '
-        'sh /upgrade-uhttpd.sh /target && '
-        'apk_retry --root /target --no-scripts add dnsmasq-full ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn luci-i18n-ttyd-tr iw-full '
-        'python3-openssl ca-bundle rpcd-mod-ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop ucode-mod-rtnl ucode-mod-nl80211 && '
-        'sh /target/usr/libexec/e5-ttyd-bind /target && '
-        'ln -sf ../init.d/ttyd /target/etc/rc.d/S99ttyd && '
-        'ln -sf ../init.d/ttyd /target/etc/rc.d/K50ttyd && '
-        'ucode /target/usr/libexec/unisoc-modem/disable-stock-upgrade /target')
+    if a.host_apk:
+        if not a.host_apk.is_file() or not a.qemu_aarch64.is_file():
+            p.error('--host-apk and --qemu-aarch64 must point to executable files')
+        apk = a.host_apk.resolve()
+        qemu = a.qemu_aarch64.resolve()
+        hostbin = write_host_wrappers(a.work, root, apk, qemu)
+        env = dict(os.environ,
+                   PATH=str(hostbin) + os.pathsep + os.environ.get('PATH', ''))
+        local_apks = [
+            a.block_apk,
+            *(TOP / 'out/openwrt' / n for n in modem_names),
+            *(a.wifi_apks / n for n in sorted(wifi_build['apks'])),
+            *(a.iwinfo_apks / n for n in sorted(iwinfo_build['apks'])),
+        ]
+        run(*host_apk_command(
+            apk, root, '--no-network', 'add', '--force-reinstall',
+            *local_apks))
+        verify = a.work / 'modem-verify'
+        verify.mkdir()
+        run(apk, '--allow-untrusted', '--destination', verify, 'extract',
+            TOP / 'out/openwrt' / modem_daemon)
+        if ((root / 'usr/sbin/ModemManager').read_bytes() !=
+                (verify / 'usr/sbin/ModemManager').read_bytes()):
+            raise ValueError('installed ModemManager differs from verified APK')
+        for script in ('disable-channel-analysis', 'limit-wifi-widths'):
+            run(hostbin / 'ucode', root / 'usr/libexec/unisoc-modem' / script,
+                root, env=env)
+        required = {
+            'dnsmasq-full', 'ttyd', 'luci-app-ttyd',
+            'luci-i18n-ttyd-zh-cn', 'luci-i18n-ttyd-tr', 'iw-full',
+            'python3-openssl', 'ca-bundle', 'rpcd-mod-ucode', 'ucode-mod-fs',
+            'ucode-mod-ubus', 'ucode-mod-uci', 'ucode-mod-uloop',
+            'ucode-mod-rtnl', 'ucode-mod-nl80211',
+        }
+        missing = sorted(required - installed_packages(root))
+        if missing:
+            run(*host_apk_command(apk, root, 'update'))
+            run(*host_apk_command(apk, root, 'add', *missing))
+        run('sh', TOP / 'openwrt/upgrade-uhttpd.sh', root, env=env)
+        run('sh', root / 'usr/libexec/e5-ttyd-bind', root, env=env)
+        for name in ('S99ttyd', 'K50ttyd'):
+            link = root / 'etc/rc.d' / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if link.is_symlink() or link.exists():
+                link.unlink()
+            link.symlink_to('../init.d/ttyd')
+        run(hostbin / 'ucode',
+            root / 'usr/libexec/unisoc-modem/disable-stock-upgrade',
+            root, env=env)
+    else:
+        run('docker', 'run', '--rm', '--platform', 'linux/arm64',
+            '-v', f'{root}:/target', '-v', f'{a.block_apk.resolve()}:/input/block.apk:ro',
+            '-v', f'{TOP / "out/openwrt"}:/modem:ro',
+            '-v', f'{a.wifi_apks.resolve()}:/wifi-sae:ro',
+            '-v', f'{a.iwinfo_apks.resolve()}:/iwinfo-ap-scan:ro',
+            '-v', f'{TOP / "openwrt/upgrade-uhttpd.sh"}:/upgrade-uhttpd.sh:ro',
+            '--entrypoint', '/bin/sh', a.apk_image, '-ec',
+            # Match the existing MU300 builder: transient index/download failures
+            # retry in this staging tree, without restarting every model's package.
+            'apk_retry() { attempt=1; while ! apk "$@"; do '
+            '[ "$attempt" -lt 3 ] || return 1; attempt=$((attempt + 1)); '
+            'echo "Retrying apk download (attempt $attempt/3)" >&2; sleep 3; done; }; '
+            'apk --root /target --no-scripts --no-network add --allow-untrusted /input/block.apk ' + modem_args + ' ' + wifi_args + ' ' + iwinfo_args + ' && '
+            'mkdir /tmp/modem-verify && apk extract --allow-untrusted --destination /tmp/modem-verify /modem/' + modem_daemon + ' && '
+            'cmp /target/usr/sbin/ModemManager /tmp/modem-verify/usr/sbin/ModemManager && '
+            'ucode /target/usr/libexec/unisoc-modem/disable-channel-analysis /target && '
+            'ucode /target/usr/libexec/unisoc-modem/limit-wifi-widths /target && '
+            # Incremental builds must also add newly mandatory packages to old bases.
+            'apk_retry --root /target update >/dev/null && '
+            'sh /upgrade-uhttpd.sh /target && '
+            'apk_retry --root /target --no-scripts add dnsmasq-full ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn luci-i18n-ttyd-tr iw-full '
+            'python3-openssl ca-bundle rpcd-mod-ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop ucode-mod-rtnl ucode-mod-nl80211 && '
+            'sh /target/usr/libexec/e5-ttyd-bind /target && '
+            'ln -sf ../init.d/ttyd /target/etc/rc.d/S99ttyd && '
+            'ln -sf ../init.d/ttyd /target/etc/rc.d/K50ttyd && '
+            'ucode /target/usr/libexec/unisoc-modem/disable-stock-upgrade /target')
     runpy.run_path(str(TOP / 'devices/t551m/network-startup.py'))['patch_root'](root, a.profile)
-    runpy.run_path(str(TOP / 'openwrt/stage-lpac.py'))['install'](root, a.lpac_apks, a.apk_image)
+    if a.host_apk:
+        runpy.run_path(str(TOP / 'openwrt/stage-lpac.py'))['install'](
+            root, a.lpac_apks, host_apk=a.host_apk, qemu_aarch64=a.qemu_aarch64)
+    else:
+        runpy.run_path(str(TOP / 'openwrt/stage-lpac.py'))['install'](root, a.lpac_apks, a.apk_image)
     runpy.run_path(str(TOP / 'tools/stage-flow-offload.py'))['stage'](root)
     runpy.run_path(str(TOP / 'tools/stage-ntp.py'))['stage'](root)
     runpy.run_path(str(TOP / 'tools/stage-package-manager.py'))['stage'](root)
@@ -145,16 +251,23 @@ def main():
     # through msmtp; the clean base carries the backend files without the packages.
     # (downloads.openwrt.org interrupts mid-index often enough that the same
     #  retry loop mu300-linux's builder uses belongs here too)
-    run('docker', 'run', '--rm', '--platform', 'linux/arm64',
-        '-v', f'{root}:/target', '--entrypoint', '/bin/sh', a.apk_image, '-ec',
-        'ok=; for n in 1 2 3; do apk --root /target --no-scripts add openssl-util msmtp && '
-        '{ ok=1; break; }; echo "apk download interrupted (attempt $n), retrying" >&2; sleep 3; done; '
-        '[ -n "$ok" ]')
+    if a.host_apk:
+        missing = sorted({'openssl-util', 'msmtp'} - installed_packages(root))
+        if missing:
+            run(*host_apk_command(a.host_apk, root, 'update'))
+            run(*host_apk_command(a.host_apk, root, 'add', *missing))
+    else:
+        run('docker', 'run', '--rm', '--platform', 'linux/arm64',
+            '-v', f'{root}:/target', '--entrypoint', '/bin/sh', a.apk_image, '-ec',
+            'ok=; for n in 1 2 3; do apk --root /target --no-scripts add openssl-util msmtp && '
+            '{ ok=1; break; }; echo "apk download interrupted (attempt $n), retrying" >&2; sleep 3; done; '
+            '[ -n "$ok" ]')
     # Distribution APK dependencies can unpack stock-kernel modules. The
     # firmware uses the registered model kernel (including NF_CT_NETLINK).
     module_root = root / 'lib/modules'
     if module_root.is_symlink() or not module_root.resolve().is_relative_to(root.resolve()):
         raise ValueError('Kernel module staging escaped the prepared root')
+    module_root.mkdir(parents=True, exist_ok=True)
     for directory in module_root.iterdir():
         if directory.name != release:
             if directory.is_symlink() or not directory.is_dir():
@@ -224,17 +337,21 @@ def main():
         helper = root/'usr/libexec/e5-ufs-id'
         shutil.copyfile(helper, files/'e5-ufs-id')
         ufs_args = ['--ufs-helper', helper]
+    profile_stage = None
     if a.profile in ('changxing60', 'nx302j'):
-        ordered = runpy.run_path(str(TOP/'devices'/a.profile/'stage.py'))['early_module_order'](a.kernel,release)
+        profile_stage = runpy.run_path(
+            str(TOP/'devices'/a.profile/'stage.py'))
+        ordered = profile_stage['early_module_order'](a.kernel,release)
         boot_order = a.work/'release-module-order.txt'
         boot_order.write_text('\n'.join(ordered)+'\n')
+    boot_cmdline = profile_boot_cmdline(a.profile, profile_stage)
     run('python3', TOP / 'boot/build-boot-image.py', '--stock-boot', a.stock_boot,
         '--misc-head', a.misc_head, '--kernel', a.kernel / 'Image.lk',
         '--modules', a.kernel / 'modules', '--module-order', boot_order,
         '--busybox', a.busybox, *ufs_args, '--init', init, '--cmdline',
-        'e5.lkpad=0000000000' if a.profile in ('t512n', 'lym10k') else '', '--out', files / 'boot.img')
+        boot_cmdline, '--out', files / 'boot.img')
     boot = json.loads((files / 'boot.json').read_text())
-    expected_command = ('e5.lkpad=0000000000 ' if a.profile in ('t512n', 'lym10k') else '') + 'e5.part_v=2'
+    expected_command = expected_boot_cmdline(a.profile, profile_stage)
     assert boot['overlay_files'] == 0 and boot['cmdline'] == expected_command
     (files / 'boot.misc-slot-b-trial.bin').rename(files / 'boot-misc-slot-b.bin')
     sources = {}

@@ -149,7 +149,7 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     ),
     "/usr/share/nx302j/android-return/nx-android-return.sh": (
         "sha256",
-        "4bf7fff1e31593f7a3778d9ca67087d6e39beb095ee2315b1146217e11871018",
+        "743d487fc384196712777b0622eea710e813ca9d8c7afa395247c79cabb42535",
     ),
     "/etc/rc.d/S99e5-boot-ok": ("link", "../init.d/e5-boot-ok"),
     "/etc/rc.d/S20nx-trial-guard": ("link", "../init.d/nx-trial-guard"),

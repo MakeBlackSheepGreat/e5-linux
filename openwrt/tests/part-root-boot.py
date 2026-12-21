@@ -7,6 +7,8 @@ checked without a device.  The same extraction trick as
 openwrt/tests/screen-session-startup.py.
 """
 from pathlib import Path
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -18,15 +20,24 @@ SOURCE = (TOP / 'boot/init').read_text()
 def block():
     start = SOURCE.index('part_root() {')
     end = SOURCE.index('\n}\n', start) + 3
-    text = (TOP/'boot/storage.sh').read_text()+'\n'+SOURCE[start:end]
+    helpers = SOURCE[
+        SOURCE.index('e5_root_partition_names() {'):
+        SOURCE.index('early_device_firmware() {')
+    ]
+    text = ((TOP/'boot/storage.sh').read_text() + '\n' + helpers
+            + '\n' + SOURCE[start:end])
     # relative paths so the harness runs the globs in a temp directory
-    return text.replace('/sys/class/block', 'sys/class/block').replace('/sdtry', 'sdtry')
+    return (text.replace('/sys/class/block', 'sys/class/block')
+            .replace('/tmp/', 'tmp/')
+            .replace('/dev/', 'dev/')
+            .replace('/sdtry', 'sdtry'))
 
 
 HARNESS_SETUP = '''
 mounted=
+uname() { printf '%s\n' "${TEST_KERNEL_RELEASE:-6.18.54-e5-lts3}"; }
 mount() {
-    dev=; for a in "$@"; do case "$a" in /dev/*) dev=$a;; esac; done
+    dev=; for a in "$@"; do case "$a" in /dev/*|dev/*) dev=$a;; esac; done
     echo "mount ${dev##*/}" >> activity
     d=fx/${dev##*/}
     [ -d "$d" ] || return 1
@@ -38,34 +49,72 @@ umount() { echo "umount $1" >> activity; rm -rf sdtry; mounted=; }
 HARNESS = HARNESS_SETUP + block() + '''
 misc=/dev/mmcblk0p3
 PARTROOT= PARTTRIAL=
-if part_root; then echo "FOUND $PARTROOT TRIAL=${PARTTRIAL:-none}"; else echo NOTFOUND; fi
+if part_root; then
+    found=$PARTROOT
+    case "$found" in dev/*) found=/dev/${found#dev/} ;; esac
+    echo "FOUND $found TRIAL=${PARTTRIAL:-none}"
+else
+    echo NOTFOUND
+fi
 [ -z "$mounted" ] || echo LEAKED-MOUNT
 '''
 
 
+def ext4_super(label=b'mu300root', magic=b'\x53\xef', size=4096):
+    data = bytearray(size)
+    if size >= 1082:
+        data[1080:1082] = magic
+    if size >= 1144 + len(label):
+        data[1144:1144 + len(label)] = label
+    return bytes(data)
+
+
+def write_lf(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode('utf-8'))
+
+
 class PartRoot(unittest.TestCase):
-    def run_case(self, fixtures, contents=None, selection=None, ufs=False):
+    def run_case(self, fixtures, contents=None, selection=None, ufs=False,
+                 labels=None, superblocks=None,
+                 kernel_release='6.18.54-e5-lts3'):
         with tempfile.TemporaryDirectory(prefix='part-root-') as tmp:
             root = Path(tmp)
             for name, files in fixtures.items():
                 for file in files:
                     target = root / 'fx' / name / file
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text('#!/bin/sh\n' if file.endswith('init') else 'x')
+                    write_lf(target, '#!/bin/sh\n' if file.endswith('init') else 'x\n')
                     if file.endswith('init'):
                         target.chmod(0o755)
             for file, content in (contents or {}).items():
-                (root / 'fx' / 'mmcblk0p20' / file).write_text(content)
+                write_lf(root / 'fx' / 'mmcblk0p20' / file, content)
+            (root / 'tmp').mkdir()
+            (root / 'dev').mkdir()
+            for name, data in (superblocks or {}).items():
+                (root / 'dev' / name).write_bytes(data)
             for disk in ('mmcblk0','mmcblk1'):
                 (root/('sys/class/block/'+disk+'/device')).mkdir(parents=True)
                 (root/('sys/class/block/'+disk+'/device/type')).write_text('MMC' if disk=='mmcblk0' else 'SD')
-            for name,label in (('mmcblk0p3','misc'),('mmcblk0p20','e5root'),('mmcblk0p21','userdata'),('mmcblk1p1','e5root')):
+            defaults = {
+                'mmcblk0p3': 'misc',
+                'mmcblk0p20': 'e5root',
+                'mmcblk0p21': 'userdata',
+                'mmcblk1p1': 'e5root',
+            }
+            defaults.update(labels or {})
+            for name in sorted(set(defaults) | set(fixtures)):
+                label = defaults.get(name, 'extra')
                 disk, number = name.split('p')
                 actual = root/('sys/class/block/'+disk+'/'+name)
-                actual.mkdir()
-                (actual/'partition').write_text(number)
-                (actual/'uevent').write_text('PARTNAME='+label+'\n')
-                (root/('sys/class/block/'+name)).symlink_to(actual)
+                actual.mkdir(parents=True, exist_ok=True)
+                write_lf(actual/'partition', number + '\n')
+                write_lf(actual/'uevent',
+                         '' if label is None else 'PARTNAME='+label+'\n')
+                link = root/('sys/class/block/'+name)
+                if link.is_symlink() or link.exists():
+                    link.unlink()
+                link.symlink_to(actual.relative_to(link.parent))
             harness = HARNESS
             if selection is not None:
                 start = SOURCE.index('part_autoboot() {')
@@ -82,7 +131,7 @@ if part_autoboot; then echo AUTO-PART; else echo NO-AUTO; fi
                 # Rename fixture directories/symlinks while preserving actual parent topology.
                 for old,new in replacements.items():
                     harness = harness.replace(old,new)
-                for base in (root/'fx', root/'sys/class/block'):
+                for base in (root/'fx', root/'dev', root/'sys/class/block'):
                     for path in sorted(base.rglob('*'),key=lambda p:len(p.parts),reverse=True):
                         target_name=path.name
                         for old,new in replacements.items(): target_name=target_name.replace(old,new)
@@ -90,9 +139,12 @@ if part_autoboot; then echo AUTO-PART; else echo NO-AUTO; fi
                             target=str(path.readlink())
                             for old,new in replacements.items(): target=target.replace(old,new)
                             path.unlink();path.symlink_to(target)
-                        if target_name != path.name:path.rename(path.with_name(target_name))
+                        if target_name != path.name:
+                            shutil.move(str(path), str(path.with_name(target_name)))
             result = subprocess.run(['sh', '-c', harness, 'test', *(selection or [])], cwd=root,
-                                    text=True, capture_output=True)
+                                    text=True, capture_output=True,
+                                    env={**os.environ,
+                                         'TEST_KERNEL_RELEASE': kernel_release})
             assert result.returncode == 0, result.stderr
             activity = (root / 'activity').read_text() if (root / 'activity').exists() else ''
             return result.stdout, activity
@@ -114,6 +166,129 @@ if part_autoboot; then echo AUTO-PART; else echo NO-AUTO; fi
         self.assertIn('FOUND /dev/sdb20',out)
         self.assertNotIn('mount sdc1',activity)
         self.assertNotIn('LEAKED-MOUNT',out)
+
+    def test_nx302j_falls_back_to_unique_mu300root(self):
+        out, activity = self.run_case(
+            {'mmcblk0p77': [
+                'sbin/init', 'etc/e5/part-root', 'etc/e5/part-autoboot',
+            ]},
+            labels={
+                'mmcblk0p20': None,
+                'mmcblk0p77': 'mu300root',
+            },
+            superblocks={'mmcblk0p77': ext4_super()},
+            kernel_release='6.18.54-nx302j-lts3',
+        )
+        self.assertIn('FOUND /dev/mmcblk0p77', out)
+        self.assertNotIn('LEAKED-MOUNT', out)
+        self.assertEqual(activity.count('mount mmcblk0p77'), 1)
+        self.assertEqual(activity.count('umount sdtry'), 1)
+
+    def test_e5root_takes_priority_over_mu300root(self):
+        out, activity = self.run_case(
+            {
+                'mmcblk0p20': ['sbin/init', 'etc/e5/part-root'],
+                'mmcblk0p77': ['sbin/init', 'etc/e5/part-root'],
+            },
+            labels={'mmcblk0p77': 'mu300root'},
+            superblocks={'mmcblk0p77': ext4_super()},
+            kernel_release='6.18.54-nx302j-lts3',
+        )
+        self.assertIn('FOUND /dev/mmcblk0p20', out)
+        self.assertEqual(activity.count('mount mmcblk0p20'), 1)
+        self.assertNotIn('mount mmcblk0p77', activity)
+
+    def test_non_nx302j_kernel_does_not_use_mu300root_fallback(self):
+        out, activity = self.run_case(
+            {'mmcblk0p77': ['sbin/init', 'etc/e5/part-root']},
+            labels={
+                'mmcblk0p20': None,
+                'mmcblk0p77': 'mu300root',
+            },
+            superblocks={'mmcblk0p77': ext4_super()},
+            kernel_release='6.18.54-e5-lts3',
+        )
+        self.assertIn('NOTFOUND', out)
+        self.assertEqual(activity, '')
+
+    def test_duplicate_mu300root_partitions_are_rejected(self):
+        out, activity = self.run_case(
+            {
+                'mmcblk0p77': ['sbin/init', 'etc/e5/part-root'],
+                'mmcblk0p78': ['sbin/init', 'etc/e5/part-root'],
+            },
+            labels={
+                'mmcblk0p20': None,
+                'mmcblk0p77': 'mu300root',
+                'mmcblk0p78': 'mu300root',
+            },
+            superblocks={
+                'mmcblk0p77': ext4_super(),
+                'mmcblk0p78': ext4_super(),
+            },
+            kernel_release='6.18.54-nx302j-lts3',
+        )
+        self.assertIn('NOTFOUND', out)
+        self.assertEqual(activity, '')
+
+    def test_mu300root_requires_matching_ext4_magic_and_label(self):
+        cases = {
+            'short-read': ext4_super(size=2048),
+            'bad-magic': ext4_super(magic=b'\x00\x00'),
+            'wrong-label': ext4_super(label=b'otherroot'),
+        }
+        for name, superblock in cases.items():
+            with self.subTest(name=name):
+                out, activity = self.run_case(
+                    {'mmcblk0p77': [
+                        'sbin/init', 'etc/e5/part-root',
+                    ]},
+                    labels={
+                        'mmcblk0p20': None,
+                        'mmcblk0p77': 'mu300root',
+                    },
+                    superblocks={'mmcblk0p77': superblock},
+                    kernel_release='6.18.54-nx302j-lts3',
+                )
+                self.assertIn('NOTFOUND', out)
+                self.assertEqual(activity, '')
+
+    def test_mu300root_requires_init_and_part_root_marker(self):
+        for files in (
+            ['sbin/init'],
+            ['etc/e5/part-root'],
+        ):
+            with self.subTest(files=files):
+                out, activity = self.run_case(
+                    {'mmcblk0p77': files},
+                    labels={
+                        'mmcblk0p20': None,
+                        'mmcblk0p77': 'mu300root',
+                    },
+                    superblocks={'mmcblk0p77': ext4_super()},
+                    kernel_release='6.18.54-nx302j-lts3',
+                )
+                self.assertIn('NOTFOUND', out)
+                self.assertNotIn('LEAKED-MOUNT', out)
+                self.assertIn('mount mmcblk0p77', activity)
+                self.assertIn('umount sdtry', activity)
+
+    def test_nx302j_mu300root_autoboot_marker_is_accepted(self):
+        out, activity = self.run_case(
+            {'mmcblk0p77': [
+                'sbin/init', 'etc/e5/part-root', 'etc/e5/part-autoboot',
+            ]},
+            selection=['', '', ''],
+            labels={
+                'mmcblk0p20': None,
+                'mmcblk0p77': 'mu300root',
+            },
+            superblocks={'mmcblk0p77': ext4_super()},
+            kernel_release='6.18.54-nx302j-lts3',
+        )
+        self.assertIn('AUTO-PART', out)
+        self.assertNotIn('LEAKED-MOUNT', out)
+        self.assertEqual(activity.count('mount mmcblk0p77'), 1)
 
     def test_name_match_without_marker_is_skipped(self):
         out, activity = self.run_case({

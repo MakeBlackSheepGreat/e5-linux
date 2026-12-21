@@ -254,7 +254,7 @@ case "$raw" in
 esac
 
 if [ "$need_write" = 1 ]; then
-    [ ! -b /dev/block/by-name/boot_a ] || [ "$TEST_MODE" = 1 ] ||
+    [ -b /dev/block/by-name/boot_a ] || [ "$TEST_MODE" = 1 ] ||
         fail "boot_a partition unavailable"
     cp "$PAGE" "$NEW" || fail "page copy failed"
     printf '%b' "$LINUX_OCTAL" |

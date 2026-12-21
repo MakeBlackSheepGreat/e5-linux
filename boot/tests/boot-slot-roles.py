@@ -2,6 +2,7 @@
 import os
 from pathlib import Path, PurePosixPath
 import runpy
+import shutil
 import stat
 import struct
 import subprocess
@@ -70,6 +71,49 @@ class Roles(unittest.TestCase):
             self.assertEqual(fallback[opposite],0)
             for block in (fallback,linux):
                 self.assertEqual(struct.unpack_from('<I',block,28)[0],zlib.crc32(block[:28]))
+
+    def test_android_b_seed_keeps_android_b_and_never_marks_linux_a_successful(self):
+        fallback, linux = control(self.make('b'), 'b')
+        self.assertEqual(fallback[:4], b'_b\0\0')
+        self.assertTrue(fallback[14] & 0x80)
+        self.assertEqual(fallback[14] & 0xf, 0xf)
+        self.assertEqual(linux[:4], b'_a\0\0')
+        self.assertEqual(linux[12], 0x2f)
+        self.assertFalse(linux[12] & 0x80)
+
+    def test_default_boot_linux_skips_restore_slot_a(self):
+        shell = shutil.which('sh')
+        if not shell:
+            self.skipTest('Requires a POSIX shell')
+        text = (TOP/'boot/init').read_text()
+        start = text.index('    [ -n "$e5_trial" ] && mkdir -p /newroot/etc/e5linux')
+        end = text.index('    mkdir -p /run/e5linux', start)
+        snippet = text[start:end]
+        for intent, restored in (('linux\n', False), ('android\n', True)):
+            with self.subTest(intent=intent.strip()), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                conf = root/'newroot/etc/e5linux/default-boot'
+                conf.parent.mkdir(parents=True)
+                conf.write_text(intent)
+                script = snippet.replace('/newroot', (root/'newroot').as_posix())
+                harness = '''
+restore_slot_a() { echo restored >> "$TRACE"; }
+log() { echo "LOG $*"; }
+e5_trial=
+''' + script + '''
+[ ! -f "$TRACE" ] || cat "$TRACE"
+'''
+                result = subprocess.run(
+                    [shell, '-c', harness],
+                    env=dict(os.environ, TRACE=(root/'trace').as_posix()),
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count('restored'), int(restored))
+                if restored:
+                    self.assertNotIn('stage=default-boot-linux', result.stdout)
+                else:
+                    self.assertIn('stage=default-boot-linux', result.stdout)
 
     @unittest.skipIf(os.name=='nt','Requires Linux shell and coreutils')
     def test_system_switch_and_rearm_follow_roles_on_regular_files(self):

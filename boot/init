@@ -299,8 +299,35 @@ early_userdata_firmware() {
     return "$loaded"
 }
 
+# The upstream internal root is e5root. NX302J keeps its OpenWrt root on the
+# existing mu300root partition, so only allow that fallback on an NX302J kernel.
+# The filesystem label check rejects an unrelated partition reusing the GPT name.
+e5_root_partition_names() {
+    printf '%s\n' e5root
+    case "$(uname -r 2>/dev/null)" in
+        *-nx302j|*-nx302j-*) printf '%s\n' mu300root ;;
+    esac
+}
+
+e5_is_mu300root_fs() {
+    local super=/tmp/.e5-mu300root-super magic label
+    rm -f "$super"
+    dd if="$1" of="$super" bs=4096 count=1 2>/dev/null || {
+        rm -f "$super"
+        return 1
+    }
+    if [ "$(wc -c < "$super" 2>/dev/null)" != 4096 ]; then
+        rm -f "$super"
+        return 1
+    fi
+    magic=$(od -A n -t x1 -j 1080 -N 2 "$super" 2>/dev/null | tr -d ' \n')
+    label=$(dd if="$super" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')
+    rm -f "$super"
+    [ "$magic" = 53ef ] && [ "$label" = mu300root ]
+}
+
 early_device_firmware() {
-    local n=0 dev= emmc= image=
+    local n=0 dev= emmc= image= label= candidate= u= node= partdev=
     [ -f /lib/firmware/wcnmodem.bin ] && return 0
     while [ -z "$dev" ] && [ "$n" -lt 10 ]; do
         emmc=$(e5_storage_disk) && candidate=$(e5_storage_part userdata "$emmc") && dev=/dev/$candidate
@@ -317,22 +344,30 @@ early_device_firmware() {
     # harmless when there is no e5root or no firmware there, and the search does
     # not wait for userdata -- mdev may not have settled it yet.
     mkdir -p /tmp/part-fw /lib/firmware
-    candidate=$(e5_storage_part e5root "$emmc") || candidate=
-    for u in /sys/class/block/$candidate/uevent; do
-        [ -r "$u" ] || continue
-        grep -qx PARTNAME=e5root "$u" 2>/dev/null || continue
-        if mount -t ext4 -o ro,noload /dev/$(basename "$(dirname "$u")") /tmp/part-fw; then
-            if [ -f /tmp/part-fw/etc/e5/part-root ] && [ -s /tmp/part-fw/lib/firmware/wcnmodem.bin ]; then
-                [ ! -f /tmp/part-fw/etc/e5/part-autoboot ] || touch /run/part-default
-                if [ -f /tmp/part-fw/.e5-update/request ]; then
-                    printf '/dev/%s\n' "$(basename "$(dirname "$u")")" > /run/part-update-pending
-                fi
-                cp -a /tmp/part-fw/lib/firmware/. /lib/firmware/
-                log "stage=device-firmware-source e5root"
+    for label in $(e5_root_partition_names); do
+        candidate=$(e5_storage_part "$label" "$emmc") || continue
+        [ -n "$candidate" ] || continue
+        for u in /sys/class/block/$candidate/uevent; do
+            [ -r "$u" ] || continue
+            grep -qx "PARTNAME=$label" "$u" 2>/dev/null || continue
+            node=${u%/uevent}; node=${node##*/}
+            partdev=/dev/$node
+            if [ "$label" = mu300root ] && ! e5_is_mu300root_fs "$partdev"; then
+                continue
             fi
-            umount /tmp/part-fw
-            [ ! -s /lib/firmware/wcnmodem.bin ] || return 0
-        fi
+            if mount -t ext4 -o ro,noload "$partdev" /tmp/part-fw; then
+                if [ -f /tmp/part-fw/etc/e5/part-root ] && [ -s /tmp/part-fw/lib/firmware/wcnmodem.bin ]; then
+                    [ ! -f /tmp/part-fw/etc/e5/part-autoboot ] || touch /run/part-default
+                    if [ -f /tmp/part-fw/.e5-update/request ]; then
+                        printf '%s\n' "$partdev" > /run/part-update-pending
+                    fi
+                    cp -a /tmp/part-fw/lib/firmware/. /lib/firmware/
+                    log "stage=device-firmware-source $label"
+                fi
+                umount /tmp/part-fw
+                [ ! -s /lib/firmware/wcnmodem.bin ] || return 0
+            fi
+        done
     done
     # An explicit image already bypasses SD root selection below. Read its
     # userdata firmware first instead of spending ten seconds searching a card.
@@ -718,24 +753,32 @@ sd_wait() {
 # userdata names it (e5linux/boot-os = part); when the partition is gone the
 # selection falls through to the image path below.
 part_root() {
-    local u e dev
+    local label u node e dev
     PARTAUTO=
     [ -n "$misc" ] || return 1
     e=$(e5_storage_parent "${misc##*/}") || return 1
-    candidate=$(e5_storage_part e5root "$e") || return 1
-    for u in /sys/class/block/$candidate/uevent; do
-        grep -qx PARTNAME=e5root "$u" 2>/dev/null || continue
-        dev=/dev/$(basename "$(dirname "$u")")
-        mount -t ext4 -o ro,noload,noatime "$dev" /sdtry 2>/dev/null || continue
-        if [ -x /sdtry/sbin/init ] && [ -f /sdtry/etc/e5/part-root ]; then
-            PARTTRIAL=
-            [ -f /sdtry/etc/e5/part-trial ] && PARTTRIAL=$(cat /sdtry/etc/e5/part-trial 2>/dev/null)
-            [ ! -f /sdtry/etc/e5/part-autoboot ] || PARTAUTO=1
+    for label in $(e5_root_partition_names); do
+        candidate=$(e5_storage_part "$label" "$e") || continue
+        [ -n "$candidate" ] || continue
+        for u in /sys/class/block/$candidate/uevent; do
+            [ -r "$u" ] || continue
+            grep -qx "PARTNAME=$label" "$u" 2>/dev/null || continue
+            node=${u%/uevent}; node=${node##*/}
+            dev=/dev/$node
+            if [ "$label" = mu300root ] && ! e5_is_mu300root_fs "$dev"; then
+                continue
+            fi
+            mount -t ext4 -o ro,noload,noatime "$dev" /sdtry 2>/dev/null || continue
+            if [ -x /sdtry/sbin/init ] && [ -f /sdtry/etc/e5/part-root ]; then
+                PARTTRIAL=
+                [ -f /sdtry/etc/e5/part-trial ] && PARTTRIAL=$(cat /sdtry/etc/e5/part-trial 2>/dev/null)
+                [ ! -f /sdtry/etc/e5/part-autoboot ] || PARTAUTO=1
+                umount /sdtry
+                PARTROOT=$dev
+                return 0
+            fi
             umount /sdtry
-            PARTROOT=$dev
-            return 0
-        fi
-        umount /sdtry
+        done
     done
     return 1
 }

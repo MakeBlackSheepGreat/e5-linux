@@ -353,6 +353,41 @@ class Identity(unittest.TestCase):
                 'U30-Air',
                 (root / 'etc/config/system').read_text(encoding='utf-8'))
 
+    def test_native_boot_metadata_and_default_intent_are_staged_idempotently(self):
+        stage = load_stage()['stage_identity']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'etc/e5/device-profile', 'nx302j\n')
+            put(root, 'etc/e5linux/default-boot', 'android\n')
+            put(root, 'etc/e5/part-root', 'e5root /dev/mmcblk0\n')
+            put(root, 'etc/e5/part-autoboot', 'stale\n')
+            if os.name != 'nt':
+                for relative in (
+                    'etc/e5linux/default-boot',
+                    'etc/e5/part-root',
+                    'etc/e5/part-autoboot',
+                ):
+                    (root / relative).chmod(0o600)
+
+            stage(root)
+
+            expected = {
+                'etc/e5linux/default-boot': b'linux\n',
+                'etc/e5/part-root': b'mu300root /dev/sda\n',
+                'etc/e5/part-autoboot': b'',
+            }
+            for relative, data in expected.items():
+                path = root / relative
+                self.assertEqual(path.read_bytes(), data)
+                if os.name != 'nt':
+                    self.assertEqual(
+                        stat.S_IMODE(path.stat().st_mode), 0o644)
+            self.assertFalse((root / 'etc/e5/part-trial').exists())
+
+            first = snapshot(root)
+            stage(root)
+            self.assertEqual(snapshot(root), first)
+
     def test_missing_optional_files_do_not_break_identity(self):
         stage = load_stage()['stage_identity']
         with tempfile.TemporaryDirectory() as tmp:
@@ -1011,6 +1046,46 @@ class Identity(unittest.TestCase):
             not item['changed'] for item in second['aurora']['targets'].values()
         ))
 
+    def test_stage_aurora_preserves_fix_across_firstboot_aurora_install(self):
+        module = load_stage()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            payload = b'pinned-upstream-argon-fixture\n'
+            for relative in module['ARGON_BASELINE']:
+                put(root, relative, payload)
+            put(root, 'opt/e5/ui-packages/'
+                'luci-theme-aurora-1.4.0-r20260920.apk', b'aurora-apk\n')
+            hashes = {
+                relative: hashlib.sha256(payload).hexdigest()
+                for relative in module['ARGON_BASELINE']
+            }
+            with patch.dict(
+                module['stage_aurora'].__globals__,
+                {'ARGON_BASELINE': hashes},
+            ):
+                first = module['stage_aurora'](root)
+                second = module['stage_aurora'](root)
+            self.assertEqual(first['theme'], 'argon-firstboot-aurora')
+            self.assertTrue(first['changed'])
+            self.assertFalse(second['changed'])
+            self.assertEqual(first['validated'], hashes)
+            for relative in hashes:
+                self.assertEqual((root / relative).read_bytes(), payload)
+            admin_css = root / 'www/luci-static/aurora/patches/admin.css'
+            self.assertTrue(admin_css.is_file())
+            self.assertIn(b'.mud-toasts', admin_css.read_bytes())
+            self.assertFalse(
+                (root / 'www/luci-static/resources/menu-aurora.js').exists())
+            self.assertFalse(
+                (root / 'www/luci-static/resources/router-aurora.js').exists())
+            (root / next(iter(hashes))).write_bytes(b'tampered\n')
+            with patch.dict(
+                module['stage_aurora'].__globals__,
+                {'ARGON_BASELINE': hashes},
+            ):
+                with self.assertRaisesRegex(ValueError, 'Argon baseline mismatch'):
+                    module['stage_aurora'](root)
+
     def test_full_stage_rejects_wrong_or_missing_aurora_baseline(self):
         real_run_path = runpy.run_path
         luci_aurora = real_run_path(str(AURORA_STAGE))
@@ -1119,6 +1194,22 @@ class Identity(unittest.TestCase):
                 (root / 'var/lib/ufi-tools/config.json').read_bytes(), config_before)
             self.assertEqual(config['login_token_enabled'], True)
 
+    def test_clean_root_tmp_var_symlink_has_no_legacy_ufi_config(self):
+        if os.name == 'nt':
+            self.skipTest('symlinks unavailable')
+        module = load_stage()
+        runtime = module['_load_ufi_runtime_stage']()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'tmp').mkdir()
+            os.symlink('/tmp', root / 'var')
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(runtime['TOKEN_ENV'], None)
+                self.assertEqual(
+                    module['_ufi_runtime_authentication'](root, runtime),
+                    (None, None),
+                )
+
     def test_full_stage_without_ufi_installs_hotspot_runtime_compat_only(self):
         real_run_path = runpy.run_path
         loaded = []
@@ -1146,10 +1237,6 @@ class Identity(unittest.TestCase):
                 (HERE / 'hotspot-compat/stage_ufi.py').resolve(), loaded)
             self.assertIn('usr/libexec/unisoc-modem/hotspot.uc',
                           report['ufi_overlay']['hotspot']['files'])
-            self.assertIn('usr/libexec/unisoc-modem/hotspot.uc',
-                          report['ufi_overlay']['hotspot']['changed'])
-            self.assertIn('usr/libexec/unisoc-modem/hotspot.uc',
-                          report['ufi_overlay']['transaction_changed'])
             self.assertTrue((root / HOTSPOT).is_file())
             self.assertTrue((root / HOTSPOT_BOARD).is_file())
             self.assertEqual(

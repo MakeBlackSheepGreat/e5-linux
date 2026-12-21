@@ -36,8 +36,16 @@ cp /src/patches/fstools-probe-device-types.patch package/feeds/base/fstools/patc
 printf '%s\n' 'CONFIG_ALL_NONSHARED=n' 'CONFIG_ALL_KMODS=n' 'CONFIG_ALL=n' \
     'CONFIG_PACKAGE_block-mount=m' 'CONFIG_SIGNED_PACKAGES=n' > .config
 make defconfig
-make package/fstools/clean
-make -j4 package/fstools/compile V=s
+# The OpenWrt 25.12.5 SDK enables every target-specific package as a module
+# during defconfig. blockd depends on kmod-fs-autofs4 and would otherwise pull
+# the whole SDK kernel tree into this single userspace package build.
+sed -E 's/^CONFIG_PACKAGE_([^=]+)=m$/# CONFIG_PACKAGE_\1 is not set/' .config > .config.block-only
+mv .config.block-only .config
+sed -i 's/^# CONFIG_PACKAGE_block-mount is not set$/CONFIG_PACKAGE_block-mount=m/' .config
+touch .config
+rm -rf build_dir/target-aarch64_generic_musl/fstools-*
+make -r -s OPENWRT_BUILD=1 prereq >/dev/null
+make -j4 -r OPENWRT_BUILD=1 package/feeds/base/fstools/compile V=s
 apk=$(find bin/targets/armsr/armv8/packages -name 'block-mount-*-r100.apk' -type f)
 [ -n "$apk" ] && [ "$(printf '%s\n' "$apk" | wc -l)" = 1 ] || {
     echo 'expected exactly one patched block-mount APK' >&2; exit 1;

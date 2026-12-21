@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -58,12 +59,26 @@ def audit(root):
     return receipt
 
 
-def install(root, artifacts, image=None):
+def install(root, artifacts, image=None, host_apk=None, qemu_aarch64=None):
     root, artifacts = Path(root).resolve(), Path(artifacts).resolve()
     info = STATE['inspect'](artifacts)
     if not root.is_dir() or root == Path('/'):
         raise ValueError('Select a prepared target root')
-    if image:
+    if host_apk:
+        if not qemu_aarch64:
+            raise ValueError('qemu_aarch64 is required with host_apk')
+        subprocess.run([
+            str(host_apk), '--root', str(root), '--arch', 'aarch64_generic',
+            '--allow-untrusted', '--no-progress', '--no-scripts', '--no-network',
+            'add', '--force-reinstall', str(artifacts/info['file']),
+        ], check=True)
+        env = dict(os.environ, LPAC_APDU='stdio', LPAC_HTTP='stdio')
+        env.pop('LD_PRELOAD', None)
+        output = subprocess.check_output([
+            str(qemu_aarch64), '-L', str(root), str(root/'usr/lib/lpac'),
+            'driver', 'list',
+        ], env=env, text=True)
+    elif image:
         prefix = ['docker', 'run', '--rm', '--platform', 'linux/arm64',
                   '-v', str(root)+':/target', '-v', str(artifacts)+':/lpac:ro',
                   '--entrypoint', '/bin/sh', image, '-ec']
@@ -93,5 +108,10 @@ if __name__ == '__main__':
     p.add_argument('--root', type=Path, required=True)
     p.add_argument('--artifacts', type=Path)
     p.add_argument('--image')
+    p.add_argument('--host-apk', type=Path)
+    p.add_argument('--qemu-aarch64', type=Path)
     a = p.parse_args()
-    print(json.dumps(install(a.root, a.artifacts, a.image) if a.artifacts else audit(a.root)))
+    print(json.dumps(
+        install(a.root, a.artifacts, a.image, a.host_apk, a.qemu_aarch64)
+        if a.artifacts else audit(a.root)
+    ))

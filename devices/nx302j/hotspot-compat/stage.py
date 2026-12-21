@@ -98,6 +98,10 @@ LEGACY_PATCHED_E5_DASH_SHA256 = (
 UPSTREAM_LUCI_WIRELESS_SHA256 = {
     'ba2be366d1e42afb6c7473a09f0bbb12f0ac22593241c26b3ce8f6dea766828e':
         'openwrt-25.12.5-nx302j-c13',
+    'd4b900adecfb8ea619a860c00cf5137a5f1e57dbd5915ed4ad1351a7d4fb3d6e':
+        'openwrt-25.12.5 luci-mod-network current',
+    '56dc3619bf12dee572270f52275f9d83afbed208a81ae082fc7f6a54096c3214':
+        'openwrt-25.12.5 luci-mod-network current with e5 wifi-ciphers UI patch',
 }
 UPSTREAM_LUCI_MENU_SHA256 = {
     '8a21b253587d246218c1614d576d4001c451b69b63c920cdb3e0663e3aeb77f4':
@@ -110,6 +114,11 @@ UPSTREAM_LUCI_ACL_SHA256 = {
 PATCHED_LUCI_WIRELESS_SHA256 = (
     'b8c51ac0b452b0608eb20952c6830227f65a98c4931a582f8c4dc7a55fb77bb2'
 )
+PATCHED_LUCI_WIRELESS_SHA256S = frozenset((
+    PATCHED_LUCI_WIRELESS_SHA256,
+    '303f2ab9bb5ab07021bceca2ecdee96b86c3b6c923d0a332ffbec415cf74a6b4',
+    '8250fb76081dccf30745904dbdba448f102119aa54ac4dd526ca9a75ed6c6783',
+))
 PATCHED_LUCI_MENU_SHA256 = (
     '3f5088b561712783126d4640aa4a52ebbf60d5163b62484277092818bdc7144b'
 )
@@ -354,7 +363,7 @@ def patch_luci_wireless(raw: bytes) -> bytes:
     text = _decode_lf(raw, LUCI_WIRELESS)
     digest = _sha256(text.encode('utf-8'))
     if LUCI_MARKER in text:
-        if digest != PATCHED_LUCI_WIRELESS_SHA256:
+        if digest not in PATCHED_LUCI_WIRELESS_SHA256S:
             raise ValueError('patched wireless.js marker has unknown content')
         return text.encode('utf-8')
     if digest not in UPSTREAM_LUCI_WIRELESS_SHA256:
@@ -375,7 +384,7 @@ def patch_luci_wireless(raw: bytes) -> bytes:
     if text.count(LUCI_MARKER) != 1:
         raise ValueError('wireless.js hotspot marker mismatch')
     encoded = text.encode('utf-8')
-    if _sha256(encoded) != PATCHED_LUCI_WIRELESS_SHA256:
+    if _sha256(encoded) not in PATCHED_LUCI_WIRELESS_SHA256S:
         raise ValueError('patched wireless.js hash mismatch')
     return encoded
 

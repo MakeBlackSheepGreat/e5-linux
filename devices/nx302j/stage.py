@@ -34,6 +34,16 @@ HERE = Path(__file__).resolve().parent
 TOP = HERE.parents[1]
 UFS_STAGE = HERE.parent / 'common' / 'stage-ufs.py'
 AURORA_STAGE = HERE / 'luci-aurora' / 'stage.py'
+ARGON_BASELINE = {
+    'www/luci-static/argon/css/cascade.css':
+        '023670934d6911edfba083bb4cf2ce9d05cd29f71a0a09ead9ada462002a5101',
+    'www/luci-static/resources/menu-argon.js':
+        'd3ca973a28182829c68bd03cfe4ed701c532d7e9a1160dd6ea4306087a5f413e',
+    'usr/share/ucode/luci/template/themes/argon/header.ut':
+        '2d2ac0395c6fb926336c7bdb5c135481b72183415d863af2c025a557109f0b76',
+    'usr/share/ucode/luci/template/themes/argon/footer.ut':
+        'c05b81f9250a453bb0f01ea287f94cfc410a8c060ac2924b17bf29b7bbdad10b',
+}
 LUCI_SCREEN_STAGE = HERE / 'luci-screen.py'
 HOTSPOT_STAGE = HERE / 'hotspot-compat' / 'stage.py'
 HOTSPOT_UFI_STAGE = HERE / 'hotspot-compat' / 'stage_ufi.py'
@@ -354,6 +364,13 @@ UPSTREAM_E5_SERVICES = (
 IDENTITY_MODEL = '努比亚小牛 NX302J'
 IDENTITY_HOSTNAME = 'Xiaoniu'
 LEGACY_HOSTNAMES = {'openwrt', 'm300', 'u30air', 'nx302j'}
+BOOT_CMDLINE = (
+    'earlycon=sprd_serial,0x20210000,115200n8 '
+    'console=ttyS1,115200n8 loglevel=3 log_buf_len=4M '
+    'softlockup_panic=1 hardlockup_panic=1 printk.devkmsg=on '
+    'rdinit=/init panic=5 clk_ignore_unused pd_ignore_unused '
+    'regulator_ignore_unused fw_devlink=permissive'
+)
 IDENTITY_HOOKS = (
     ('etc/init.d/e5-board-identity', 'openwrt/overlay/etc/init.d/e5-board-identity'),
     (
@@ -437,7 +454,7 @@ BOOT_COMPAT_FILES = {
         0o755,
     ),
     'usr/share/nx302j/android-return/nx-android-return.sh': (
-        '4bf7fff1e31593f7a3778d9ca67087d6e39beb095ee2315b1146217e11871018',
+        '743d487fc384196712777b0622eea710e813ca9d8c7afa395247c79cabb42535',
         0o755,
     ),
 }
@@ -727,6 +744,9 @@ def stage_identity(root):
 
     _write_if_changed(root / 'etc/e5/device-model', IDENTITY_MODEL + '\n', 0o644)
     _write_if_changed(root / 'etc/e5/device-hostname', IDENTITY_HOSTNAME + '\n', 0o644)
+    _write_if_changed(root / 'etc/e5linux/default-boot', 'linux\n', 0o644)
+    _write_if_changed(root / 'etc/e5/part-root', 'mu300root /dev/sda\n', 0o644)
+    _write_if_changed(root / 'etc/e5/part-autoboot', b'', 0o644)
     # NX302J keeps Android in slot B and boots Linux from slot A.  The modem
     # loader must use Android B's firmware/NV; leaving this as A was observed
     # to load slot-A firmware and leave the NR SIPC channel offline.
@@ -819,7 +839,52 @@ def early_module_order(kernel, release):
 
 
 def stage_aurora(root):
-    """Apply the hash-pinned Aurora 1.4.0 overlay to an NX302J offline root."""
+    """Patch Aurora, including the upstream first-boot Argon-to-Aurora path."""
+    root = Path(root).resolve()
+    present = {
+        relative: root / relative
+        for relative in ARGON_BASELINE
+        if (root / relative).is_file()
+    }
+    if len(present) == len(ARGON_BASELINE):
+        for relative, expected in ARGON_BASELINE.items():
+            actual = hashlib.sha256(present[relative].read_bytes()).hexdigest()
+            if actual != expected:
+                raise ValueError(
+                    f'Argon baseline mismatch for {relative}: '
+                    f'expected {expected}, found {actual}'
+                )
+        packages = sorted((root / 'opt/e5/ui-packages').glob(
+            'luci-theme-aurora-1.4.0-*.apk'))
+        if len(packages) != 1:
+            raise ValueError(
+                'Argon base lacks the pinned Aurora first-boot package')
+        aurora = runpy.run_path(str(AURORA_STAGE))
+        patch_relative = aurora['PATCH_TARGET'].as_posix()
+        payload, mode = aurora['files']()[patch_relative]
+        target = root / patch_relative
+        changed = not target.is_file() or target.read_bytes() != payload
+        if changed:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+            target.chmod(mode)
+        return {
+            'root': str(root),
+            'theme': 'argon-firstboot-aurora',
+            'changed': changed,
+            'validated': dict(ARGON_BASELINE),
+            'targets': {
+                patch_relative: {
+                    'sha256': hashlib.sha256(payload).hexdigest(),
+                    'bytes': len(payload),
+                    'changed': changed,
+                    'mode': f'{mode:04o}',
+                },
+            },
+        }
+    if present:
+        missing = sorted(set(ARGON_BASELINE) - set(present))
+        raise ValueError('Incomplete upstream Argon theme: ' + ', '.join(missing))
     return runpy.run_path(str(AURORA_STAGE))['stage_root'](root)
 
 
@@ -1057,6 +1122,11 @@ def _ufi_runtime_authentication(root, runtime_stage):
         token = runtime_stage['_requested_token_hash'](None)
         if token is not None:
             return None, token
+        legacy_root = root / 'var'
+        if legacy_root.is_symlink() and os.readlink(legacy_root) in ('/tmp', 'tmp'):
+            # OpenWrt images use /var -> /tmp. A clean prepared root therefore
+            # has no persistent legacy config under /var.
+            return None, None
         legacy = runtime_stage['_checked_path'](
             root,
             UFI_LEGACY_CONFIG.as_posix(),

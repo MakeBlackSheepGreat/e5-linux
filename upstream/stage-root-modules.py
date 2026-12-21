@@ -42,12 +42,20 @@ def stage(out, root):
         (dest / name).chmod(0o644)
     (dest / 'modules.order').write_text(''.join(p.name + '\n' for p in sorted(dest.glob('*.ko'))))
     by_name = {p.name: p for p in dest.glob('*.ko')}
+    config = (out / 'config').read_text()
+    optional_by_config = {
+        'snd-soc-sprd-pa-aw87xxx.ko': 'CONFIG_SND_SOC_UNISOC_PA_AW87XXX',
+        'snd-soc-sprd-pdm-r2p0.ko': 'CONFIG_SND_SOC_UNISOC_PDM_R2P0',
+    }
     for line in (HERE / 'root-modules.txt').read_text().splitlines():
         if not line or line.startswith('#'):
             continue
         source = by_name.get(Path(line).name)
         if source is None:
-            if Path(line).name == 'snd-soc-sprd-pa-aw87xxx.ko' and 'CONFIG_SND_SOC_UNISOC_PA_AW87XXX=m' not in (out / 'config').read_text():
+            config_symbol = optional_by_config.get(Path(line).name)
+            if config_symbol and all(
+                    config_line not in config
+                    for config_line in (config_symbol + '=m', config_symbol + '=y')):
                 continue
             raise ValueError('Required board module missing: ' + line)
         target = dest / line

@@ -25,6 +25,44 @@ def synthetic_module(release: str, depends: str = "") -> bytes:
 
 
 class BuildRegistration(unittest.TestCase):
+    def test_nx302j_clean_boot_cmdline_and_expected_command(self):
+        stage = runpy.run_path(str(HERE / "stage.py"))
+        builder = runpy.run_path(str(TOP / "openwrt/build-profile-tf.py"))
+        cmdline = stage["BOOT_CMDLINE"]
+        tokens = cmdline.split()
+        for token in (
+            "earlycon=sprd_serial,0x20210000,115200n8",
+            "console=ttyS1,115200n8",
+            "loglevel=3",
+            "log_buf_len=4M",
+            "softlockup_panic=1",
+            "hardlockup_panic=1",
+            "printk.devkmsg=on",
+            "rdinit=/init",
+            "panic=5",
+            "fw_devlink=permissive",
+            "pd_ignore_unused",
+            "regulator_ignore_unused",
+            "clk_ignore_unused",
+        ):
+            self.assertIn(token, tokens)
+        self.assertNotIn("e5.part_v=2", tokens)
+        self.assertEqual(
+            builder["profile_boot_cmdline"]("nx302j", stage), cmdline)
+        expected = builder["expected_boot_cmdline"]("nx302j", stage)
+        self.assertEqual(expected, cmdline + " e5.part_v=2")
+        self.assertEqual(expected.split().count("e5.part_v=2"), 1)
+        self.assertEqual(
+            builder["expected_boot_cmdline"]("t512n"),
+            "e5.lkpad=0000000000 e5.part_v=2",
+        )
+        self.assertEqual(
+            builder["expected_boot_cmdline"]("lym10k"),
+            "e5.lkpad=0000000000 e5.part_v=2",
+        )
+        self.assertEqual(
+            builder["expected_boot_cmdline"]("m8"), "e5.part_v=2")
+
     def test_early_module_order_matches_board_list_and_rejects_drift(self):
         stage = runpy.run_path(str(HERE / "stage.py"))
         requested = (HERE / "module-order-lts.txt").read_text(encoding="utf-8").split()

@@ -4,6 +4,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import shlex
@@ -43,7 +44,8 @@ def add_diff_studio(package):
 def finalize(package, profile, bootctl):
     package, bootctl = Path(package), Path(bootctl)
     add_android_switcher(package)
-    add_diff_studio(package)
+    if os.environ.get('OPENWRT_GUI_OPTIONAL') != '1':
+        add_diff_studio(package)
     files = package / 'files'
     for name in ('OpenWrt-Installer.py', 'START-HERE.md', 'files/android-bootchain.sh',
                  'scripts/installer/boot-slots.py', 'scripts/installer/storage-api.py', 'scripts/installer/storage-lib.sh', 'scripts/installer/gpt-api.py', 'files/storage.sh',
