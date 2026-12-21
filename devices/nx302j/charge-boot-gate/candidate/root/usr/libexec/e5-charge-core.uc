@@ -64,16 +64,22 @@ export function controller(root, config) {
 
     function supported() { return BOARD == 'nx302j'; }
 
+    function capacity() {
+        let raw = read(BAT + '/capacity');
+        if (raw == '101') return 100;
+        return whole(raw, /^(100|[0-9]{1,2})$/) ? int(raw) : null;
+    }
+
     function available() {
         return supported() && read(BAT + '/present') == '1' &&
-            !!whole(read(BAT + '/capacity'), /^(100|[0-9]{1,2})$/) &&
+            capacity() != null &&
             !!(fs.stat(CHG + '/charge_type')?.mode & 128);
     }
 
     function snapshot(c) {
         const cfg = uci.cursor(config);
         let old = previous(), valid = available();
-        let cap = valid ? int(read(BAT + '/capacity')) : null;
+        let cap = valid ? capacity() : null;
         let current = valid ? read(BAT + '/current_now') : '';
         return {
             ok: true,
@@ -261,7 +267,7 @@ export function controller(root, config) {
     function status() {
         let s = settings(), old = previous();
         return sprintf('capacity=%s status=%s stopped=%s enabled=%d stop=%d start=%d full_once=%d\n',
-            read(BAT + '/capacity'), read(CHG + '/status'),
+            capacity() ?? '', read(CHG + '/status'),
             old.stopped ? '1' : '0', s.enabled ? 1 : 0,
             s.stop, s.start, s.full_once ? 1 : 0);
     }

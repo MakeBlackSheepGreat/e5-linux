@@ -60,6 +60,36 @@ STAGE_RUNTIME_PATH = HERE / 'stage-runtime.py'
 CHARGE_POLICY_BUILDER = HERE / 'charge-rpc' / 'native.py'
 UFI_TOOLS_PACKAGE = Path('usr/lib/ufi-tools/ufitools')
 UFI_LEGACY_CONFIG = Path('var/lib/ufi-tools/config.json')
+DEVICE_OVERLAY_TREES = ('lib/firmware', 'opt/e5/android')
+DEVICE_OVERLAY_REQUIRED = (
+    'lib/firmware/bt_configure_pskey.ini',
+    'lib/firmware/bt_configure_rf.ini',
+    'lib/firmware/sprd/marlin3lite_pskey.bin',
+    'lib/firmware/sprd/marlin3lite_rf.bin',
+    'opt/e5/android/vendor/bin/modem_control',
+)
+DEVICE_OVERLAY_ABSOLUTE_SYMLINKS = {
+    'opt/e5/android/system/bin/linker64': '/apex/com.android.runtime/bin/linker64',
+}
+RUNTIME_MODULE_ORDER = HERE / 'module-order.txt'
+RUNTIME_MODULE_FILE = 'etc/modules.d/10-nx302j-runtime'
+RUNTIME_MODULE_EXCLUDED = frozenset({
+    'wcn_bsp.ko',
+    'sprdbt_tty.ko',
+    'sprd_wlan_combo.ko',
+})
+RUNTIME_MODULE_REQUIRED = frozenset({
+    'sprd_time_sync.ko',
+    'sprd_shm.ko',
+    'unisoc-mailbox.ko',
+    'sprd-sipc-virt-bus.ko',
+    'sprd_power_manager.ko',
+    'sipc-core.ko',
+    'spipe.ko',
+    'sprd_modem_loader.ko',
+    'sipa-core.ko',
+    'sipa_eth.ko',
+})
 
 # OpenWrt's base BusyBox omits these applets.  The full static BusyBox staged
 # by the shared E5 rootfs provides them, so keep the same applet links as
@@ -812,13 +842,190 @@ def stage_battery_history(root):
 
 
 def stage_touch(root):
-    """Load the OmniVision driver verified on spi1.0."""
+    """Load the OmniVision driver and recover a ROM-bootloader touch controller."""
     root = Path(root)
     if (root / 'etc/e5/device-profile').read_text().strip() != 'nx302j':
         raise ValueError('Touch profile belongs to another board')
     path = root / 'etc/modules.d/42-nx302j-touch'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('spi-sprd\nnx302j_ovt\n')
+    script = (HERE / 'nx-touch-recover.init').read_bytes().replace(b'\r\n', b'\n')
+    _write_if_changed(root / 'etc/init.d/nx-touch-recover', script, 0o755)
+    if os.name != 'nt':
+        _ensure_link(
+            root,
+            'etc/rc.d/S98nx-touch-recover',
+            '../init.d/nx-touch-recover',
+            replace=False,
+        )
+
+
+def _validate_device_overlay(source):
+    source = Path(source).resolve()
+    if source == Path(source.anchor) or not source.is_dir():
+        raise ValueError('Invalid NX302J device overlay directory: ' + str(source))
+    for relative in DEVICE_OVERLAY_TREES:
+        tree = source / relative
+        if tree.is_symlink() or not tree.is_dir():
+            raise ValueError('Missing NX302J device overlay tree: ' + relative)
+        for current, directories, files in os.walk(tree, followlinks=False):
+            current_path = Path(current)
+            for name in (*directories, *files):
+                path = current_path / name
+                rel = path.relative_to(source).as_posix()
+                if path.is_symlink():
+                    target = os.readlink(path).replace('\\', '/')
+                    if target.startswith('/'):
+                        allowed = DEVICE_OVERLAY_ABSOLUTE_SYMLINKS.get(rel)
+                        if allowed != target:
+                            raise ValueError(
+                                'Unsafe absolute symlink in device overlay: '
+                                + rel + ' -> ' + target
+                            )
+                    else:
+                        resolved = posixpath.normpath(
+                            posixpath.join(posixpath.dirname(rel), target)
+                        )
+                        if resolved == '..' or resolved.startswith('../'):
+                            raise ValueError(
+                                'Device overlay symlink escapes root: '
+                                + rel + ' -> ' + target
+                            )
+                elif not path.is_dir() and not path.is_file():
+                    raise ValueError(
+                        'Unsupported special file in device overlay: ' + rel
+                    )
+    for relative in DEVICE_OVERLAY_REQUIRED:
+        path = source / relative
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError('Missing required NX302J device file: ' + relative)
+    return source
+
+
+def stage_device_files(root, source):
+    """Merge the device-owned sanitized firmware and Android vendor subset."""
+    root = Path(root).resolve()
+    marker = root / 'etc/e5/device-profile'
+    if not marker.is_file() or marker.read_text(encoding='utf-8').strip() != 'nx302j':
+        raise ValueError('Device overlay profile belongs to another board')
+    source = _validate_device_overlay(source)
+    copied = 0
+    for relative in DEVICE_OVERLAY_TREES:
+        destination = root / relative
+        if destination.is_symlink():
+            raise ValueError('Device overlay target is a symlink: ' + relative)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(
+            source / relative,
+            destination,
+            symlinks=True,
+            dirs_exist_ok=True,
+        )
+        copied += sum(
+            1 for _root, _dirs, files in os.walk(destination) for _name in files
+        )
+    for relative in DEVICE_OVERLAY_REQUIRED:
+        path = root / relative
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError('Device overlay did not stage required file: ' + relative)
+    return {
+        'source': str(source),
+        'trees': DEVICE_OVERLAY_TREES,
+        'files': copied,
+    }
+
+
+def stage_runtime_modules(root, candidate):
+    """Autoload native modem/runtime modules; Bluetooth/WLAN stay board-ordered."""
+    root = Path(root).resolve()
+    candidate = Path(candidate).resolve()
+    modules = candidate / 'modules'
+    if modules.is_symlink() or not modules.is_dir():
+        raise ValueError('Missing NX302J candidate modules: ' + str(modules))
+    requested = [
+        line.strip()
+        for line in RUNTIME_MODULE_ORDER.read_text(encoding='utf-8').splitlines()
+        if line.strip() and not line.lstrip().startswith('#')
+    ]
+    ordered = []
+    skipped = []
+    for name in requested:
+        if name in RUNTIME_MODULE_EXCLUDED:
+            continue
+        if not (modules / name).is_file():
+            if name in RUNTIME_MODULE_REQUIRED:
+                raise ValueError('Missing required NX302J runtime module: ' + name)
+            skipped.append(name)
+            continue
+        ordered.append(name[:-3] if name.endswith('.ko') else name)
+    missing_required = sorted(RUNTIME_MODULE_REQUIRED.difference(requested))
+    if missing_required:
+        raise ValueError(
+            'NX302J runtime module list omits required modules: '
+            + ', '.join(missing_required)
+        )
+    text = (
+        '# NX302J 6.18 native modem/runtime autoload '
+        '(generated by devices/nx302j/stage.py)\n'
+        + '\n'.join(ordered) + '\n'
+    )
+    changed = _write_planned_file(
+        root, RUNTIME_MODULE_FILE, text.encode('utf-8'), 0o644
+    )
+    return {
+        'file': RUNTIME_MODULE_FILE,
+        'modules': ordered,
+        'skipped': skipped,
+        'changed': changed,
+    }
+
+
+def stage_lts_runtime(root, candidate):
+    """Integrate NX302J 6.18 Bluetooth, WLAN and ModemManager runtime assets."""
+    root = Path(root).resolve()
+    candidate = Path(candidate).resolve()
+    marker = root / 'etc/e5/device-profile'
+    if not marker.is_file() or marker.read_text(encoding='utf-8').strip() != 'nx302j':
+        raise ValueError('LTS runtime profile belongs to another board')
+    for relative in DEVICE_OVERLAY_REQUIRED:
+        path = root / relative
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError('LTS runtime requires device overlay file: ' + relative)
+
+    pskey = root / 'lib/firmware/sprd/marlin3lite_pskey.bin'
+    pskey_bytes = pskey.read_bytes()
+    if len(pskey_bytes) != 176:
+        raise ValueError('Unexpected NX302J PSKEY layout')
+    address_bytes = pskey_bytes[20:26][::-1]
+    address = ':'.join(f'{value:02x}' for value in address_bytes)
+    address_helper = runpy.run_path(str(HERE.parent / 'm8' / 'bluetooth-address.py'))
+    address_helper['parse_address'](address)
+
+    bt = runpy.run_path(str(HERE / 'bt-lts.py'))
+    wlan = runpy.run_path(str(HERE / 'wlan-lts.py'))
+    mm = runpy.run_path(str(HERE / 'mm-lts.py'))
+
+    with tempfile.TemporaryDirectory(prefix='nx302j-btmac-') as temporary:
+        btmac = Path(temporary) / 'btmac.txt'
+        btmac.write_text(address + '\n', encoding='ascii')
+        bt_report = bt['stage'](root, candidate=candidate, btmac=btmac)
+    wlan_report = wlan['stage'](root)
+    mm_report = mm['integrate'](
+        root,
+        candidate,
+        apply=True,
+        allow_offline_defaults=True,
+    )
+    if mm_report.get('status') != 'applied':
+        blockers = '; '.join(mm_report.get('blockers') or [])
+        raise ValueError('NX302J ModemManager integration failed: ' + blockers)
+    modules_report = stage_runtime_modules(root, candidate)
+    return {
+        'bluetooth': bt_report,
+        'wlan': wlan_report,
+        'mm': mm_report,
+        'runtime_modules': modules_report,
+    }
 
 
 def early_module_order(kernel, release):
@@ -2548,7 +2755,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
                 target.write_bytes(b'')
         else:
             runpy.run_path(str(HERE.parent / 't551m' / 'ui.py'))['stage'](
-                planned_root, profile='m8')
+                planned_root, profile='nx302j')
         copy(planned_root, HERE.parent / 'm8' / 'bluetooth-address.py',
              'usr/libexec/m8-bluetooth-address')
         keys = planned_root / 'etc/bluetooth/keys'

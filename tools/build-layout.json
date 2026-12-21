@@ -90,7 +90,8 @@
       "stock_boot": "{workspace}/nx302j-stock/boot_a.img",
       "misc_head": "{workspace}/nx302j-stock/misc-head.bin",
       "platform_config": "{workspace}/kernels/m8/config",
-      "vendor_kernel": "{workspace}/sources/vendor54"
+      "vendor_kernel": "{workspace}/sources/vendor54",
+      "device_files": "{workspace}/device-overlay-nx302j"
     }
   }
 }

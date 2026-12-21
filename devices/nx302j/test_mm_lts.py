@@ -33,11 +33,18 @@ def make_candidate(root, release=None, config_extra=(), drop_config=None):
     release = release or API["target_release"]()
     candidate = Path(root) / "candidate"
     candidate.mkdir(parents=True)
+    sipc_wwan = module_blob(release, "sipc-core") + (
+        b"\0parm=cmd_ring:sbuf ring of the AT command channel "
+        b"(default: 1, or 4 for card 1) (int)"
+        b"\0parm=urc_ring:receive-only sbuf ring with the URCs "
+        b"(default: 0, or 3 for card 1) (int)"
+        b"\0parm=drain_rings:receive-only rings to read and drop (array of int)"
+    )
     modules = {
         "unisoc-mailbox.ko": module_blob(release),
         "sprd_power_manager.ko": module_blob(release),
         "sipc-core.ko": module_blob(release, "unisoc-mailbox,sprd_power_manager"),
-        "sipc_wwan.ko": module_blob(release, "sipc-core"),
+        "sipc_wwan.ko": sipc_wwan,
         "spipe.ko": module_blob(release, "sipc-core"),
         "sipa-core.ko": module_blob(release),
         "sipa_eth.ko": module_blob(release, "sipa-core"),
@@ -188,6 +195,41 @@ class Integration(unittest.TestCase):
             self.assertIn(expected, joined)
         # Multiple conflicts are reported together rather than stopping at one.
         self.assertGreaterEqual(len(report["blockers"]), 6)
+
+    def test_seatd_is_not_treated_as_a_legacy_at_owner(self):
+        write(self.root, "etc/rc.d/S90seatd", "display seat\n")
+        report = API["preflight"](
+            self.root, self.candidate, release=self.release)
+        self.assertEqual(report["status"], "ready", report["blockers"])
+        self.assertFalse(
+            any("seatd" in blocker for blocker in report["blockers"]))
+
+    def test_offline_ring_defaults_require_verified_candidate_metadata(self):
+        write(self.root, "etc/rc.d/S81t551m-at", "service\n")
+        write(
+            self.root,
+            "etc/init.d/t551m-at",
+            "for channel in 2 6 7; do t551m-atd --serve --channel \"$channel\"; done\n",
+        )
+        report = API["preflight"](
+            self.root,
+            self.candidate,
+            release=self.release,
+            allow_offline_defaults=True,
+        )
+        self.assertEqual(report["status"], "ready", report["blockers"])
+        self.assertEqual(
+            report["rings"]["source"], "offline-module-defaults")
+        self.assertEqual(report["rings"]["owned"], [0, 1, 3, 4])
+        self.assertTrue(report["owners"]["secondary"]["disjoint"])
+
+        without_defaults = API["preflight"](
+            self.root, self.candidate, release=self.release)
+        self.assertEqual(without_defaults["status"], "blocked")
+        self.assertTrue(any(
+            "ring-metadata-unavailable" in blocker
+            for blocker in without_defaults["blockers"]
+        ))
 
     def test_legacy_wan_recipe_blocks_until_migrated(self):
         write(self.root, "etc/config/network",

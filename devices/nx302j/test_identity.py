@@ -1520,6 +1520,46 @@ class Identity(unittest.TestCase):
             self.assertEqual(second, [])
             self.assertEqual(content_snapshot(root), before)
 
+    def test_infoscreen_rc_links_replaces_package_cage_kiosk(self):
+        if os.name == 'nt':
+            self.skipTest('symlinks unavailable')
+        module = runpy.run_path(
+            str(TOP / 'devices/common/infoscreen/stage.py'))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rc = root / 'etc/rc.d'
+            rc.mkdir(parents=True)
+            (rc / 'S99cage').symlink_to('../init.d/cage')
+            (rc / 'K01cage').symlink_to('../init.d/cage')
+
+            module['stage_rc_links'](root)
+
+            self.assertFalse((rc / 'S99cage').exists())
+            self.assertFalse((rc / 'K01cage').exists())
+            link = rc / 'S95e5-infoscreen'
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(link.readlink(), Path('../init.d/e5-infoscreen'))
+
+            module['stage_rc_links'](root)
+            self.assertTrue(link.is_symlink())
+
+    def test_infoscreen_rc_links_for_nx_leaves_screen_recovery_as_sole_owner(self):
+        if os.name == 'nt':
+            self.skipTest('symlinks unavailable')
+        module = runpy.run_path(
+            str(TOP / 'devices/common/infoscreen/stage.py'))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rc = root / 'etc/rc.d'
+            rc.mkdir(parents=True)
+            (rc / 'S99cage').symlink_to('../init.d/cage')
+            (rc / 'S95e5-infoscreen').symlink_to('../init.d/e5-infoscreen')
+
+            module['stage_rc_links'](root, enable_e5_infoscreen=False)
+
+            self.assertFalse((rc / 'S99cage').exists())
+            self.assertFalse((rc / 'S95e5-infoscreen').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

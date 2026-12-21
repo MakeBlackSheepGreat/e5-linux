@@ -99,6 +99,8 @@ def main():
                    help='x86_64 apk tool for hosts without reliable arm64 user emulation')
     p.add_argument('--qemu-aarch64', type=Path,
                    default=Path('/usr/bin/qemu-aarch64-static'))
+    p.add_argument('--device-files', type=Path,
+                   help='NX302J-only sanitized device firmware and Android vendor subset')
     a = p.parse_args()
     runpy.run_path(str(TOP / 'openwrt/bundle/flash.py'))['validate_installer_busybox'](a.busybox)
     wifi_build = runpy.run_path(str(TOP / 'openwrt/wifi-sae-state.py'))['inspect'](a.wifi_apks)
@@ -134,6 +136,22 @@ def main():
         raise ValueError('Trial kernel forces userdata boot; rebuild without e5.openwrt= for TF')
     prepare = runpy.run_path(str(TOP / 'devices/m8/prepare-root.py'))['prepare']
     prepare(a.base, root, a.defaults, profile=a.profile)
+    nx_profile_stage = None
+    nx_device_report = None
+    nx_lts_report = None
+    if a.profile == 'nx302j':
+        nx_profile_stage = runpy.run_path(
+            str(TOP / 'devices/nx302j/stage.py'))
+        if a.device_files is not None:
+            nx_device_report = nx_profile_stage['stage_device_files'](
+                root, a.device_files)
+        else:
+            for relative in nx_profile_stage['DEVICE_OVERLAY_REQUIRED']:
+                path = root / relative
+                if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+                    raise ValueError(
+                        'NX302J build requires --device-files or staged device file: '
+                        + relative)
     for name in ('S22e5-modemd', 'K09e5-modemd'):
         link = root / 'etc/rc.d' / name
         if not link.is_symlink() or os.readlink(link) != '../init.d/e5-modemd' or not link.is_file():
@@ -274,6 +292,8 @@ def main():
                 raise ValueError('Unexpected kernel module path: ' + str(directory))
             shutil.rmtree(directory)
     runpy.run_path(str(TOP / 'upstream/stage-root-modules.py'))['stage'](a.kernel, root)
+    if a.profile == 'nx302j':
+        nx_lts_report = nx_profile_stage['stage_lts_runtime'](root, a.kernel)
     packages = (root/'lib/apk/db/installed').read_text()
     if not re.search(r'^P:dnsmasq-full$', packages, re.M) or re.search(r'^P:dnsmasq$', packages, re.M):
         raise ValueError('Expected dnsmasq-full without a second reduced provider')
@@ -337,10 +357,11 @@ def main():
         helper = root/'usr/libexec/e5-ufs-id'
         shutil.copyfile(helper, files/'e5-ufs-id')
         ufs_args = ['--ufs-helper', helper]
-    profile_stage = None
+    profile_stage = nx_profile_stage
     if a.profile in ('changxing60', 'nx302j'):
-        profile_stage = runpy.run_path(
-            str(TOP/'devices'/a.profile/'stage.py'))
+        if profile_stage is None:
+            profile_stage = runpy.run_path(
+                str(TOP/'devices'/a.profile/'stage.py'))
         ordered = profile_stage['early_module_order'](a.kernel,release)
         boot_order = a.work/'release-module-order.txt'
         boot_order.write_text('\n'.join(ordered)+'\n')
@@ -376,6 +397,8 @@ def main():
             'compiled_helpers': helpers,
             'modemmanager_sha256': digest(root / 'usr/sbin/ModemManager'),
             'modemmanager_packages': modem_build['apks'],
+            'nx_device_files': nx_device_report,
+            'nx_lts_runtime': nx_lts_report,
             'sources': sources}
     for dest in (root / 'etc/e5/build.json', files / 'BUILD.json'):
         dest.write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n')
@@ -462,14 +485,44 @@ def audit(root, profile, release):
     assert (root / 'etc/rc.d/K12unisoc-battery-history').is_symlink()
     assert not (root / 'etc/e5/battery').exists(), 'Device battery history must not ship in releases'
     assert [p.name for p in (root / 'lib/modules').iterdir()] == [release]
-    for directory in ('opt/e5/android', 'etc/dropbear', 'etc/ssh', 'root', 'tmp'):
+    for directory in ('etc/dropbear', 'etc/ssh', 'root', 'tmp'):
         assert not any((root / directory).iterdir()), directory
+    android = root / 'opt/e5/android'
+    if profile == 'nx302j':
+        for name in ('vendor/bin/modem_control', 'vendor/bin/cp_diskserver',
+                     'vendor/bin/refnotify', 'dev/__properties__/property_info'):
+            path = android / name
+            assert path.is_file() and path.stat().st_size, name
+        assert not (android / 'proc').exists() and not (android / 'sys').exists()
+    else:
+        assert not any(android.iterdir()), 'opt/e5/android'
     for name in ('etc/e5/install.conf', 'etc/e5/sd-root', 'etc/e5/contacts.json', 'etc/e5-sms',
                  'etc/unisoc-modem', 'etc/uhttpd.key', 'etc/uhttpd.crt', 'usr/bin/dockerd',
                  'usr/bin/docker', 'usr/bin/containerd', 'usr/bin/runc',
                  'usr/bin/xray', 'usr/bin/sing-box', 'usr/sbin/openvpn', 'usr/bin/tailscaled'):
         assert not (root / name).exists(), name
-    assert all(p.name in ('regulatory.db', 'regulatory.db.p7s', 'rtl_nic') for p in (root / 'lib/firmware').iterdir())
+    firmware = root / 'lib/firmware'
+    if profile == 'nx302j':
+        allowed_firmware = {
+            'audio_structure', 'aw87xxx_acf.bin', 'bt_configure_pskey.ini',
+            'bt_configure_pskey_aa.ini', 'bt_configure_rf.ini',
+            'bt_configure_rf_aa.ini', 'codec.xml', 'cvs', 'dsp_vbc',
+            'fm_board_config.ini', 'gnssmodem.bin', 'l_agdsp_b.img',
+            'nx302j-audio_config.xml', 'nx302j-audio_pga.xml',
+            'nx302j-audio_route.xml', 'nx302j-media-max',
+            'ovt_6_56_default_firmware_huaying.img', 'regulatory.db',
+            'regulatory.db.p7s', 'rtl_nic', 'sprd', 'wcnmodem.bin',
+            'wifi_board_config.ini', 'wifi_board_config_aa.ini',
+        }
+        assert all(p.name in allowed_firmware for p in firmware.iterdir())
+        for name in ('bt_configure_pskey.ini', 'bt_configure_rf.ini',
+                     'sprd/marlin3lite_pskey.bin', 'sprd/marlin3lite_rf.bin',
+                     'wcnmodem.bin', 'wifi_board_config.ini'):
+            path = firmware / name
+            assert path.is_file() and path.stat().st_size, name
+    else:
+        assert all(p.name in ('regulatory.db', 'regulatory.db.p7s', 'rtl_nic')
+                   for p in firmware.iterdir())
     assert (root / 'etc/shadow').read_text().startswith('root::')
     assert (root / 'etc/machine-id').read_text() == ''
     # Sanitized incremental bases can still carry the reduced iw package.
@@ -499,6 +552,23 @@ def audit(root, profile, release):
     assert re.search(r"^\s*option\s+auto_work_mode_default\s+['\"]?" + expected_mode + r"['\"]?\s*$", modem, re.M)
     if profile == 'm8':
         assert (root / 'etc/e5/receiver-volume-ceiling').read_text().strip() == '5'
+    if profile == 'nx302j':
+        for name in (
+            'etc/modules.d/00-nx302j-bt',
+            'etc/modules.d/50-nx302j-wlan',
+            'etc/modules.d/10-nx302j-runtime',
+            'etc/init.d/e5-bt',
+            'etc/init.d/e5-sipc-wwan',
+            'lib/udev/rules.d/78-mm-e5-sipc.rules',
+        ):
+            assert (root / name).stat().st_size, name
+        for name, target in (
+            ('S23e5-sipc-wwan', '../init.d/e5-sipc-wwan'),
+            ('S61e5-bt', '../init.d/e5-bt'),
+            ('S96e5-apn-auto', '../init.d/e5-apn-auto'),
+        ):
+            link = root / 'etc/rc.d' / name
+            assert link.is_symlink() and os.readlink(link) == target, name
     print('Clean root audit passed:', profile, flush=True)
 
 

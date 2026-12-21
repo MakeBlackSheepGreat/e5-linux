@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import importlib.util
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -88,10 +89,77 @@ class BuildRegistration(unittest.TestCase):
     def test_build_layout_registers_nx302j_inputs(self):
         layout = json.loads((TOP / "tools/build-layout.json").read_text(encoding="utf-8"))
         entry = layout["profiles"]["nx302j"]
-        for key in ("kernel", "stock_boot", "misc_head", "platform_config", "vendor_kernel"):
+        for key in ("kernel", "stock_boot", "misc_head", "platform_config",
+                    "vendor_kernel", "device_files"):
             self.assertIn(key, entry)
         self.assertIn("{workspace}", entry["kernel"])
         self.assertIn("{workspace}", entry["vendor_kernel"])
+        self.assertIn("{workspace}", entry["device_files"])
+
+    def test_build_profile_requires_overlay_and_stages_lts_runtime(self):
+        source = (TOP / "openwrt/build-profile-tf.py").read_text(encoding="utf-8")
+        self.assertIn("--device-files", source)
+        self.assertIn("stage_device_files", source)
+        self.assertIn("stage_lts_runtime", source)
+        self.assertLess(
+            source.index("upstream/stage-root-modules.py"),
+            source.index("stage_lts_runtime"),
+        )
+
+    def test_device_overlay_stages_required_files_and_rejects_unsafe_links(self):
+        stage = runpy.run_path(str(HERE / "stage.py"))
+        with tempfile.TemporaryDirectory(prefix="nx302j-device-") as temporary:
+            base = Path(temporary)
+            root = base / "root"
+            (root / "etc/e5").mkdir(parents=True)
+            (root / "etc/e5/device-profile").write_text("nx302j\n")
+            source = base / "device"
+            for relative in stage["DEVICE_OVERLAY_REQUIRED"]:
+                target = source / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"verified-device-file")
+            if os.name != "nt":
+                linker = source / "opt/e5/android/system/bin/linker64"
+                linker.parent.mkdir(parents=True, exist_ok=True)
+                linker.symlink_to("/apex/com.android.runtime/bin/linker64")
+            report = stage["stage_device_files"](root, source)
+            self.assertGreaterEqual(report["files"], len(stage["DEVICE_OVERLAY_REQUIRED"]))
+            for relative in stage["DEVICE_OVERLAY_REQUIRED"]:
+                self.assertTrue((root / relative).is_file())
+            if os.name != "nt":
+                unsafe = source / "opt/e5/android/system/bin/escape"
+                unsafe.symlink_to("/etc/passwd")
+                with self.assertRaisesRegex(ValueError, "Unsafe absolute symlink"):
+                    stage["stage_device_files"](root, source)
+
+    def test_runtime_module_autoload_excludes_bt_wlan_and_preserves_order(self):
+        stage = runpy.run_path(str(HERE / "stage.py"))
+        ordered = [
+            line.strip()
+            for line in (HERE / "module-order.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        with tempfile.TemporaryDirectory(prefix="nx302j-modautoload-") as temporary:
+            base = Path(temporary)
+            root = base / "root"
+            candidate = base / "candidate"
+            modules = candidate / "modules"
+            modules.mkdir(parents=True)
+            (root / "etc/e5").mkdir(parents=True)
+            (root / "etc/e5/device-profile").write_text("nx302j\n")
+            for name in ordered:
+                (modules / name).write_bytes(b"module")
+            report = stage["stage_runtime_modules"](root, candidate)
+            expected = [
+                name[:-3] for name in ordered
+                if name not in stage["RUNTIME_MODULE_EXCLUDED"]
+            ]
+            self.assertEqual(report["modules"], expected)
+            lines = (root / stage["RUNTIME_MODULE_FILE"]).read_text(
+                encoding="utf-8").splitlines()
+            self.assertEqual(lines[1:], expected)
+            for excluded in ("wcn_bsp", "sprdbt_tty", "sprd_wlan_combo"):
+                self.assertNotIn(excluded, lines)
 
     def test_finalize_and_flash_share_nx302j_identity(self):
         finalize = runpy.run_path(str(TOP / "openwrt/bundle/finalize-package.py"))

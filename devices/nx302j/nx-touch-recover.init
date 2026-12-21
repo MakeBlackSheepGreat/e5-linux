@@ -1,0 +1,155 @@
+#!/bin/sh /etc/rc.common
+START=99
+
+root=${NX_TOUCH_ROOT:-}
+firmware_dir=${NX_TOUCH_FIRMWARE_DIR:-$root/lib/firmware}
+state_dir=${NX_TOUCH_STATE_DIR:-$root/tmp}
+wait_seconds=${NX_TOUCH_WAIT_SECONDS:-30}
+settle_seconds=${NX_TOUCH_SETTLE_SECONDS:-3}
+panel_stable_seconds=${NX_TOUCH_PANEL_STABLE_SECONDS:-12}
+reset_attempts=${NX_TOUCH_RESET_ATTEMPTS:-2}
+state_wait_seconds=${NX_TOUCH_STATE_WAIT_SECONDS:-5}
+post_reset_seconds=${NX_TOUCH_POST_RESET_SECONDS:-18}
+
+ready() {
+    grep -qsx omnivision_tcm_touch "$root"/sys/class/input/event*/device/name
+}
+
+panel_active() {
+    for enabled in "$root"/sys/class/drm/card*-DSI-*/enabled; do
+        [ -r "$enabled" ] || continue
+        [ "$(cat "$enabled" 2>/dev/null)" = enabled ] && return 0
+    done
+    return 1
+}
+
+firmware_ready() {
+    [ -s "$firmware_dir/ovt_tcm_fw_huaying.img" ] ||
+        [ -s "$firmware_dir/ovt_6_56_default_firmware_huaying.img" ]
+}
+
+recovery_state_allowed() {
+    local info
+    info=$(tr -d '\000' < "$1" 2>/dev/null) || return 1
+    case "$info" in
+        *"Firmware mode:"*"Rom Bootloader"*"Part number:"*"td4160_rom"*)
+            return 0
+            ;;
+        *"Firmware mode:"*"Host Download Firmware"*"Part number:"*"TD4160-12.0.17"*"Packrat number:"*"2100091131"*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+wait_for_input_after_reset() {
+    local i=0
+    while :; do
+        ready && return 0
+        [ "$i" -ge "$post_reset_seconds" ] && return 1
+        sleep 1
+        i=$((i + 1))
+    done
+}
+
+recover_once() {
+    local p=$root/sys/bus/spi/devices/spi1.0/nx302j_ovt_plat.0
+    local i=0
+    local attempt=1
+    local state_wait=0
+    local panel_streak=0
+    local stable_target=$panel_stable_seconds
+    local panel_ok=0
+    local firmware_ok=0
+
+    ready && return 0
+    if [ -d "$state_dir/nx-touch-attempted" ]; then
+        logger -t nx-touch 'TD4160 recovery already attempted this boot'
+        return 1
+    fi
+
+    [ "$stable_target" -gt 0 ] || stable_target=1
+    [ "$wait_seconds" -eq 0 ] && stable_target=1
+
+    while :; do
+        ready && return 0
+
+        panel_ok=0
+        firmware_ok=0
+        if panel_active; then
+            panel_streak=$((panel_streak + 1))
+        else
+            panel_streak=0
+        fi
+        [ "$panel_streak" -ge "$stable_target" ] && panel_ok=1
+        firmware_ready && firmware_ok=1
+
+        if [ "$panel_ok" -eq 1 ] &&
+            [ "$firmware_ok" -eq 1 ] &&
+            recovery_state_allowed "$p/info"; then
+            [ -w "$p/reset" ] || {
+                logger -t nx-touch 'TD4160 reset attribute is not writable'
+                return 1
+            }
+            break
+        fi
+
+        [ "$i" -ge "$wait_seconds" ] && break
+        sleep 1
+        i=$((i + 1))
+    done
+
+    ready && return 0
+    if [ "$panel_ok" -eq 0 ] || [ "$firmware_ok" -eq 0 ]; then
+        logger -t nx-touch 'panel or firmware not ready; reset deferred'
+        return 1
+    fi
+    recovery_state_allowed "$p/info" || {
+        logger -t nx-touch 'TD4160 state not eligible; reset deferred'
+        return 1
+    }
+
+    mkdir -p "$state_dir" || return 1
+    if ! mkdir "$state_dir/nx-touch-attempted" 2>/dev/null; then
+        logger -t nx-touch 'TD4160 recovery already attempted this boot'
+        return 1
+    fi
+
+    [ "$reset_attempts" -ge 1 ] 2>/dev/null || reset_attempts=1
+    while [ "$attempt" -le "$reset_attempts" ]; do
+        if ! recovery_state_allowed "$p/info"; then
+            state_wait=0
+            while [ "$state_wait" -lt "$state_wait_seconds" ]; do
+                sleep 1
+                state_wait=$((state_wait + 1))
+                recovery_state_allowed "$p/info" && break
+            done
+        fi
+        recovery_state_allowed "$p/info" || break
+        logger -t nx-touch "matching TD4160 state, software reset attempt $attempt/$reset_attempts"
+        echo 1 > "$p/reset" || return 1
+        [ "$settle_seconds" -gt 0 ] && sleep "$settle_seconds"
+        ready && return 0
+        if [ "$attempt" -eq "$reset_attempts" ]; then
+            wait_for_input_after_reset && return 0
+        fi
+        attempt=$((attempt + 1))
+    done
+    logger -t nx-touch 'touch input still missing'
+    return 1
+}
+
+start() {
+    ready && return 0
+    mkdir -p "$state_dir" || return 1
+    mkdir "$state_dir/nx-touch-running" 2>/dev/null || return 0
+    rm -f "$state_dir/nx-touch-done"
+    (
+        recover_once
+        result=$?
+        printf '%s\n' "$result" > "$state_dir/nx-touch-done"
+        rmdir "$state_dir/nx-touch-running" 2>/dev/null || :
+        exit "$result"
+    ) </dev/null >/dev/null 2>&1 &
+    return 0
+}

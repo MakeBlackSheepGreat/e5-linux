@@ -151,7 +151,7 @@ def _legacy_owner_service(name):
         for token in tokens
     ):
         return True
-    if lowered.endswith(("cell", "atd", "sipa")):
+    if re.search(r"(?:^|[-_.])(?:cell|atd|sipa)$", lowered):
         return True
     return lowered.endswith(("-network-recovery", "-post"))
 
@@ -406,7 +406,61 @@ def _rc_entries(root):
     return sorted(path.name for path in directory.iterdir())
 
 
-def _parse_rings(root):
+def _offline_module_rings(candidate):
+    candidate = Path(candidate)
+    path = candidate / "modules" / "sipc_wwan.ko"
+    try:
+        if path.is_file() and not path.is_symlink():
+            data = path.read_bytes()
+        else:
+            archive_path = candidate / "modules.tar"
+            data = None
+            with tarfile.open(archive_path, "r:*") as archive:
+                for member in archive.getmembers():
+                    if member.isfile() and member.name.endswith("/sipc_wwan.ko"):
+                        stream = archive.extractfile(member)
+                        if stream is not None:
+                            data = stream.read()
+                        break
+                if data is None:
+                    raise FileNotFoundError(str(path))
+    except (OSError, tarfile.TarError):
+        return {
+            "available": False,
+            "cmd_ring": None,
+            "urc_ring": None,
+            "drain_rings": [],
+            "owned": [],
+            "error": "ring-metadata-unavailable: candidate sipc_wwan.ko is missing",
+        }
+    markers = (
+        b"parm=cmd_ring:",
+        b"default: 1, or 4 for card 1",
+        b"parm=urc_ring:",
+        b"default: 0, or 3 for card 1",
+        b"parm=drain_rings:",
+    )
+    if not all(marker in data for marker in markers):
+        return {
+            "available": False,
+            "cmd_ring": None,
+            "urc_ring": None,
+            "drain_rings": [],
+            "owned": [],
+            "error": "ring-metadata-unavailable: sipc_wwan module defaults are not recognized",
+        }
+    return {
+        "available": True,
+        "cmd_ring": 1,
+        "urc_ring": 0,
+        "drain_rings": [0, 3],
+        "owned": [0, 1, 3, 4],
+        "error": None,
+        "source": "offline-module-defaults",
+    }
+
+
+def _parse_rings(root, *, candidate=None, allow_offline_defaults=False):
     base = "sys/module/sipc_wwan/parameters/"
     values = {}
     present = 0
@@ -418,6 +472,9 @@ def _parse_rings(root):
         if text is not None:
             values[key] = text.strip()
     if present == 0:
+        if (allow_offline_defaults and candidate is not None and
+                not (root / "sys/devices").exists()):
+            return _offline_module_rings(candidate)
         return {
             "available": False,
             "cmd_ring": None,
@@ -727,7 +784,7 @@ def _root_assets(root, rc_entries, candidate, blockers):
     return writes, services, wan_info
 
 
-def _plan(root, candidate, release=None):
+def _plan(root, candidate, release=None, *, allow_offline_defaults=False):
     root = _offline_root(root)
     _require_profile(root)
     candidate_info = validate_candidate(candidate, release=release)
@@ -766,7 +823,11 @@ def _plan(root, candidate, release=None):
             legacy.append({"name": path.name, "source": "runtime",
                            "entries": entries})
 
-    rings = _parse_rings(root)
+    rings = _parse_rings(
+        root,
+        candidate=candidate_info["path"],
+        allow_offline_defaults=allow_offline_defaults,
+    )
     if rings["error"]:
         blockers.append(rings["error"])
     secondary = _t551m_owner(root, rc_entries)
@@ -811,9 +872,15 @@ def _plan(root, candidate, release=None):
     return report, writes
 
 
-def preflight(root, candidate=DEFAULT_CANDIDATE, release=None):
+def preflight(root, candidate=DEFAULT_CANDIDATE, release=None, *,
+              allow_offline_defaults=False):
     """Check candidate, root assets and AT ownership without changing the root."""
-    report, _ = _plan(root, candidate, release=release)
+    report, _ = _plan(
+        root,
+        candidate,
+        release=release,
+        allow_offline_defaults=allow_offline_defaults,
+    )
     return report
 
 
@@ -872,14 +939,25 @@ def _apply_actions(root, actions):
             raise ValueError("Unknown staging action: " + action["kind"])
 
 
-def integrate(root, candidate=DEFAULT_CANDIDATE, *, apply=False, release=None):
+def integrate(root, candidate=DEFAULT_CANDIDATE, *, apply=False, release=None,
+              allow_offline_defaults=False):
     """Plan integration; apply atomically only when preflight has no blockers."""
-    report, actions = _plan(root, candidate, release=release)
+    report, actions = _plan(
+        root,
+        candidate,
+        release=release,
+        allow_offline_defaults=allow_offline_defaults,
+    )
     if not apply or report["status"] != "ready":
         return report
     root_path = Path(report["root"])
     _apply_actions(root_path, actions)
-    checked, remaining = _plan(root_path, candidate, release=release)
+    checked, remaining = _plan(
+        root_path,
+        candidate,
+        release=release,
+        allow_offline_defaults=allow_offline_defaults,
+    )
     if checked["status"] != "ready" or remaining:
         raise RuntimeError("Integration did not converge: "
                            + "; ".join(checked["blockers"]))
@@ -915,11 +993,18 @@ def main(argv=None):
     parser.add_argument("--release", help="override expected kernel release")
     parser.add_argument("--apply", action="store_true",
                         help="stage only after a clean preflight")
+    parser.add_argument("--allow-offline-defaults", action="store_true",
+                        help="use verified sipc_wwan module defaults in an empty offline root")
     parser.add_argument("--json", action="store_true", help="emit JSON")
     args = parser.parse_args(argv)
     try:
-        report = integrate(args.root, args.candidate, apply=args.apply,
-                           release=args.release)
+        report = integrate(
+            args.root,
+            args.candidate,
+            apply=args.apply,
+            release=args.release,
+            allow_offline_defaults=args.allow_offline_defaults,
+        )
     except (ValueError, OSError, RuntimeError) as exc:
         if args.json:
             print(json.dumps({"status": "error", "blockers": [str(exc)]},

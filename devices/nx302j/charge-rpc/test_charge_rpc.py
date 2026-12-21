@@ -892,6 +892,20 @@ class PolicyCompatibilityTests(unittest.TestCase):
         self.assertEqual(state['nx_gate'], True)
         self.assertEqual(state['charge_type'], 'Fast')
 
+    def test_capacity_101_is_clamped_to_full_for_nx_fuel_gauge(self):
+        files = policy_harness.make_files(
+            **{
+                policy_harness.BAT + '/capacity': '101\n',
+                policy_harness.CHG + '/status': 'Full\n',
+                policy_harness.CHG + '/charge_type': 'N/A\n',
+            }
+        )
+        state = run_policy(['get'], self.policy, files=files)['result']
+        self.assertTrue(state['available'])
+        self.assertEqual(state['capacity'], 100)
+        self.assertEqual(state['status'], 'Full')
+        self.assertEqual(state['charge_type'], 'N/A')
+
     def test_unavailable_get_works_while_mutations_remain_blocked(self):
         files = policy_harness.make_files()
         files.pop(policy_harness.CHG + '/charge_type')

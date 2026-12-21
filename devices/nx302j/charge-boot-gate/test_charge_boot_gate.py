@@ -472,7 +472,7 @@ class InstallerTests(unittest.TestCase):
                 candidate_lib.sha256_file(
                     root / "usr/libexec/e5-charge-core.uc"
                 ),
-                "a3f5edb90b8da06abc19d6a9b6300edd30ae8a331869fc35ca17134e91b3eab3",
+                "93970991f08d9d0b293f04edce14fb3db69e51aa9c26068781f2ca6f057f1943",
             )
             self.assertEqual(
                 (root / "etc/config/e5-charge").read_bytes(),
