@@ -19,6 +19,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 TOP="$(cd "$HERE/.." && pwd)"
 WORK="$TOP/work/openwrt"
 OUT="$TOP/out/openwrt"
+BUILD_VOLUME=${E5_MODEM_BUILD_VOLUME:-e5-openwrt-src}
 URL=https://downloads.openwrt.org/releases/$VER/targets/armsr/armv8
 # 1: 01-sdp-large-mtu
 E5REV=1
@@ -36,7 +37,7 @@ done
 
 # This volume shares host tools with ModemManager and hostapd.
 case "$(uname -m)" in x86_64) PLAT=linux/amd64;; aarch64|arm64) PLAT=linux/arm64;; *) echo 'Unsupported build host architecture' >&2; exit 1;; esac
-docker run --rm --platform "$PLAT" -v e5-openwrt-src:/build \
+docker run --rm --platform "$PLAT" -v "$BUILD_VOLUME":/build \
     -v "$WORK":/work:ro -v "$OUT":/out -e E5REV="$E5REV" \
     -e JOBS="${E5_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc)}" \
     debian:trixie bash -euc '
@@ -46,7 +47,7 @@ apt-get install -y -qq --no-install-recommends build-essential ca-certificates c
     gawk gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip wget \
     xz-utils zlib1g-dev zstd >/dev/null
 export FORCE_UNSAFE_CONFIGURE=1
-cd /build/openwrt 2>/dev/null || { echo "no buildroot in e5-openwrt-src: run openwrt/build-modemmanager.sh first" >&2; exit 1; }
+cd /build/openwrt 2>/dev/null || { echo "no buildroot in build volume: run openwrt/build-modemmanager.sh first" >&2; exit 1; }
 [ -f staging_dir/.e5-toolchain-ok ] || { echo "no toolchain yet: run openwrt/build-modemmanager.sh first" >&2; exit 1; }
 ./scripts/feeds install bluez-daemon >/dev/null
 P=feeds/packages/utils/bluez
