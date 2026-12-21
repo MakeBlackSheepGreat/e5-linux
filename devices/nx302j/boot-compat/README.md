@@ -4,7 +4,7 @@
 
 ## 2026-12-21 离线增量：Android 自动返回与 180 秒健康门禁
 
-本次在 `boot-compat` 内补齐三组独立组件，尚未写入真机，也尚未合并到公共 `devices/nx302j/stage.py` 的固定文件清单：
+本次在 `boot-compat` 内补齐三组独立组件。2026-12-22 复核确认下列 8 个文件和 `S20nx-trial-guard`、`S21nx-handoff-sync` 两个启动链接已经并入 `devices/nx302j/stage.py`，并包含在 `f21f5e9` 干净 root 中。真机 Android B 跨重启验收仍未完成。
 
 | 组件 | 作用 | 关键安全边界 |
 |---|---|---|
@@ -12,7 +12,7 @@
 | `root/usr/libexec/nx-boot-compat/nx-trial-guard` | 从内核启动时间计算 180 秒截止时间，只接受当前 boot ID 的屏幕健康标记；健康成立时退出并保持 `/run/stay`，超时则校验并写入 Android B 模板后重启 | `/run/stay` 和独立 SSH 管理不能让门禁通过；未知控制块或回读失败不重启；只替换 `misc[0x800:0x820]` 32 字节并保留同页其余 4064 字节 |
 | `android-return/` Magisk 模块源 | Android B 启动完成后只读挂载 `/dev/block/sda77` 或 `e5root`，校验 `android-once` 持久请求与 `default-boot=linux`，写回 Linux A `2f/1e` 有界模板并重启 | 不写 boot_b、不修改默认意图、不标记 Linux A 成功；`request_id` 写入 Android 数据侧 `consumed`，防止健康失败回退 Android 后形成重启循环 |
 
-`root/usr/libexec/nx-boot-compat/nx-handoff-sync` 与 `nx-trial-guard` 分别由新增的 `S21nx-handoff-sync`、`S20nx-trial-guard` 启动。`stage_extra.py` 提供与共享 staging 隔离的离线安装与幂等检查入口，待主 staging 合并时再纳入 `BOOT_COMPAT_FILES` 和启动链接清单。当前 `nx-next-boot`、`nxboot.uc` 与 `e5-boot-ok` 的既有固定哈希未改动。
+`root/usr/libexec/nx-boot-compat/nx-handoff-sync` 与 `nx-trial-guard` 分别由 `S21nx-handoff-sync`、`S20nx-trial-guard` 启动。主 `stage.py` 的 `BOOT_COMPAT_FILES` 已包含这些文件，`stage_extra.py` 继续作为离线增量安装和幂等检查入口。当前 `nx-next-boot`、`nxboot.uc` 与 `e5-boot-ok` 的既有固定哈希未改动。
 
 Android 侧模块目录包含 `module.prop`、`customize.sh`、`service.sh`、`nx-android-return.sh`。`nx-android-return.sh` 的测试模式只通过 `NX_ANDROID_RETURN_TEST_*` 环境变量使用普通文件夹具；生产模式固定使用 `_b` 槽、`NX302J` 型号、`ums9620_2h10` 板型和真实块设备路径。`request_id` 在控制页写入并完整回读匹配后才持久化到 `/data/adb/nx302j-boot-return/consumed`，然后才调用 Android 的 `reboot`。
 
@@ -185,7 +185,7 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 
 `stage-runtime.py` 与主 `stage.py` 的 `BOOT_COMPAT_FILES` 均列出同一组 7 个固定输入，其中直接包含 `etc/init.d/e5-boot-ok`，不再生成旧服务。`stage.py` 还通过 `UPSTREAM_E5_FILES` 安装 e12e6b0 的三个上游启动文件，并启用 `S99e5-boot-ok`。之前部署到真机的旧 helper、RPC 与 LuCI 页面早于本轮规范路径收敛，不能作为新 `nxboot.uc`、`e5-boot-ok` 或上游启动文件的部署证据；本轮没有写入设备。
 
-新增的 Android 返回与 180 秒门禁文件通过 `stage_extra.py` 独立注册：8 个普通文件（含 `/usr/share/nx302j/android-return/` 下的 Magisk 模块源）和 2 个自启链接 `S20nx-trial-guard`、`S21nx-handoff-sync`。该模块可以重复执行并做 `--check`，共享 `stage.py` 合并时需同时把这些条目纳入正式发行清单；未合并前不能把本增量视为已进入整机候选。
+新增的 Android 返回与 180 秒门禁文件包含 8 个普通文件（含 `/usr/share/nx302j/android-return/` 下的 Magisk 模块源）和 2 个自启链接 `S20nx-trial-guard`、`S21nx-handoff-sync`。`stage.py` 已将它们纳入正式 staging，`stage_extra.py` 保留重复执行和 `--check` 能力。`f21f5e9` 干净 root 已回读这些条目，真实 Android 模块安装、跨重启返回和 180 秒回退仍需单独验收。
 
 `nx-next-boot` 的十六进制读取优先调用 PATH 中的 `od`，缺失或执行失败时回退到 `NX_BOOT_BUSYBOX`（默认 `/opt/e5/bin/busybox`）、`/bin/busybox` 与 `/usr/bin/busybox` 的 `od` applet。该回退用于兼容旧根退役 `/opt/mu300` 后遗留的 `/usr/bin/od` 断链；完整 E5 根仍由 `stage.py` 修复 applet 链接到 `/opt/e5/bin/busybox`。
 
