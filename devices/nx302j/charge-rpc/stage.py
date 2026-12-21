@@ -12,11 +12,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NX_DIR = HERE.parent
 E5_ROOT = NX_DIR.parents[1]
-WORKSPACE = NX_DIR.parents[2]
 UPSTREAM_ROOT = E5_ROOT / "openwrt/luci-app-t551m"
 UPSTREAM_RPCD = UPSTREAM_ROOT / "root/usr/libexec/rpcd/e5-charge"
 UPSTREAM_E5_CHARGE = UPSTREAM_ROOT / "root/usr/lib/e5/e5_charge.py"
-CLI_SOURCE = WORKSPACE / "tools/nx-display/nx-charge-main.uc"
+CLI_SOURCE = HERE / "nx-charge-main.uc"
 
 CORE_PATH = "usr/libexec/e5-charge-core.uc"
 CLI_PATH = "usr/libexec/e5-charge-cli.uc"
@@ -33,6 +32,7 @@ NX_UCODE = '/usr/bin/ucode'
 NX_CLI = '/usr/libexec/e5-charge-cli.uc'
 NX_FLOCK = '/usr/bin/flock'
 NX_LOCK = '/run/e5-charge.lock'
+NX_SERVICE = '/etc/init.d/e5-charge'
 NX302J = read(NX_PROFILE) == 'nx302j'
 _upstream_dispatch = dispatch
 
@@ -73,6 +73,16 @@ def _nx_configure(data):
     return arguments
 
 
+def _nx_reload():
+    try:
+        result = run([NX_SERVICE, 'reload'])
+    except (OSError, subprocess.TimeoutExpired):
+        return {'ok': False, 'saved': True, 'error': 'charge_reload_failed'}
+    if result.returncode:
+        return {'ok': False, 'saved': True, 'error': 'charge_reload_failed'}
+    return None
+
+
 def _nx_dispatch(method, data):
     if method == 'get':
         return _nx_call([NX_UCODE, NX_CLI, 'get'], locked=False)
@@ -86,10 +96,19 @@ def _nx_dispatch(method, data):
         arguments = ['resume']
     else:
         raise ValueError('charge_invalid')
-    return _nx_call(
+    result = _nx_call(
         [NX_FLOCK, '-n', NX_LOCK, NX_UCODE, NX_CLI, *arguments],
         locked=True,
     )
+    if result.get('ok') is not True:
+        return result
+    # The resident controller owns a cached UCI cursor. Restart it through the
+    # upstream service hook after a successful write so the next tick applies
+    # the committed policy instead of reverting to its pre-write snapshot.
+    failure = _nx_reload()
+    if failure is not None:
+        return failure
+    return result
 
 
 if NX302J:

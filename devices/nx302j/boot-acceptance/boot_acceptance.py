@@ -10,7 +10,10 @@ Read-only by default.  The only state-changing paths are:
 
 The script never marks Linux successful, never writes ``permanent`` boot state,
 never writes a misc page itself, never changes slots, and never retries a
-reboot.  Observation is limited to a caller-selected deadline with a hard cap.
+reboot. For ``android-once`` it requires the persistent handoff mirror and
+waits through Android ``sys.boot_completed=1`` for the Android-side return
+agent to bring up a new OpenWrt boot ID. Observation is limited to a
+caller-selected deadline with a hard cap.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import struct
@@ -41,6 +45,10 @@ IDENTITY = Path.home() / ".ssh" / "id_ed25519"
 
 HELPER_PATH = "/usr/libexec/nx-boot-compat/nx-next-boot"
 UBUS_STATUS_COMMAND = "ubus call nxboot status '{}'"
+PERSISTENT_ONCE_PATH = "/etc/e5linux/android-once"
+GUARD_HEALTH_MAGIC = "NX302J_SCREEN_RECOVERY_HEALTH_OK_V1"
+RETURN_AGENT_MODULE = "/data/adb/modules/nx302j_boot_return"
+RETURN_AGENT_STATE = "/data/adb/nx302j-boot-return"
 
 LINUX_TRIAL_HEX = (
     "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
@@ -111,7 +119,41 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
         "sha256",
         "7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353",
     ),
+    "/usr/libexec/nx-boot-compat/nx-trial-guard": (
+        "sha256",
+        "219665c66834a7b394a69f4e83433a6d7862399fe24639a806134693de8e17ac",
+    ),
+    "/etc/init.d/nx-trial-guard": (
+        "sha256",
+        "f7fd76f8127dfb8a1de8144c2f976082bf436b055edda11d419655a8a5e74644",
+    ),
+    "/usr/libexec/nx-boot-compat/nx-handoff-sync": (
+        "sha256",
+        "c94f286c44d2eab4ed66a0562b5c75bb7c17763bb0a707f0cd6f8eabc3731a05",
+    ),
+    "/etc/init.d/nx-handoff-sync": (
+        "sha256",
+        "3de005c59554ccd31fb73cfc098c9ada0c7f30e2ccd99c25fd472392f4190743",
+    ),
+    "/usr/share/nx302j/android-return/module.prop": (
+        "sha256",
+        "1c2056c205601ffc705c58501639b7ab193a8c03085d2a1358bd7f6431994c4b",
+    ),
+    "/usr/share/nx302j/android-return/customize.sh": (
+        "sha256",
+        "65ee03ef186872cdabda2f232a2bd649a0632380ea04a34ed0af05fa733b2e1a",
+    ),
+    "/usr/share/nx302j/android-return/service.sh": (
+        "sha256",
+        "5a3125651db44176b2b07da45dc1abe0b595ca830d50b35a6ab3239824e3c351",
+    ),
+    "/usr/share/nx302j/android-return/nx-android-return.sh": (
+        "sha256",
+        "4bf7fff1e31593f7a3778d9ca67087d6e39beb095ee2315b1146217e11871018",
+    ),
     "/etc/rc.d/S99e5-boot-ok": ("link", "../init.d/e5-boot-ok"),
+    "/etc/rc.d/S20nx-trial-guard": ("link", "../init.d/nx-trial-guard"),
+    "/etc/rc.d/S21nx-handoff-sync": ("link", "../init.d/nx-handoff-sync"),
 }
 
 RESCUE_EXPECTED = {
@@ -268,6 +310,8 @@ dd if=/dev/block/by-name/boot_b bs=4096 count=12288 2>/dev/null | sha256sum 2>&1
 say boot_files
 for p in \
   /usr/libexec/nx-boot-compat/nx-next-boot \
+  /usr/libexec/nx-boot-compat/nx-trial-guard \
+  /usr/libexec/nx-boot-compat/nx-handoff-sync \
   /usr/libexec/nx-boot-compat/nxboot.uc \
   /usr/libexec/unisoc-boot-default \
   /usr/share/ucode/unisoc/boot-default.uc \
@@ -277,7 +321,15 @@ for p in \
   /usr/share/rpcd/acl.d/luci-app-nxboot.json \
   /www/luci-static/resources/view/nxboot/switch.js \
   /etc/init.d/e5-boot-ok \
-  /etc/rc.d/S99e5-boot-ok; do
+  /etc/init.d/nx-trial-guard \
+  /etc/init.d/nx-handoff-sync \
+  /etc/rc.d/S99e5-boot-ok \
+  /etc/rc.d/S20nx-trial-guard \
+  /etc/rc.d/S21nx-handoff-sync \
+  /usr/share/nx302j/android-return/module.prop \
+  /usr/share/nx302j/android-return/customize.sh \
+  /usr/share/nx302j/android-return/service.sh \
+  /usr/share/nx302j/android-return/nx-android-return.sh; do
   if [ -L "$p" ]; then
     printf 'LINK %s -> %s\n' "$p" "$(readlink "$p" 2>/dev/null)"
   elif [ -e "$p" ]; then
@@ -331,10 +383,13 @@ for p in \
   /run/.trial-guard \
   /run/.trial-guard/run \
   /run/.trial-guard/ready \
+  /run/.trial-guard/deadline \
   /run/.trial-guard/health-ok \
-  /run/.trial-guard/boot-id \
+  /run/.trial-guard/healthy \
   /run/.trial-guard/cancelled \
+  /run/.trial-guard/boot-id \
   /run/e5linux/android-once \
+  /etc/e5linux/android-once \
   /run/openwrt-boot-manual; do
   if [ -L "$p" ]; then
     printf 'SYMLINK %s\n' "$p"
@@ -359,15 +414,34 @@ if [ -f /run/e5linux/android-once ]; then
 else
   printf 'MISSING\n'
 fi
+say persistent_once_marker
+if [ ! -L /etc/e5linux/android-once ] && [ -f /etc/e5linux/android-once ]; then
+  sed -n '1,8p' /etc/e5linux/android-once 2>&1
+else
+  printf 'MISSING\n'
+fi
+say guard_cancelled
+sed -n '1,8p' /run/.trial-guard/cancelled 2>&1
+say guard_healthy
+sed -n '1,2p' /run/.trial-guard/healthy 2>&1
 say guard_processes
 for p in /proc/[0-9]*; do
   pid=${p##*/}
   [ "$pid" = "$$" ] && continue
   c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
   case "$c" in
-    *.trial-guard/busybox*|*unisoc-boot-default*|*.trial-guard/run*)
+    *.trial-guard/busybox*|*unisoc-boot-default*|*.trial-guard/run*|*nx-trial-guard*)
       printf '%s %s\n' "$pid" "$c"
       ;;
+  esac
+done
+say handoff_sync_processes
+for p in /proc/[0-9]*; do
+  pid=${p##*/}
+  [ "$pid" = "$$" ] && continue
+  c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
+  case "$c" in
+    *nx-handoff-sync*) printf '%s %s\n' "$pid" "$c" ;;
   esac
 done
 say ipv4
@@ -455,9 +529,17 @@ def parse_remote_snapshot(text: str) -> dict[str, Any]:
         "health_marker": sections.get("health_marker", "").strip(),
         "guard_boot_id": sections.get("guard_boot_id", "").strip(),
         "once_marker": once_marker,
+        "persistent_once_marker": sections.get("persistent_once_marker", "").strip(),
+        "guard_cancelled": sections.get("guard_cancelled", "").strip(),
+        "guard_healthy": sections.get("guard_healthy", "").strip(),
         "guard_processes": [
             line.strip()
             for line in sections.get("guard_processes", "").splitlines()
+            if line.strip()
+        ],
+        "handoff_sync_processes": [
+            line.strip()
+            for line in sections.get("handoff_sync_processes", "").splitlines()
             if line.strip()
         ],
         "ipv4": sections.get("ipv4", ""),
@@ -867,6 +949,9 @@ $processes = @(Get-Process spd_dump,spd_dump_full | ForEach-Object {
         )
         control_hex = None
         control_error = None
+        boot_completed = self._adb_text(
+            adb, serial, ["shell", "getprop", "sys.boot_completed"], timeout
+        )
         try:
             raw_result = subprocess.run(
                 [
@@ -892,6 +977,48 @@ $processes = @(Get-Process spd_dump,spd_dump_full | ForEach-Object {
                 )
         except Exception as exc:
             control_error = str(exc)
+        installed = self._adb_text(
+            adb,
+            serial,
+            [
+                "shell",
+                "su -c " + shlex.quote(
+                    f'test -f {RETURN_AGENT_MODULE}/module.prop && '
+                    f'test -x {RETURN_AGENT_MODULE}/nx-android-return.sh && '
+                    'echo installed || echo missing'
+                ),
+            ],
+            timeout,
+        )
+        consumed = self._adb_text(
+            adb,
+            serial,
+            [
+                "shell",
+                "su -c " + shlex.quote(f"cat {RETURN_AGENT_STATE}/consumed 2>/dev/null"),
+            ],
+            timeout,
+        ).strip()
+        last_result = self._adb_text(
+            adb,
+            serial,
+            [
+                "shell",
+                "su -c " + shlex.quote(f"cat {RETURN_AGENT_STATE}/last-result 2>/dev/null"),
+            ],
+            timeout,
+        ).strip()
+        agent_version = self._adb_text(
+            adb,
+            serial,
+            [
+                "shell",
+                "su -c " + shlex.quote(
+                    f"sed -n 's/^version=//p' {RETURN_AGENT_MODULE}/module.prop 2>/dev/null"
+                ),
+            ],
+            timeout,
+        ).strip()
         id_match = UUID_RE.search(boot_id)
         return {
             "serial": serial,
@@ -900,8 +1027,15 @@ $processes = @(Get-Process spd_dump,spd_dump_full | ForEach-Object {
             "model": model,
             "build": build,
             "boot_id": id_match.group(0).lower() if id_match else None,
+            "boot_completed": boot_completed.strip(),
             "control_hex": control_hex,
             "control_error": control_error,
+            "return_agent": {
+                "installed": installed.strip() == "installed",
+                "version": agent_version or None,
+                "consumed_request_id": consumed or None,
+                "last_result": last_result or None,
+            },
         }
 
     def adb_stop(self) -> None:
@@ -1161,6 +1295,68 @@ def _common_status_reasons(status: dict[str, Any] | None) -> list[str]:
     return reasons
 
 
+def evaluate_persistent_android_once(value: Any) -> dict[str, Any]:
+    reasons: list[str] = []
+    request_id = None
+    if not isinstance(value, str) or not value.strip():
+        return {
+            "ok": False,
+            "request_id": None,
+            "reasons": ["persistent android-once handoff marker is missing"],
+        }
+    if value.strip() == "MISSING":
+        return {
+            "ok": False,
+            "request_id": None,
+            "reasons": ["persistent android-once handoff marker is missing"],
+        }
+    lines = value.replace("\r", "").splitlines()
+    if len(lines) != 4:
+        reasons.append("persistent android-once handoff marker must have four lines")
+    expected = (
+        "destination=android",
+        "persistent_default=linux",
+        "automatic_return=agent",
+    )
+    for index, wanted in enumerate(expected):
+        if index >= len(lines) or lines[index] != wanted:
+            reasons.append("persistent android-once handoff marker content mismatch")
+            break
+    request_line = next((line for line in lines if line.startswith("request_id=")), "")
+    request_id = request_line.partition("=")[2] if request_line else None
+    if (
+        request_id is None
+        or re.fullmatch(r"[A-Za-z0-9._-]{8,64}", request_id) is None
+    ):
+        reasons.append("persistent android-once request id is invalid")
+    return {
+        "ok": not reasons,
+        "request_id": request_id,
+        "reasons": reasons,
+    }
+
+
+def return_agent_status(adb_snapshot: dict[str, Any] | None) -> dict[str, Any]:
+    value = (adb_snapshot or {}).get("return_agent")
+    if not isinstance(value, dict):
+        return {
+            "installed": False,
+            "version": None,
+            "consumed_request_id": None,
+            "last_result": None,
+            "reasons": ["Android return agent state unavailable"],
+        }
+    installed = value.get("installed") is True
+    reasons = [] if installed else ["Android return agent is not installed"]
+    return {
+        "installed": installed,
+        "version": value.get("version"),
+        "consumed_request_id": value.get("consumed_request_id"),
+        "last_result": value.get("last_result"),
+        "reasons": reasons,
+    }
+
+
 def assess_guard(snapshot: dict[str, Any]) -> dict[str, Any]:
     runtime = snapshot.get("runtime") or {}
     run_text = snapshot.get("trial_guard_run") or ""
@@ -1168,29 +1364,42 @@ def assess_guard(snapshot: dict[str, Any]) -> dict[str, Any]:
     boot_id = snapshot.get("boot_id")
     expected_health = f"NX302J_SCREEN_RECOVERY_HEALTH_OK_V1 boot={boot_id}"
     processes = snapshot.get("guard_processes") or []
+    new_guard = "NX302J_HEALTH_GUARD_V2" in run_text
     script_has_health_gate = all(
         token in run_text
         for token in (
             "health-ok",
-            "NX302J_SCREEN_RECOVERY_HEALTH_OK_V1",
+            GUARD_HEALTH_MAGIC,
             "boot-id",
             "reboot -f",
         )
     )
+    guard_boot_id = str(snapshot.get("guard_boot_id") or "").strip()
+    guard_boot_id_matches = guard_boot_id == str(boot_id)
     live_health = (
         runtime.get("/run/.trial-guard/health-ok") == "FILE"
         and health_marker.strip() == expected_health
+    )
+    ready = bool(
+        processes
+        and script_has_health_gate
+        and live_health
+        and (not new_guard or guard_boot_id_matches)
     )
     return {
         "processes": processes,
         "run_present": runtime.get("/run/.trial-guard/run") == "FILE",
         "run_has_health_gate": script_has_health_gate,
+        "new_guard": new_guard,
+        "guard_boot_id": guard_boot_id or None,
+        "guard_boot_id_matches": guard_boot_id_matches,
         "stay_present": runtime.get("/run/stay") == "FILE",
         "health_marker_present": runtime.get("/run/.trial-guard/health-ok") == "FILE",
         "health_marker_live": live_health,
-        "ready_for_automatic_health_gated_fallback": bool(
-            processes and script_has_health_gate and live_health
-        ),
+        "cancelled_present": runtime.get("/run/.trial-guard/cancelled") == "FILE",
+        "guard_cancelled": snapshot.get("guard_cancelled") or "",
+        "guard_healthy": snapshot.get("guard_healthy") or "",
+        "ready_for_automatic_health_gated_fallback": ready,
         "note": (
             "该字段仅描述当前运行态的 180 秒健康门禁。默认 OpenWrt 启动不一定会启动该守卫；"
             "不能把当前缺少健康门禁解释为 LK 回退已失败或成功。"
@@ -1262,6 +1471,11 @@ def evaluate_openwrt_ready(snapshot: dict[str, Any]) -> dict[str, Any]:
         reasons.append("boot_b first 48 MiB differs from the local Android B backup")
     if not snapshot.get("boot_b_prefix48_sha256"):
         reasons.append("boot_b hash unavailable")
+    persistent_once = evaluate_persistent_android_once(
+        snapshot.get("persistent_once_marker")
+    )
+    if persistent_once["ok"]:
+        reasons.append("stale persistent android-once handoff marker is present")
     return {
         "ok": not reasons,
         "ready_for_reboot": not reasons,
@@ -1269,6 +1483,7 @@ def evaluate_openwrt_ready(snapshot: dict[str, Any]) -> dict[str, Any]:
         "control": control,
         "reviewed_files": reviewed,
         "status": status,
+        "persistent_android_once": persistent_once,
     }
 
 
@@ -1331,6 +1546,11 @@ def evaluate_android_once_armed(snapshot: dict[str, Any]) -> dict[str, Any]:
         reasons.append("android-once tmpfs marker is not a regular file")
     if "MISSING" in str(snapshot.get("once_marker") or "") or not snapshot.get("once_marker"):
         reasons.append("android-once marker content unavailable")
+    persistent_once = evaluate_persistent_android_once(
+        snapshot.get("persistent_once_marker")
+    )
+    if not persistent_once["ok"]:
+        reasons.extend(persistent_once["reasons"])
     reviewed = reviewed_deployed_files(snapshot)
     if not reviewed["ok"]:
         reasons.append("one or more deployed boot-compat files differ from reviewed hashes")
@@ -1343,6 +1563,8 @@ def evaluate_android_once_armed(snapshot: dict[str, Any]) -> dict[str, Any]:
         "control": control,
         "reviewed_files": reviewed,
         "status": status,
+        "persistent_android_once": persistent_once,
+        "request_id": persistent_once.get("request_id"),
     }
 
 
@@ -1358,6 +1580,10 @@ def evaluate_openwrt_post(snapshot: dict[str, Any], old_boot_id: str) -> dict[st
         "boot_id_changed": snapshot.get("boot_id") != old_boot_id,
         "boot_b_preserved": snapshot.get("boot_b_prefix48_sha256")
         == EXPECTED_BOOT_B_PREFIX48_SHA256,
+        "persistent_android_once_cleared": not evaluate_persistent_android_once(
+            snapshot.get("persistent_once_marker")
+        )["ok"],
+        "guard": assess_guard(snapshot),
         "snapshot": snapshot,
     }
 
@@ -1397,13 +1623,56 @@ def evaluate_android_post(adb_snapshot: dict[str, Any]) -> dict[str, Any]:
                 reasons.append("unexpected Linux A successful bit in Android B control")
     if not adb_snapshot.get("boot_id"):
         reasons.append("Android boot ID unavailable")
+    agent = return_agent_status(adb_snapshot)
     return {
         "ok": not reasons,
         "reasons": reasons,
         "warnings": warnings,
         "android_slot_b": adb_snapshot.get("slot_suffix") == "_b",
+        "boot_completed": adb_snapshot.get("boot_completed") == "1",
+        "return_agent": agent,
         "control": control,
         "adb": adb_snapshot,
+    }
+
+
+def evaluate_android_auto_return_post(
+    snapshot: dict[str, Any],
+    old_boot_id: str,
+    android_snapshot: dict[str, Any] | None,
+    request_id: str | None,
+) -> dict[str, Any]:
+    openwrt_post = evaluate_openwrt_post(snapshot, old_boot_id)
+    reasons = list(openwrt_post.get("reasons") or [])
+    android_post = evaluate_android_post(android_snapshot or {})
+    if not android_post.get("ok"):
+        reasons.extend(
+            "Android B evidence unavailable before return: " + reason
+            for reason in android_post.get("reasons") or []
+        )
+    if not android_post.get("boot_completed"):
+        reasons.append("Android sys.boot_completed=1 was not observed before return")
+    agent = return_agent_status(android_snapshot)
+    if not agent.get("installed"):
+        reasons.extend(agent.get("reasons") or [])
+    consumed = agent.get("consumed_request_id")
+    if request_id and consumed and consumed != request_id:
+        reasons.append("Android return agent consumed a different request id")
+    return {
+        "ok": not reasons,
+        "reasons": reasons,
+        "boot_id_changed": openwrt_post.get("boot_id_changed"),
+        "control_rearmed_to_trial": openwrt_post.get("control_rearmed_to_trial"),
+        "boot_b_preserved": openwrt_post.get("boot_b_preserved"),
+        "persistent_android_once_cleared": openwrt_post.get(
+            "persistent_android_once_cleared"
+        ),
+        "request_id": request_id,
+        "android_snapshot": android_snapshot,
+        "android_post": android_post,
+        "return_agent": agent,
+        "openwrt_post": openwrt_post,
+        "snapshot": snapshot,
     }
 
 
@@ -1584,6 +1853,10 @@ def _inspect_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int
             "pending_android_once": (primary.get("ubus_nxboot") or {}).get(
                 "pending_android_once"
             ),
+            "persistent_android_once": evaluate_persistent_android_once(
+                primary.get("persistent_once_marker")
+            ),
+            "handoff_sync_processes": primary.get("handoff_sync_processes") or [],
         }
         status = primary.get("ubus_nxboot") or {}
         if status.get("next_boot") == "android" and status.get("pending_android_once") is True:
@@ -1598,11 +1871,14 @@ def _inspect_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int
         if adb_snapshot:
             android_post = evaluate_android_post(adb_snapshot)
             report["android_postboot"] = android_post
-            report["verdict"] = (
-                "ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN"
-                if android_post["ok"]
-                else "ANDROID_VISIBLE_BUT_CONTROL_UNRESOLVED"
-            )
+            if android_post["ok"]:
+                report["verdict"] = (
+                    "ANDROID_B_RETURN_AGENT_INSTALLED"
+                    if android_post["return_agent"]["installed"]
+                    else "ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN"
+                )
+            else:
+                report["verdict"] = "ANDROID_VISIBLE_BUT_CONTROL_UNRESOLVED"
             exit_code = 0
         else:
             report["verdict"] = "DEVICE_NOT_REACHABLE_BY_PRIMARY_OR_ADB"
@@ -1640,7 +1916,8 @@ def _write_human_inspect(report: dict[str, Any], out: TextIO) -> None:
         out.write(
             f"reviewed_files_ok={report.get('reviewed_deployed_files', {}).get('ok')} "
             f"default_openwrt_precheck_ok={report.get('default_openwrt', {}).get('ok')} "
-            f"android_once_armed={report.get('android_once', {}).get('armed')}\n"
+            f"android_once_armed={report.get('android_once', {}).get('armed')} "
+            f"persistent_handoff={report.get('android_once', {}).get('persistent_android_once', {}).get('ok')}\n"
         )
         helper_probe = report.get("helper_probe") or {}
         out.write(
@@ -1651,9 +1928,12 @@ def _write_human_inspect(report: dict[str, Any], out: TextIO) -> None:
         out.write(
             f"guard: processes={len(guard.get('processes') or [])} "
             f"script_health_gate={guard.get('run_has_health_gate')} "
+            f"boot_id_matches={guard.get('guard_boot_id_matches')} "
             f"live_health_marker={guard.get('health_marker_live')} "
             f"automatic_health_gated_ready={guard.get('ready_for_automatic_health_gated_fallback')}\n"
         )
+        handoff = report.get("current_boot_contract", {}).get("handoff_sync_processes") or []
+        out.write(f"handoff_sync: processes={len(handoff)}\n")
     else:
         out.write(f"primary: unavailable ({primary.get('error')})\n")
         if report.get("android_postboot"):
@@ -1747,6 +2027,18 @@ def _arm_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int:
         verification = evaluate_openwrt_ready(after)
     else:
         verification = evaluate_android_once_armed(after)
+        attempts = 0
+        while (
+            not verification.get("ok")
+            and attempts < 10
+            and hasattr(backend, "sleep")
+        ):
+            backend.sleep(0.5)
+            after = backend.remote_full()
+            report["after"] = after
+            verification = evaluate_android_once_armed(after)
+            attempts += 1
+        report["handoff_marker_wait_attempts"] = attempts
     report["verification"] = verification
     report["ok"] = bool(verification.get("ok"))
     report["result"] = "VERIFIED" if report["ok"] else "POSTCONDITION_NOT_VERIFIED"
@@ -1905,6 +2197,12 @@ def _reboot_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int:
     result = "INCONCLUSIVE_OBSERVATION_TIMEOUT"
     exit_code = 4
     adb_used = False
+    adb_stopped = False
+    android_seen = False
+    android_boot_completed_seen = False
+    android_snapshot: dict[str, Any] | None = None
+    android_post: dict[str, Any] | None = None
+    request_id = precondition.get("request_id")
 
     while True:
         now = backend.monotonic()
@@ -1943,19 +2241,66 @@ def _reboot_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int:
                     )
             else:
                 if new_boot_id and new_boot_id != old_boot_id:
-                    post = evaluate_openwrt_post(light, old_boot_id)
+                    full = backend.remote_full(
+                        timeout=max(1.0, min(45.0, deadline - backend.monotonic()))
+                    )
+                    if android_boot_completed_seen:
+                        post = evaluate_android_auto_return_post(
+                            full,
+                            old_boot_id,
+                            android_snapshot,
+                            request_id,
+                        )
+                        _record_observation(
+                            trace,
+                            started,
+                            backend.monotonic(),
+                            "new OpenWrt boot observed after Android B one-shot",
+                            boot_id=new_boot_id,
+                            post_ok=post.get("ok"),
+                        )
+                        if post.get("ok"):
+                            final = post
+                            result = "PASS_ANDROID_ONCE_AUTO_RETURN"
+                            exit_code = 0
+                            break
+                    elif android_seen:
+                        post = evaluate_openwrt_post(full, old_boot_id)
+                        _record_observation(
+                            trace,
+                            started,
+                            backend.monotonic(),
+                            "OpenWrt returned before Android sys.boot_completed=1",
+                            boot_id=new_boot_id,
+                            post_ok=post.get("ok"),
+                            android_post=android_post,
+                        )
+                        final = {"post": post, "android_post": android_post}
+                        result = "ANDROID_BOOT_INCOMPLETE_FELL_BACK_TO_OPENWRT"
+                        exit_code = 5
+                        break
+                    else:
+                        post = evaluate_openwrt_post(full, old_boot_id)
+                        _record_observation(
+                            trace,
+                            started,
+                            backend.monotonic(),
+                            "unexpected new OpenWrt boot after android-once",
+                            boot_id=new_boot_id,
+                            post=post,
+                        )
+                        final = {"post": post}
+                        result = "UNEXPECTED_OPENWRT_BOOT_AFTER_ANDROID_ONCE"
+                        exit_code = 5
+                        break
+                else:
                     _record_observation(
                         trace,
                         started,
                         backend.monotonic(),
-                        "unexpected new OpenWrt boot after android-once",
+                        "old OpenWrt boot still answering",
                         boot_id=new_boot_id,
-                        post=post,
                     )
-                    final = {"post": post}
-                    result = "UNEXPECTED_OPENWRT_BOOT_AFTER_ANDROID_ONCE"
-                    exit_code = 5
-                    break
         else:
             _record_observation(
                 trace,
@@ -2013,8 +2358,58 @@ def _reboot_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int:
                             observed_via="wifi_backup",
                             error=wifi_snapshot.get("error"),
                         )
+            elif (
+                args.target == "android-once"
+                and android_boot_completed_seen
+                and backup_probe.get("kind") == "wifi"
+                and backup_probe.get("source_ip")
+                and exit_code == 4
+            ):
+                remaining = deadline - backend.monotonic()
+                if remaining > 0 and hasattr(backend, "wifi_snapshot"):
+                    wifi_snapshot = backend.wifi_snapshot(
+                        str(backup_probe["source_ip"]),
+                        timeout=max(1.0, min(45.0, remaining)),
+                    )
+                    if wifi_snapshot.get("reachable"):
+                        wifi_boot_id = wifi_snapshot.get("boot_id")
+                        if wifi_boot_id and wifi_boot_id != old_boot_id:
+                            post = evaluate_android_auto_return_post(
+                                wifi_snapshot,
+                                old_boot_id,
+                                android_snapshot,
+                                request_id,
+                            )
+                            _record_observation(
+                                trace,
+                                started,
+                                backend.monotonic(),
+                                "OpenWrt auto-return observed over Wi-Fi backup management",
+                                boot_id=wifi_boot_id,
+                                observed_via="wifi_backup",
+                                post_ok=post.get("ok"),
+                            )
+                            if post.get("ok"):
+                                post["observed_via"] = "wifi_backup"
+                                final = post
+                                result = "PASS_ANDROID_ONCE_AUTO_RETURN_VIA_WIFI_BACKUP"
+                                exit_code = 0
+                                break
+                    else:
+                        _record_observation(
+                            trace,
+                            started,
+                            backend.monotonic(),
+                            "Wi-Fi backup unavailable while Android is active",
+                            observed_via="wifi_backup",
+                            error=wifi_snapshot.get("error"),
+                        )
 
-        if args.target == "android-once" and not light.get("reachable"):
+        if (
+            args.target == "android-once"
+            and not light.get("reachable")
+            and not android_boot_completed_seen
+        ):
             remaining = deadline - backend.monotonic()
             if remaining <= 0:
                 break
@@ -2036,6 +2431,7 @@ def _reboot_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int:
                     timeout=max(1.0, min(12.0, deadline - backend.monotonic())),
                 )
                 post = evaluate_android_post(adb_snapshot)
+                agent = post.get("return_agent") or return_agent_status(adb_snapshot)
                 _record_observation(
                     trace,
                     started,
@@ -2045,14 +2441,29 @@ def _reboot_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int:
                     slot=adb_snapshot.get("slot_suffix"),
                     control_hex=adb_snapshot.get("control_hex"),
                     post_ok=post.get("ok"),
+                    boot_completed=adb_snapshot.get("boot_completed"),
+                    return_agent_installed=agent.get("installed"),
+                    consumed_request_id=agent.get("consumed_request_id"),
                 )
                 if post.get("ok"):
-                    final = post
-                    result = "PASS_ANDROID_ONCE_CROSS_REBOOT"
-                    exit_code = 0
-                    break
-            if result == "PASS_ANDROID_ONCE_CROSS_REBOOT":
-                break
+                    android_seen = True
+                    android_snapshot = adb_snapshot
+                    android_post = post
+                    if adb_snapshot.get("boot_completed") == "1":
+                        android_boot_completed_seen = True
+                        if not adb_stopped:
+                            getattr(backend, "adb_stop", lambda: None)()
+                            adb_stopped = True
+                        _record_observation(
+                            trace,
+                            started,
+                            backend.monotonic(),
+                            "Android B boot completed; waiting for return agent",
+                            boot_id=adb_snapshot.get("boot_id"),
+                            request_id=request_id,
+                            return_agent_installed=agent.get("installed"),
+                        )
+                        break
 
         remaining = deadline - backend.monotonic()
         if remaining <= 0:
@@ -2060,8 +2471,26 @@ def _reboot_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int:
         sleep_for = min(float(args.poll_interval), remaining)
         backend.sleep(sleep_for)
 
-    if adb_used:
+    if adb_used and not adb_stopped:
         getattr(backend, "adb_stop", lambda: None)()
+        adb_stopped = True
+
+    if exit_code == 4 and args.target == "android-once":
+        if android_boot_completed_seen:
+            result = "ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN"
+            final = {
+                "android_snapshot": android_snapshot,
+                "android_post": android_post,
+                "return_agent": return_agent_status(android_snapshot),
+                "request_id": request_id,
+            }
+        elif android_seen:
+            result = "ANDROID_B_VISIBLE_BOOT_COMPLETION_UNPROVEN"
+            final = {
+                "android_snapshot": android_snapshot,
+                "android_post": android_post,
+                "request_id": request_id,
+            }
 
     base_report["observation"] = {
         "ok": exit_code == 0,
@@ -2071,6 +2500,10 @@ def _reboot_command(args: argparse.Namespace, backend: Any, out: TextIO) -> int:
         "elapsed_seconds": round(max(0.0, backend.monotonic() - started), 3),
         "trace": trace,
         "final": final,
+        "android_seen": android_seen,
+        "android_boot_completed_seen": android_boot_completed_seen,
+        "request_id": request_id,
+        "adb_server_stopped": adb_stopped,
         "manual_next_step": (
             "若有 PASS 记录最终证据；若超时，停止自动操作，改用已确认的 Wi-Fi/串口管理通道人工判断；"
             "只有设备卡死且常规通道失联时，才按 BROM 救援 SOP 由人工执行 tools/rescue-fix.ps1。"

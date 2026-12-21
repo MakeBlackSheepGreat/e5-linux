@@ -36,8 +36,12 @@ def convert(raw, out, tools, default_ssid, profile=''):
     (fw / 'sprd').mkdir(parents=True)
     import shutil
     board=profile=='yuanhang41s'
+    nx=profile=='nx302j'
     for p in raw.iterdir():
-        if p.name in ('wcnmodem.bin', 'gnssmodem.bin', 'l_agdsp_a.img', 'aw87xxx_acf.bin', 'tsx_data', 'codec.xml') or (board and p.name in (
+        if p.name in ('wcnmodem.bin', 'gnssmodem.bin', 'l_agdsp_a.img', 'l_agdsp_b.img', 'aw87xxx_acf.bin', 'tsx_data', 'codec.xml') or (nx and p.name in (
+                'fm_board_config.ini','bt_configure_pskey.ini','bt_configure_pskey_aa.ini',
+                'bt_configure_rf.ini','bt_configure_rf_aa.ini',
+                'ovt_6_56_default_firmware_huaying.img')) or (board and p.name in (
                 'aw883xx_acf.bin','awinic_params.bin','sitronix_firmware_huaying.dump',
                 'chipone_firmware_tongxingda.bin','chipone_firmware_easyquick.bin','audio_route.xml','audio_pga.xml')) or (
                 p.name.startswith('wifi_board_config') and p.suffix == '.ini'):
@@ -52,9 +56,13 @@ def convert(raw, out, tools, default_ssid, profile=''):
             shutil.copyfile(raw/name, fw/('y60-'+name))
         if not (fw/'aw87xxx_acf.bin').is_file() or not (fw/'codec.xml').is_file():
             raise ValueError('missing recipient Y60 amplifier/codec calibration')
+    if nx:
+        for name in ('audio_config.xml', 'audio_route.xml', 'audio_pga.xml'):
+            shutil.copyfile(raw/name, fw/('nx302j-'+name))
     if not list(fw.glob('wifi_board_config*.ini')):
         raise ValueError('missing Wi-Fi board configuration')
-    dsp = (raw / 'l_agdsp_a.img').read_bytes()
+    dsp_name = 'l_agdsp_b.img' if nx else 'l_agdsp_a.img'
+    dsp = (raw / dsp_name).read_bytes()
     if len(dsp) != 6291456 or not dsp.startswith(b'SharkL5_AUD'):
         raise ValueError('unexpected audio DSP image')
     bt = runpy.run_path(str(tools / 'sprd-bt-config.py'))
@@ -62,8 +70,8 @@ def convert(raw, out, tools, default_ssid, profile=''):
     if len(octets) != 6:
         raise ValueError('invalid Bluetooth address')
     for source, target, length, address in (
-            ('bt_configure_pskey.ini' if board else 'bt_configure_pskey.xpe.ini', 'marlin3lite_pskey.bin', bt['PSKEY_LEN'], octets[::-1]),
-            ('bt_configure_rf.ini' if board else 'bt_configure_rf.xpe.ini', 'marlin3lite_rf.bin', bt['RF_LEN'], None)):
+            ('bt_configure_pskey.ini' if (board or nx) else 'bt_configure_pskey.xpe.ini', 'marlin3lite_pskey.bin', bt['PSKEY_LEN'], octets[::-1]),
+            ('bt_configure_rf.ini' if (board or nx) else 'bt_configure_rf.xpe.ini', 'marlin3lite_rf.bin', bt['RF_LEN'], None)):
         (fw / 'sprd' / target).write_bytes(bt['pack'](bt['parse'](raw / source), length, address))
     audio = runpy.run_path(str(tools / 'vbc-profile/vbc-profile.py'))
     for name in ('dsp_vbc', 'audio_structure', 'cvs'):
@@ -86,7 +94,7 @@ def convert(raw, out, tools, default_ssid, profile=''):
         if (fw/'sitronix_firmware_huaying.dump').is_file():
             (fw/'sitronix').mkdir()
             (fw/'sitronix/st7123.bin').symlink_to('../sitronix_firmware_huaying.dump')
-    for name in ('wcnmodem.bin', 'l_agdsp_a.img', 'audio_structure', 'dsp_vbc', 'cvs',
+    for name in ('wcnmodem.bin', dsp_name, 'audio_structure', 'dsp_vbc', 'cvs',
                  'sprd/marlin3lite_pskey.bin', 'sprd/marlin3lite_rf.bin'):
         if not (fw / name).stat().st_size:
             raise ValueError('empty firmware: ' + name)

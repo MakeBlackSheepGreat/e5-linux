@@ -184,7 +184,7 @@ def storage_script():
     """Same READ-DESCRIPTOR implementation in Android, recovery and OpenWrt."""
     library = storage_api()['library']()
     profile = package_profile() or {}
-    if profile.get('profile') != 'changxing60':
+    if profile.get('profile') not in ('changxing60', 'nx302j'):
         return library + '\n'
     helper = Path(F) / 'e5-ufs-id'
     if not helper.is_file():
@@ -229,18 +229,20 @@ def package_profile():
         return None  # Legacy E5 packages did not carry a profile manifest.
     with open(path, encoding='utf-8') as stream:
         value = json.load(stream)
-    if value.get('profile') not in ('e5', 't551m', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60') or not value.get('android_models'):
+    if value.get('profile') not in ('e5', 't551m', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60', 'nx302j') or not value.get('android_models'):
         die('invalid package device profile')
     if value['profile'] == 'k1' and value['android_models'] != ['angelcare K1']:
         die('K1 package model identity differs')
     if value['profile'] == 'lym10k' and value['android_models'] != ['LYM-10K']:
         die('LYM-10K package model identity differs')
+    if value['profile'] == 'nx302j' and value['android_models'] != ['NX302J']:
+        die('NX302J package model identity differs')
     return value
 
 
 def default_hotspot_name():
     profile = package_profile()
-    model = {'e5': 'E5', 't551m': 'T551M', 'm8': 'M8', 't512n': 'T512N', 'yuanhang41s': 'Yuanhang41S', 'k1': 'K1', 'lym10k': 'LYM-10K', 'changxing60': 'Changxing60', 'y60': 'Y60'}[
+    model = {'e5': 'E5', 't551m': 'T551M', 'm8': 'M8', 't512n': 'T512N', 'yuanhang41s': 'Yuanhang41S', 'k1': 'K1', 'lym10k': 'LYM-10K', 'changxing60': 'Changxing60', 'y60': 'Y60', 'nx302j': 'Xiaoniu'}[
         profile['profile'] if profile else 'e5']
     return model + '-OpenWrt'
 
@@ -559,14 +561,19 @@ def android_checks():
     profile = package_profile()
     if profile:
         model = sh('getprop ro.product.model').strip()
-        board = sh('getprop ro.product.device').strip()
+        device = sh('getprop ro.product.device').strip()
+        product_board = sh('getprop ro.product.board').strip()
+        platform = sh('getprop ro.board.platform').strip()
+        board = product_board if profile['profile'] == 'nx302j' else device
         if GUI and hasattr(GUI, 'confirm_device_model'):
             GUI.confirm_device_model(profile, model, board)
         else:
             expected_board = {'changxing60': 'P720S20', 'k1': 'ums9157_2h10',
-                              'yuanhang41s': 'P720S11', 'lym10k': 'RY5G', 'y60': 'CP23NV3'}.get(profile['profile'])
+                              'yuanhang41s': 'P720S11', 'lym10k': 'RY5G', 'y60': 'CP23NV3',
+                              'nx302j': 'ums9620_2h10'}.get(profile['profile'])
             if (model not in profile['android_models'] or
-                    expected_board and board != expected_board):
+                    expected_board and board != expected_board or
+                    profile['profile'] == 'nx302j' and (device != 'NX302J' or platform != 'ums9620')):
                 print('Model mismatch / 机型不匹配: package / 安装包 = ' + profile['profile'] +
                       '; device / 设备 = ' + model + ' (' + board + ')')
                 print('Display, charging or boot may not work. / 屏幕、充电或启动可能不兼容。')
@@ -575,6 +582,8 @@ def android_checks():
     suffix = sh('getprop ro.boot.slot_suffix').strip()
     if suffix not in ('_a', '_b'):
         die('Android slot is unavailable; nothing written')
+    if profile and profile['profile'] == 'nx302j' and suffix != '_b':
+        die('NX302J requires Android B as the preserved slot; nothing written')
     ANDROID_SLOT = suffix[1:]
     LINUX_SLOT = 'b' if ANDROID_SLOT == 'a' else 'a'
     if 'ok' not in su(f'[ -e /dev/block/by-name/boot_{LINUX_SLOT} ] && [ -e /dev/block/by-name/l_agdsp_{ANDROID_SLOT} ] && echo ok'):
@@ -594,12 +603,14 @@ def pull_device_files(work, out=None):
     say('从这台设备提取固件和基带文件 / the firmware and baseband files of this device')
     st = f'{TMP}/e5pull'
     su(f'rm -rf {st}; mkdir -p {st}')
-    board = (package_profile() or {}).get('profile') == 'yuanhang41s'
+    selected_profile = (package_profile() or {}).get('profile')
+    board = selected_profile == 'yuanhang41s'
     chipone = board and bool(re.search(r'(?:^|\s)lcd_name=\S*chipone\S*', su('cat /proc/cmdline')))
-    changxing = (package_profile() or {}).get('profile') == 'changxing60'
-    y60 = (package_profile() or {}).get('profile') == 'y60'
-    pskey = 'bt_configure_pskey.ini' if board else 'bt_configure_pskey.xpe.ini'
-    rf = 'bt_configure_rf.ini' if board else 'bt_configure_rf.xpe.ini'
+    changxing = selected_profile == 'changxing60'
+    y60 = selected_profile == 'y60'
+    nx = selected_profile == 'nx302j'
+    pskey = 'bt_configure_pskey.ini' if (board or nx) else 'bt_configure_pskey.xpe.ini'
+    rf = 'bt_configure_rf.ini' if (board or nx) else 'bt_configure_rf.xpe.ini'
     amplifier = 'aw883xx_acf.bin' if board else 'aw87xxx_acf.bin'
     wanted = ['/odm/firmware/wcnmodem.bin', '/odm/firmware/gnssmodem.bin',
               '/odm/firmware/'+pskey, '/odm/firmware/'+rf,
@@ -617,13 +628,25 @@ def pull_device_files(work, out=None):
         wanted += ['/odm/etc/audio_config.xml', '/odm/etc/audio_route.xml', '/odm/etc/audio_params/sprd/audio_pga.xml', '/vendor/firmware/axs_firmware_easyquick.bin']
     if y60:
         wanted += ['/odm/etc/audio_route.xml', '/odm/etc/audio_params/sprd/audio_pga.xml']
+    if nx:
+        wanted += [
+            '/odm/firmware/fm_board_config.ini',
+            '/odm/firmware/bt_configure_pskey_aa.ini',
+            '/odm/firmware/bt_configure_rf_aa.ini',
+            '/odm/etc/audio_config.xml',
+            '/odm/etc/audio_route.xml',
+            '/odm/etc/audio_params/sprd/audio_pga.xml',
+            '/vendor/firmware/ovt_6_56_default_firmware_huaying.img',
+            '/odm/firmware/ovt_6_56_default_firmware_huaying.img',
+        ]
     wanted += ['/odm/firmware/' + n for n in su('ls /odm/firmware/').split()
                if n.startswith('wifi_board_config') and n.endswith('.ini')]
     for p in wanted:
         su(f'cp -f {p} {st}/ 2>/dev/null')
     # optional on some units (a dangling link on this one)
     su(f'cp -f /vendor/firmware/tsx_data {st}/ 2>/dev/null')
-    su(f'dd if=/dev/block/by-name/l_agdsp_{ANDROID_SLOT} of={st}/l_agdsp_a.img bs=1M count=6 2>/dev/null; chmod -R a+r {st}')
+    dsp_name = 'l_agdsp_b.img' if nx else 'l_agdsp_a.img'
+    su(f'dd if=/dev/block/by-name/l_agdsp_{ANDROID_SLOT} of={st}/{dsp_name} bs=1M count=6 2>/dev/null; chmod -R a+r {st}')
     raw = os.path.join(work, 'raw')
     os.makedirs(raw)
     names = su(f'ls {st}').split()
@@ -632,7 +655,7 @@ def pull_device_files(work, out=None):
         bar((i + 1) / len(names), '固件 / firmware', n)
     su(f'rm -rf {st}')
     need = ['wcnmodem.bin', pskey, rf, 'btmac.txt',
-            'l_agdsp_a.img', 'audio_structure.xml', 'dsp_vbc.xml', 'cvs.xml']
+            dsp_name, 'audio_structure.xml', 'dsp_vbc.xml', 'cvs.xml']
     if board:
         need += [amplifier,'audio_route.xml','audio_pga.xml']
         if not chipone:
@@ -641,10 +664,14 @@ def pull_device_files(work, out=None):
         need += ['audio_config.xml','audio_route.xml','audio_pga.xml','axs_firmware_easyquick.bin',amplifier,'codec.xml']
     if y60:
         need += ['audio_route.xml', 'audio_pga.xml', amplifier, 'codec.xml']
+    if nx:
+        need += ['gnssmodem.bin', 'fm_board_config.ini', 'wifi_board_config.ini',
+                 'ovt_6_56_default_firmware_huaying.img',
+                 'audio_config.xml', 'audio_route.xml', 'audio_pga.xml', 'codec.xml']
     for n in need:
         if not os.path.isfile(os.path.join(raw, n)):
             die(f'this device has no {n}: not an E5, or a different firmware')
-    img = os.path.join(raw, 'l_agdsp_a.img')
+    img = os.path.join(raw, dsp_name)
     with open(img, 'rb') as f:
         head = f.read(11)
     if os.path.getsize(img) < 6291456 or not head.startswith(b'SharkL5_AUD'):
@@ -653,9 +680,13 @@ def pull_device_files(work, out=None):
     fw = os.path.join(work, 'lib', 'firmware')
     os.makedirs(os.path.join(fw, 'sprd'))
     for n in os.listdir(raw):
-        if n in ('wcnmodem.bin', 'gnssmodem.bin', amplifier, 'tsx_data', 'l_agdsp_a.img', 'codec.xml') or \
+        if n in ('wcnmodem.bin', 'gnssmodem.bin', amplifier, 'tsx_data', 'l_agdsp_a.img', 'l_agdsp_b.img', 'codec.xml') or \
                 (board and n in ('sitronix_firmware_huaying.dump','chipone_firmware_tongxingda.bin',
                                 'chipone_firmware_easyquick.bin','awinic_params.bin','audio_route.xml','audio_pga.xml')) or \
+                (nx and n in ('fm_board_config.ini', 'bt_configure_pskey.ini',
+                              'bt_configure_pskey_aa.ini', 'bt_configure_rf.ini',
+                              'bt_configure_rf_aa.ini',
+                              'ovt_6_56_default_firmware_huaying.img')) or \
                 (n.startswith('wifi_board_config') and n.endswith('.ini')):
             shutil.copy(os.path.join(raw, n), fw)
     if changxing:
@@ -666,6 +697,9 @@ def pull_device_files(work, out=None):
     if y60:
         for name in ('audio_route.xml', 'audio_pga.xml'):
             shutil.copyfile(Path(raw)/name, Path(fw)/('y60-'+name))
+    if nx:
+        for name in ('audio_config.xml', 'audio_route.xml', 'audio_pga.xml'):
+            shutil.copyfile(Path(raw)/name, Path(fw)/('nx302j-'+name))
     tools = os.path.join(SCRIPTS, 'tools')
     bt = (os.path.join(tools, 'sprd-bt-config.py'), os.path.join(raw, pskey),
           os.path.join(raw, rf), os.path.join(raw, 'btmac.txt'), os.path.join(fw, 'sprd'))

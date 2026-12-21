@@ -1,0 +1,6 @@
+id=nx302j_boot_return
+name=NX302J Android 单次返回
+version=1.0.0
+versionCode=10000
+author=NX302J E5 adaptation
+description=检测 Linux 根上的 android-once 持久请求，在 Android B 完成启动后切回 OpenWrt A 有界试启动；不修改默认意图，不标记 Linux A 成功。

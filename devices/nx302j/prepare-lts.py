@@ -16,7 +16,9 @@ def platform_config(base):
     shared = (HERE.parents[1]/'upstream/e5-mainline.config').read_text()
     prefixes = ('CONFIG_UNISOC_', 'CONFIG_SC23XX=', 'CONFIG_UMW2652=', 'CONFIG_SDIOHAL=',
                 'CONFIG_WCN_', 'CONFIG_MAILBOX=', 'CONFIG_SPRD_TIME_SYNC', 'CONFIG_SPRD_TSHM=',
-                'CONFIG_SPRD_SYSTIMER=', 'CONFIG_SPRD_DMA=', 'CONFIG_CFG80211_WEXT=')
+                'CONFIG_SPRD_SYSTIMER=', 'CONFIG_SPRD_DMA=', 'CONFIG_CFG80211_WEXT=',
+                'CONFIG_REGULATOR=', 'CONFIG_REGULATOR_',
+                'CONFIG_MFD_SC27XX_PMIC=')
     return base + '\n' + '\n'.join(line for line in shared.splitlines() if line.startswith(prefixes))
 
 
@@ -24,7 +26,8 @@ def validate(config):
     if 'CONFIG_CMA=y' in config.splitlines() or 'CONFIG_DMA_CMA=y' in config.splitlines():
         raise ValueError('NX302J TD4160 requires the verified non-CMA allocation path')
     builtin = '''SPRD_UMS9620_CLK PINCTRL_SPRD_QOGIRN6PRO SCSI_UFS_SPRD_QOGIRN6PRO
-        REGULATOR_UMP9620 SPRD_THERMAL_R5P0 USB_SPRD_UMS9620_SSPHY USB_SC27XX_TYPEC
+        MFD_SC27XX_PMIC REGULATOR REGULATOR_UMP9620 REGULATOR_UMP9621
+        SPRD_THERMAL_R5P0 USB_SPRD_UMS9620_SSPHY USB_SC27XX_TYPEC
         UMP9620_PMIC_WATCHDOG SUSPEND IOMMU_SUPPORT DRM_SPRD_DSI DRM_SPRD_DPU0
         BT_HCIUART_SPRD CHARGER_BQ256XX FUEL_GAUGE_SC27XX SC27XX_ADC
         NVMEM_SC27XX_EFUSE TRUSTY BOOT_CONFIG BOOT_CONFIG_FORCE

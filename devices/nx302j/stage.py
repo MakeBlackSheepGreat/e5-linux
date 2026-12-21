@@ -32,7 +32,6 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 TOP = HERE.parents[1]
-WORKSPACE = HERE.parents[2]
 UFS_STAGE = HERE.parent / 'common' / 'stage-ufs.py'
 AURORA_STAGE = HERE / 'luci-aurora' / 'stage.py'
 LUCI_SCREEN_STAGE = HERE / 'luci-screen.py'
@@ -40,6 +39,7 @@ HOTSPOT_STAGE = HERE / 'hotspot-compat' / 'stage.py'
 HOTSPOT_UFI_STAGE = HERE / 'hotspot-compat' / 'stage_ufi.py'
 UFI_RUNTIME_STAGE = HERE / 'ufi-compat' / 'runtime-stage.py'
 BOOT_COMPAT_ROOT = HERE / 'boot-compat' / 'root'
+BOOT_ANDROID_RETURN_ROOT = HERE / 'boot-compat' / 'android-return'
 SCREEN_CONTROLS_STAGE = HERE / 'screen-controls' / 'generate.py'
 SCREEN_RECOVERY_STAGE = HERE / 'screen-recovery' / 'generate.py'
 CHARGE_RPC_STAGE = HERE / 'charge-rpc' / 'stage.py'
@@ -47,7 +47,7 @@ CHARGE_BOOT_GATE_BUILDER = HERE / 'charge-boot-gate' / 'build_candidate.py'
 CHARGE_BOOT_GATE_LIBRARY = HERE / 'charge-boot-gate' / 'candidate_lib.py'
 NV_COMPAT_STAGE = HERE / 'nv-compat' / 'stage.py'
 STAGE_RUNTIME_PATH = HERE / 'stage-runtime.py'
-CHARGE_POLICY_BUILDER = WORKSPACE / 'tools' / 'nx-display' / 'build_native_ui.py'
+CHARGE_POLICY_BUILDER = HERE / 'charge-rpc' / 'native.py'
 UFI_TOOLS_PACKAGE = Path('usr/lib/ufi-tools/ufitools')
 UFI_LEGACY_CONFIG = Path('var/lib/ufi-tools/config.json')
 
@@ -408,6 +408,38 @@ BOOT_COMPAT_FILES = {
         '7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353',
         0o644,
     ),
+    'usr/libexec/nx-boot-compat/nx-trial-guard': (
+        '219665c66834a7b394a69f4e83433a6d7862399fe24639a806134693de8e17ac',
+        0o755,
+    ),
+    'etc/init.d/nx-trial-guard': (
+        'f7fd76f8127dfb8a1de8144c2f976082bf436b055edda11d419655a8a5e74644',
+        0o755,
+    ),
+    'usr/libexec/nx-boot-compat/nx-handoff-sync': (
+        'c94f286c44d2eab4ed66a0562b5c75bb7c17763bb0a707f0cd6f8eabc3731a05',
+        0o755,
+    ),
+    'etc/init.d/nx-handoff-sync': (
+        '3de005c59554ccd31fb73cfc098c9ada0c7f30e2ccd99c25fd472392f4190743',
+        0o755,
+    ),
+    'usr/share/nx302j/android-return/module.prop': (
+        '1c2056c205601ffc705c58501639b7ab193a8c03085d2a1358bd7f6431994c4b',
+        0o644,
+    ),
+    'usr/share/nx302j/android-return/customize.sh': (
+        '65ee03ef186872cdabda2f232a2bd649a0632380ea04a34ed0af05fa733b2e1a',
+        0o755,
+    ),
+    'usr/share/nx302j/android-return/service.sh': (
+        '5a3125651db44176b2b07da45dc1abe0b595ca830d50b35a6ab3239824e3c351',
+        0o755,
+    ),
+    'usr/share/nx302j/android-return/nx-android-return.sh': (
+        '4bf7fff1e31593f7a3778d9ca67087d6e39beb095ee2315b1146217e11871018',
+        0o755,
+    ),
 }
 BOOT_HELPER_LINK = 'opt/e5/e5-next-boot'
 BOOT_HELPER_TARGET = '/usr/libexec/nx-boot-compat/nx-next-boot'
@@ -415,6 +447,10 @@ BOOT_COMMAND_LINK = 'usr/bin/e5-next-boot'
 BOOT_COMMAND_TARGET = '/opt/e5/e5-next-boot'
 BOOT_OK_RC_LINK = 'etc/rc.d/S99e5-boot-ok'
 BOOT_OK_RC_TARGET = '../init.d/e5-boot-ok'
+BOOT_TRIAL_GUARD_RC_LINK = 'etc/rc.d/S20nx-trial-guard'
+BOOT_TRIAL_GUARD_RC_TARGET = '../init.d/nx-trial-guard'
+BOOT_HANDOFF_SYNC_RC_LINK = 'etc/rc.d/S21nx-handoff-sync'
+BOOT_HANDOFF_SYNC_RC_TARGET = '../init.d/nx-handoff-sync'
 LEGACY_BOOT_RC_LINK = 'etc/rc.d/S99nx-boot-default'
 LEGACY_BOOT_RC_TARGET = '../init.d/nx-boot-default'
 LEGACY_BOOT_FILES = {
@@ -765,6 +801,23 @@ def stage_touch(root):
     path.write_text('spi-sprd\nnx302j_ovt\n')
 
 
+def early_module_order(kernel, release):
+    """Return the bounded initramfs module order for an NX302J kernel bundle."""
+    kernel = Path(kernel)
+    if not re.fullmatch(r'6\.18\.\d+-nx302j-lts\d*', release):
+        raise ValueError('Expected an NX302J 6.18 LTS kernel release')
+    modules = kernel / 'modules'
+    if modules.is_symlink() or not modules.is_dir():
+        raise ValueError('Missing NX302J module directory: ' + str(modules))
+    requested = (HERE / 'module-order-lts.txt').read_text(encoding='utf-8').split()
+    resolve = runpy.run_path(str(HERE.parent / 'common' / 'bringup-probe.py'))['module_order']
+    order = resolve(modules, requested, release)
+    recorded = kernel / 'module-order.txt'
+    if recorded.is_file() and recorded.read_text(encoding='utf-8').split() != order:
+        raise ValueError('NX302J kernel bundle module-order.txt differs from resolved order')
+    return order
+
+
 def stage_aurora(root):
     """Apply the hash-pinned Aurora 1.4.0 overlay to an NX302J offline root."""
     return runpy.run_path(str(AURORA_STAGE))['stage_root'](root)
@@ -814,7 +867,10 @@ def stage_boot_compat(root):
 
     sources = []
     for relative, (expected_hash, mode) in BOOT_COMPAT_FILES.items():
-        source = BOOT_COMPAT_ROOT / relative
+        if relative.startswith('usr/share/nx302j/android-return/'):
+            source = BOOT_ANDROID_RETURN_ROOT / relative.rsplit('/', 1)[1]
+        else:
+            source = BOOT_COMPAT_ROOT / relative
         if source.is_symlink() or not source.is_file():
             raise ValueError('Missing NX302J boot compatibility source: ' + relative)
         data = source.read_bytes().replace(b'\r\n', b'\n')
@@ -832,38 +888,60 @@ def stage_boot_compat(root):
             raise ValueError('NX302J boot compatibility target is not a file: '
                              + relative)
 
-    link = _safe_target(root, BOOT_OK_RC_LINK, output=False)
-    target = Path(BOOT_OK_RC_TARGET)
-    if os.path.lexists(link):
-        if not link.is_symlink():
-            raise ValueError('NX302J boot service link occupied: ' + str(link))
-        current_target = link.readlink()
-        if (current_target != target
-                and current_target.as_posix() != target.as_posix()):
-            raise ValueError('Unexpected NX302J boot service link: ' + str(link))
+    service_links = (
+        (BOOT_OK_RC_LINK, BOOT_OK_RC_TARGET, 'S99e5-boot-ok'),
+        (BOOT_TRIAL_GUARD_RC_LINK, BOOT_TRIAL_GUARD_RC_TARGET,
+         'S20nx-trial-guard'),
+        (BOOT_HANDOFF_SYNC_RC_LINK, BOOT_HANDOFF_SYNC_RC_TARGET,
+         'S21nx-handoff-sync'),
+    )
+    link_plan = []
+    for relative, target_text, allowed_name in service_links:
+        link = _safe_target(root, relative, output=False)
+        target = Path(target_text)
+        if os.path.lexists(link):
+            if not link.is_symlink():
+                raise ValueError(
+                    'NX302J boot service link occupied: ' + str(link)
+                )
+            current_target = link.readlink()
+            if (current_target != target
+                    and current_target.as_posix() != target.as_posix()):
+                raise ValueError(
+                    'Unexpected NX302J boot service link: ' + str(link)
+                )
+        link_plan.append((relative, link, target, allowed_name))
     rc_dir = root / 'etc/rc.d'
     if os.path.lexists(rc_dir):
         if rc_dir.is_symlink() or not rc_dir.is_dir():
             raise ValueError('Unsafe NX302J boot service directory: ' + str(rc_dir))
         with os.scandir(rc_dir) as entries:
             for entry in entries:
-                if (re.fullmatch(r'S[0-9]+e5-boot-ok', entry.name)
-                        and entry.name != 'S99e5-boot-ok'):
-                    raise ValueError(
-                        'Duplicate NX302J auto-default service: '
-                        + 'etc/rc.d/' + entry.name
-                    )
-    create_link = not link.is_symlink()
+                for _relative, _link, _target, allowed_name in link_plan:
+                    stem = allowed_name[3:]
+                    if (re.fullmatch(r'S[0-9]+' + re.escape(stem), entry.name)
+                            and entry.name != allowed_name):
+                        prefix = (
+                            'Duplicate NX302J auto-default service: '
+                            if allowed_name == 'S99e5-boot-ok'
+                            else 'Duplicate NX302J boot service: '
+                        )
+                        raise ValueError(
+                            prefix
+                            + 'etc/rc.d/' + entry.name
+                        )
     legacy_removals = _legacy_boot_cleanup_paths(root)
 
     changed = []
     for relative, data, mode in sources:
         if _write_if_changed(root / relative, data, mode):
             changed.append(relative)
-    link.parent.mkdir(parents=True, exist_ok=True)
-    if create_link:
+    for relative, link, target, _allowed_name in link_plan:
+        if link.is_symlink():
+            continue
+        link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(target)
-        changed.append(BOOT_OK_RC_LINK)
+        changed.append(relative)
     if _ensure_link(
         root, BOOT_HELPER_LINK, BOOT_HELPER_TARGET, replace=True
     ):
@@ -881,6 +959,7 @@ def stage_boot_compat(root):
         'service_mode': 'auto_default',
         'misc_source': '/run/e5linux/misc-dev',
         'rc_link': BOOT_OK_RC_LINK,
+        'service_links': tuple(relative for relative, *_ in link_plan),
         'legacy_removed': tuple(legacy_removals),
         'changed': changed,
     }
@@ -2400,7 +2479,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         else:
             runpy.run_path(str(HERE.parent / 't551m' / 'ui.py'))['stage'](
                 planned_root, profile='m8')
-        copy(planned_root, HERE / 'bluetooth-address.py',
+        copy(planned_root, HERE.parent / 'm8' / 'bluetooth-address.py',
              'usr/libexec/m8-bluetooth-address')
         keys = planned_root / 'etc/bluetooth/keys'
         keys.mkdir(parents=True, exist_ok=True)
@@ -2446,7 +2525,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         _write_planned_file(
             planned_root,
             'etc/e5/storage-kind',
-            b'ufs\n',
+            'ufs\n',
             0o644,
         )
         runpy.run_path(str(UFS_STAGE))['stage'](planned_root)

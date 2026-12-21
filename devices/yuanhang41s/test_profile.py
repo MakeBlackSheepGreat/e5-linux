@@ -2,7 +2,9 @@
 from pathlib import Path
 import runpy
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 BOARD = Path(__file__).parent
 
@@ -34,6 +36,21 @@ class Profile(unittest.TestCase):
         self.assertIn('CONFIG_CMA_SIZE_MBYTES=64',result)
         self.assertNotIn('e5.openwrt=',result)
         with self.assertRaises(ValueError):configure('CONFIG_SPRD_UMS9621_CLK=y\n')
+
+    def test_nx302j_kernel_delegation_uses_dedicated_builder(self):
+        module=runpy.run_path(str(BOARD/'build-kernel.py'))
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            argv=['build-kernel.py','--kernel',str(root/'kernel'),
+                  '--build',str(root/'build'),'--base-config',str(root/'config'),
+                  '--vendor-kernel',str(root/'vendor'),'--out',str(root/'out')]
+            with patch('sys.argv',argv),patch.object(module['subprocess'],'run') as run,\
+                    patch.dict(module['main'].__globals__,{'os':SimpleNamespace(name='posix')}):
+                module['main'](profile='nx302j')
+            command=run.call_args.args[0]
+            self.assertIn(str(BOARD.parent/'nx302j/build-kernel.py'),command)
+            self.assertIn('--vendor-kernel',command)
+            run.assert_called_once()
 
     def test_vibrator_driver_autoload_is_persistent_and_scoped(self):
         stage = runpy.run_path(str(BOARD / 'stage.py'))['stage_vibrator']

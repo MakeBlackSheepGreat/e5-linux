@@ -15,6 +15,9 @@ NX302J 的 BQ256xx/SC27xx 板级策略：
 - `/usr/libexec/e5-charge-core.uc` 是 NX302J 唯一策略所有者，
   `/usr/libexec/e5-charge-cli.uc` 是导入该控制器的薄 CLI。
   `/opt/nx-e5/nx-charge.uc` 仅为兼容转发入口，不拥有策略。
+- 控制器每次读取或写入 UCI 都重新创建 cursor，避免常驻 daemon 复用旧快照
+  把外部写入的 `full_once` 或阈值回滚。NX 写操作成功后还会调用上游
+  `/etc/init.d/e5-charge reload`，让常驻控制器立即按新策略重新接管。
 - NX 的 `get` 无锁执行 `/usr/bin/ucode /usr/libexec/e5-charge-cli.uc get`。
 - NX 的 `configure`、`full_once`、`pause`、`resume` 统一通过
   `/usr/bin/flock -n /run/e5-charge.lock` 串行调用 CLI。子进程使用固定

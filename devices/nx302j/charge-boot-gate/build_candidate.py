@@ -17,13 +17,10 @@ import tarfile
 
 
 HERE = Path(__file__).resolve().parent
-WORKSPACE = HERE.parents[3]
 NX_DIR = HERE.parent
-NATIVE_DIR = WORKSPACE / "tools" / "nx-display"
+NATIVE_DIR = NX_DIR / "charge-rpc"
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-if str(NATIVE_DIR) not in sys.path:
-    sys.path.insert(0, str(NATIVE_DIR))
 
 from candidate_lib import (  # noqa: E402
     PROFILE,
@@ -56,8 +53,8 @@ def _replace_file(source, target):
 PINNED = {
     "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
     "init": "9b3f88e6b8563191fe41461437ae639a6e1c2f3d7d668824271b87349b9dc11b",
-    "raw_policy": "5f8ace40b4f54425f703c9b4da9b553aa6dd1fb24c834d83fd9ebdb59b9cd229",
-    "patched_policy": "5f8ace40b4f54425f703c9b4da9b553aa6dd1fb24c834d83fd9ebdb59b9cd229",
+    "raw_policy": "a3f5edb90b8da06abc19d6a9b6300edd30ae8a331869fc35ca17134e91b3eab3",
+    "patched_policy": "a3f5edb90b8da06abc19d6a9b6300edd30ae8a331869fc35ca17134e91b3eab3",
     "cli": "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
     "uci_baseline": "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112",
 }
@@ -105,10 +102,10 @@ def _write_symlink(path: Path, target: str) -> None:
 
 def build(candidate_dir: Path) -> dict:
     candidate_dir = candidate_dir.resolve()
-    native = runpy.run_path(str(NATIVE_DIR / "build_native_ui.py"))
+    native = runpy.run_path(str(NATIVE_DIR / "native.py"))
     charge_rpc = runpy.run_path(str(NX_DIR / "charge-rpc" / "stage.py"))
     gate = native["charger_gate"]()
-    init = (NATIVE_DIR / "nx-charge-mode.init").read_bytes()
+    init = native["init_script"]()
     raw_policy = native["charge_policy"]()
     patched_policy = charge_rpc["render_policy"](raw_policy)
     if (b"MU300_CHARGE_" in patched_policy
@@ -182,15 +179,15 @@ def build(candidate_dir: Path) -> dict:
         "profile": PROFILE,
         "inputs": {
             "gate_composed_from": [
-                "tools/nx-display/nx-charge-mode.py",
                 "e5-linux/devices/t551m/charge-mode.py",
+                "e5-linux/devices/nx302j/charge-rpc/nx-charge-mode.py",
             ],
             "policy_patched_from": [
-                "tools/nx-display/build_native_ui.py:charge_policy",
+                "e5-linux/devices/nx302j/charge-rpc/nx-charge.uc",
                 "e5-linux/devices/nx302j/charge-rpc/stage.py:render_policy",
             ],
             "cli_adapter_from": [
-                "tools/nx-display/nx-charge-main.uc",
+                "e5-linux/devices/nx302j/charge-rpc/nx-charge-main.uc",
                 "e5-linux/devices/nx302j/charge-rpc/stage.py:_render_cli",
             ],
             "sha256": inputs,

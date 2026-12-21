@@ -16,7 +16,7 @@ import subprocess
 
 TOP = Path(__file__).resolve().parents[1]
 OWNER = 'e5-profile-kernel-overlay-v1'
-PROFILES = ('e5', 't551m', 'm8', 't512n', 'lym10k', 'changxing60', 'y60')
+PROFILES = ('e5', 't551m', 'm8', 't512n', 'lym10k', 'changxing60', 'y60', 'nx302j')
 
 
 def git(tree, *args):
@@ -250,19 +250,33 @@ def main():
             if not baseline.is_file():raise ValueError('Missing registered UMS9620 baseline: '+str(baseline))
             command=['python3',str(TOP/'devices'/args.profile/'build-kernel.py'),'--kernel',str(source),
                      '--build',str(objects),'--base-config',str(baseline),'--out',str(out),'--jobs',str(args.jobs)]
+        elif args.profile == 'nx302j':
+            entry = config['profiles'][args.profile]
+            baseline = Path(entry['platform_config'].format(workspace=workspace, repo=TOP))
+            vendor = Path(entry['vendor_kernel'].format(workspace=workspace, repo=TOP))
+            if not baseline.is_file():
+                raise ValueError('Missing registered NX302J platform baseline: ' + str(baseline))
+            if not vendor.is_dir():
+                raise ValueError('Missing registered NX302J vendor kernel source: ' + str(vendor))
+            command = ['python3', str(TOP/'devices/nx302j/build-kernel.py'),
+                       '--kernel', str(source), '--build', str(objects),
+                       '--base-config', str(baseline), '--vendor-kernel', str(vendor),
+                       '--out', str(out), '--jobs', str(args.jobs)]
         else:
             prefix=args.profile.upper()
             env.update({prefix+'_KERNEL':str(source),prefix+'_BUILD':str(objects),
                         prefix+'_OUT':str(out),prefix+'_RELEASE':'1'})
             command=['bash','devices/'+args.profile+'/build-kernel.sh']
         subprocess.run(command,cwd=TOP,env=env,check=True)
-        if args.profile != 'e5':
+        if args.profile not in ('e5', 'nx302j'):
             subprocess.run(['python3', str(TOP/'devices/common/test_display_family.py'),
                             '--kernel', str(source), '--profile', args.profile], check=True)
         else:
-            subprocess.run(['python3', str(TOP/'devices/common/test_display_clock_context.py'),
-                            '--kernel', str(source), '--clock-file', 'ums9621-clk.c'], check=True)
-        subprocess.run(['python3',str(TOP/'devices/test_wifi_scan.py'),str(source)],check=True)
+            if args.profile == 'e5':
+                subprocess.run(['python3', str(TOP/'devices/common/test_display_clock_context.py'),
+                                '--kernel', str(source), '--clock-file', 'ums9621-clk.c'], check=True)
+        if args.profile != 'nx302j':
+            subprocess.run(['python3',str(TOP/'devices/test_wifi_scan.py'),str(source)],check=True)
         if args.profile in ('t512n', 'lym10k'):
             subprocess.run(['python3',str(TOP/'devices/common/test_bq_profile_isolation.py'),
                             str(source),'--profile',args.profile],check=True)
@@ -281,11 +295,12 @@ def main():
                 subprocess.run(['python3', str(TOP/'devices/t551m'/test), str(source)], check=True)
             subprocess.run(['python3', str(TOP/'devices/common/test_musb_host_sink.py')],
                            env=dict(os.environ, MUSB_TEST_KERNEL=str(source)), check=True)
-        for test in ('test_fuel_gauge.py','test_fgu_latch.py','test_charger_jeita.py',
-                     'test_boot_soc.py','test_battery_periodic.py','test_capacity_remap.py','test_usb_ncm.py'):
-            subprocess.run(['python3',str(TOP/'devices/common'/test),str(source)],check=True)
-        subprocess.run(['python3',str(TOP/'devices/common/test_power_probe.py'),
-                        '--kernel',str(source)],check=True)
+        if args.profile != 'nx302j':
+            for test in ('test_fuel_gauge.py','test_fgu_latch.py','test_charger_jeita.py',
+                         'test_boot_soc.py','test_battery_periodic.py','test_capacity_remap.py','test_usb_ncm.py'):
+                subprocess.run(['python3',str(TOP/'devices/common'/test),str(source)],check=True)
+            subprocess.run(['python3',str(TOP/'devices/common/test_power_probe.py'),
+                            '--kernel',str(source)],check=True)
         if args.profile=='e5':
             subprocess.run(['python3',str(TOP/'devices/e5/test_torch.py')],check=True)
             subprocess.run(['python3',str(TOP/'devices/e5/test_charger.py'),str(source)],check=True)

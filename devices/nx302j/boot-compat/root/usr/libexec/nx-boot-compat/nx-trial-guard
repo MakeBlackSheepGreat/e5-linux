@@ -1,0 +1,351 @@
+#!/bin/sh
+# NX302J_HEALTH_GUARD_V2
+#
+# Bound an OpenWrt boot with a 180-second userspace health gate. A valid
+# screen-recovery health marker for the current kernel boot ID is the only
+# liveness signal accepted by this guard. /run/stay and SSH management keep
+# diagnostics reachable, but cannot satisfy the screen-health gate.
+#
+# On timeout the guard verifies the boot-control page, replaces only the
+# 32-byte Android B template at 0x800 while preserving the other 4064 bytes,
+# reads the full 4096-byte page back, syncs, and reboots only after the write
+# is proven. Unknown controls or failed writes fail closed without rebooting.
+set -u
+
+GUARD_DIR=${NX_TRIAL_GUARD_DIR:-/run/.trial-guard}
+MARKER=${NX_TRIAL_GUARD_HEALTH:-$GUARD_DIR/health-ok}
+STAY=${NX_TRIAL_GUARD_STAY:-/run/stay}
+CONF=${NX_TRIAL_GUARD_CONF:-/etc/e5linux/default-boot}
+MISC_FILE=${NX_TRIAL_GUARD_MISC_FILE:-/run/e5linux/misc-dev}
+MISC=${NX_TRIAL_GUARD_MISC:-}
+LOCK=${NX_TRIAL_GUARD_LOCK:-/run/openwrt-default-boot.lock}
+BOOT_ID_FILE=${NX_TRIAL_GUARD_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}
+UPTIME_FILE=${NX_TRIAL_GUARD_UPTIME_FILE:-/proc/uptime}
+HELPER=${NX_TRIAL_GUARD_HELPER:-/opt/e5/e5-next-boot}
+TEST_MODE=${NX_TRIAL_GUARD_TEST:-0}
+TAG=nx-trial-guard
+
+LINUX_HEX=5f61000042434142010200002f001e000000000000000000000000001c4994eb
+LINUX_CONSUMED_HEX=5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a
+ANDROID_HEX=5f62000042434142010200001e009f0000000000000000000000000039be0c19
+ANDROID_CONSUMED_HEX=5f62000042434142010200001e008f000000000000000000000000005582be7f
+ANDROID_LEGACY_HEX=5f62000042434142010200009e009f00000000000000000000000000cd53f145
+ANDROID_OCTAL='\137\142\000\000\102\103\101\102\001\002\000\000\036\000\237\000\000\000\000\000\000\000\000\000\000\000\000\000\071\276\014\031'
+
+log() {
+    if command -v logger >/dev/null 2>&1; then
+        logger -t "$TAG" -- "$*" 2>/dev/null || true
+    else
+        printf '%s: %s\n' "$TAG" "$*" >&2
+    fi
+}
+
+current_boot_id() {
+    if [ -n "${NX_TRIAL_GUARD_BOOT_ID:-}" ]; then
+        printf '%s\n' "$NX_TRIAL_GUARD_BOOT_ID"
+        return 0
+    fi
+    value=$(tr -d '\r\n' < "$BOOT_ID_FILE" 2>/dev/null || true)
+    case "$value" in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-*)
+            case "$value" in
+                *[!0-9a-fA-F-]*) return 1 ;;
+            esac
+            [ "${#value}" -eq 36 ] || return 1
+            printf '%s\n' "$value"
+            return 0
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+health_ok() {
+    boot_id=$1
+    [ ! -L "$MARKER" ] && [ -f "$MARKER" ] || return 1
+    value=$(tr -d '\r\n' < "$MARKER" 2>/dev/null || true)
+    [ "$value" = "NX302J_SCREEN_RECOVERY_HEALTH_OK_V1 boot=$boot_id" ]
+}
+
+remaining_seconds() {
+    if [ "$TEST_MODE" = 1 ]; then
+        value=${NX_TRIAL_GUARD_TEST_SECONDS:-1}
+        case "$value" in
+            ''|*[!0-9]*) value=1 ;;
+        esac
+        printf '%s\n' "$value"
+        return 0
+    fi
+    raw=$(tr -d '\r' < "$UPTIME_FILE" 2>/dev/null || true)
+    raw=${raw%% *}
+    raw=${raw%%.*}
+    case "$raw" in
+        ''|*[!0-9]*) raw=0 ;;
+    esac
+    value=$((180 - raw))
+    [ "$value" -ge 0 ] || value=0
+    printf '%s\n' "$value"
+}
+
+resolve_misc() {
+    if [ -z "$MISC" ] && [ -r "$MISC_FILE" ]; then
+        MISC=$(tr -d '\r\n' < "$MISC_FILE" 2>/dev/null || true)
+    fi
+    if [ "$TEST_MODE" = 1 ]; then
+        [ -n "$MISC" ] && [ -f "$MISC" ]
+        return $?
+    fi
+    case "$MISC" in
+        /dev/*) ;;
+        *) return 1 ;;
+    esac
+    [ -r "$MISC" ] && { [ -f "$MISC" ] || [ -b "$MISC" ]; }
+}
+
+file_hex() {
+    file=$1
+    value=$(od -An -tx1 -v "$file" 2>/dev/null | tr -d ' \n\r' || true)
+    if [ -z "$value" ]; then
+        for tool in /opt/e5/bin/busybox /bin/busybox /usr/bin/busybox; do
+            [ -x "$tool" ] || continue
+            value=$("$tool" od -An -tx1 -v "$file" 2>/dev/null |
+                tr -d ' \n\r' || true)
+            [ -n "$value" ] && break
+        done
+    fi
+    [ -n "$value" ] || return 1
+    printf '%s\n' "$value"
+}
+
+write_cancelled() {
+    result=$1
+    boot_id=$2
+    misc_changed=$3
+    temp=$(mktemp "$GUARD_DIR/cancelled.tmp.XXXXXX" 2>/dev/null) || return 1
+    if ! printf 'reason=health_timeout\nboot_id=%s\ntarget=android_b\nmisc_changed=%s\nresult=%s\n' \
+        "$boot_id" "$misc_changed" "$result" > "$temp"; then
+        rm -f "$temp" 2>/dev/null || true
+        return 1
+    fi
+    chmod 600 "$temp" 2>/dev/null || true
+    mv -f "$temp" "$GUARD_DIR/cancelled" || return 1
+    sync 2>/dev/null || true
+    return 0
+}
+
+fallback_to_android() (
+    boot_id=$1
+    resolve_misc || {
+        log "misc unavailable; health fallback refused"
+        write_cancelled fallback_failed "$boot_id" 0 || true
+        exit 1
+    }
+
+    exec 9>>"$LOCK" || exit 1
+    attempt=0
+    while ! flock -n 9; do
+        attempt=$((attempt + 1))
+        [ "$attempt" -lt 10 ] || {
+            log "boot control busy; health fallback refused"
+            write_cancelled fallback_failed "$boot_id" 0 || true
+            exit 1
+        }
+        sleep 1
+    done
+
+    work=$(mktemp -d "${TMPDIR:-/run}/nx-trial-guard.XXXXXX") || exit 1
+    cleanup() {
+        rm -rf "$work" 2>/dev/null || true
+    }
+    trap cleanup EXIT
+    trap 'cleanup; exit 129' HUP
+    trap 'cleanup; exit 130' INT
+    trap 'cleanup; exit 143' TERM
+
+    page="$work/original.page"
+    block="$work/original.block"
+    candidate="$work/android.page"
+    verify="$work/verify.page"
+    restore_original() {
+        dd if="$page" of="$MISC" bs=4096 count=1 conv=notrunc 2>/dev/null || return 1
+        sync 2>/dev/null || return 1
+        dd if="$MISC" of="$verify" bs=4096 count=1 2>/dev/null || return 1
+        [ "$(wc -c < "$verify" 2>/dev/null)" = 4096 ] && cmp -s "$verify" "$page"
+    }
+    dd if="$MISC" of="$page" bs=4096 count=1 2>/dev/null || {
+        log "misc page read failed"
+        write_cancelled fallback_failed "$boot_id" 0 || true
+        exit 1
+    }
+    [ "$(wc -c < "$page" 2>/dev/null)" = 4096 ] || {
+        log "short misc page; health fallback refused"
+        write_cancelled fallback_failed "$boot_id" 0 || true
+        exit 1
+    }
+    dd if="$page" of="$block" bs=1 skip=2048 count=32 2>/dev/null || {
+        log "misc control extraction failed"
+        write_cancelled fallback_failed "$boot_id" 0 || true
+        exit 1
+    }
+    raw=$(file_hex "$block") || raw=
+    misc_changed=0
+    case "$raw" in
+        "$LINUX_HEX"|"$LINUX_CONSUMED_HEX")
+            cp "$page" "$candidate" || exit 1
+            printf '%b' "$ANDROID_OCTAL" |
+                dd of="$candidate" bs=1 seek=2048 count=32 conv=notrunc 2>/dev/null ||
+                exit 1
+            [ "$(wc -c < "$candidate" 2>/dev/null)" = 4096 ] || exit 1
+            dd if="$candidate" of="$block" bs=1 skip=2048 count=32 \
+                conv=notrunc 2>/dev/null || exit 1
+            [ "$(file_hex "$block" 2>/dev/null || true)" = "$ANDROID_HEX" ] || {
+                log "Android fallback template verification failed"
+                write_cancelled fallback_failed "$boot_id" 0 || true
+                exit 1
+            }
+            dd if="$candidate" of="$MISC" bs=4096 count=1 conv=notrunc 2>/dev/null || {
+                log "misc fallback write failed; restoring original page"
+                restore_original || log "CRITICAL: original misc page rollback failed"
+                write_cancelled fallback_failed "$boot_id" 0 || true
+                exit 1
+            }
+            sync || {
+                log "misc fallback sync failed; restoring original page"
+                restore_original || log "CRITICAL: original misc page rollback failed"
+                write_cancelled fallback_failed "$boot_id" 0 || true
+                exit 1
+            }
+            dd if="$MISC" of="$verify" bs=4096 count=1 2>/dev/null || {
+                log "misc fallback readback failed; restoring original page"
+                restore_original || log "CRITICAL: original misc page rollback failed"
+                write_cancelled fallback_failed "$boot_id" 0 || true
+                exit 1
+            }
+            if [ "$(wc -c < "$verify" 2>/dev/null)" != 4096 ] ||
+                ! cmp -s "$verify" "$candidate"; then
+                log "misc fallback readback failed; restoring original page"
+                restore_original || log "CRITICAL: original misc page rollback failed"
+                write_cancelled fallback_failed "$boot_id" 0 || true
+                exit 1
+            fi
+            misc_changed=1
+            ;;
+        "$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX")
+            # The control page already selects Android B. A timeout reboot is
+            # safe and does not need another control write.
+            ;;
+        *)
+            log "unexpected boot control; health fallback refused"
+            write_cancelled fallback_failed "$boot_id" 0 || true
+            exit 1
+            ;;
+    esac
+
+    write_cancelled health_timeout "$boot_id" "$misc_changed" || true
+    log "health gate expired for boot $boot_id; falling back to Android B"
+    if [ "$TEST_MODE" = 1 ]; then
+        target=${NX_TRIAL_GUARD_TEST_REBOOT_LOG:-}
+        if [ -n "$target" ]; then
+            printf 'reboot -f boot_id=%s\n' "$boot_id" >> "$target"
+        fi
+        exit 0
+    fi
+    sync
+    if [ -x /sbin/reboot ]; then
+        /sbin/reboot -f
+    elif [ -x /usr/sbin/reboot ]; then
+        /usr/sbin/reboot -f
+    else
+        reboot -f
+    fi
+    exit 1
+)
+
+boot_id=$(current_boot_id) || {
+    log "boot id unavailable; guard exited"
+    exit 1
+}
+
+case "$(tr -d '\r\n' < "$CONF" 2>/dev/null || true)" in
+    linux|openwrt) ;;
+    *) exit 0 ;;
+esac
+
+if [ -L "$GUARD_DIR" ] || { [ -e "$GUARD_DIR" ] && [ ! -d "$GUARD_DIR" ]; }; then
+    log "unsafe trial guard directory"
+    exit 1
+fi
+mkdir -p "$GUARD_DIR" || exit 1
+chmod 700 "$GUARD_DIR" 2>/dev/null || true
+
+# Take over a stale c13 guard. Only processes whose command line names the
+# project's .trial-guard path are considered; unrelated processes are ignored.
+if [ -r "$GUARD_DIR/ready" ]; then
+    old_pid=$(tr -d '\r\n' < "$GUARD_DIR/ready" 2>/dev/null || true)
+    case "$old_pid" in
+        ''|*[!0-9]*) old_pid= ;;
+    esac
+    if [ -n "$old_pid" ] && [ "$old_pid" != "$$" ] &&
+        [ -r "/proc/$old_pid/cmdline" ]; then
+        old_cmd=$(tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null || true)
+        case "$old_cmd" in
+            *"nx-trial-guard"*)
+                exit 0
+                ;;
+            *".trial-guard/run"*|*".trial-guard/busybox sleep"*)
+                kill -TERM "$old_pid" 2>/dev/null || true
+                sleep 1
+                kill -KILL "$old_pid" 2>/dev/null || true
+                ;;
+        esac
+    fi
+fi
+
+run_temp="$GUARD_DIR/run.tmp.$$"
+printf '%s\n' \
+    '#!/bin/sh' \
+    '# NX302J_HEALTH_GUARD_V2' \
+    '# health-ok must equal NX302J_SCREEN_RECOVERY_HEALTH_OK_V1 boot=<boot-id>' \
+    '# /run/stay alone is insufficient; boot-id must match the current kernel' \
+    '# timeout path verifies the 4096-byte misc page, writes Android B, then reboot -f' \
+    "exec /bin/sh /usr/libexec/nx-boot-compat/nx-trial-guard" > "$run_temp" || exit 1
+mv -f "$run_temp" "$GUARD_DIR/run" || exit 1
+printf '%s\n' "$boot_id" > "$GUARD_DIR/boot-id.tmp.$$" &&
+    mv -f "$GUARD_DIR/boot-id.tmp.$$" "$GUARD_DIR/boot-id" || exit 1
+printf '%s\n' "$$" > "$GUARD_DIR/ready.tmp.$$" &&
+    mv -f "$GUARD_DIR/ready.tmp.$$" "$GUARD_DIR/ready" || exit 1
+
+remaining=$(remaining_seconds)
+if [ -n "${NX_TRIAL_GUARD_DEADLINE_FILE:-}" ]; then
+    printf '%s\n' "$remaining" > "$NX_TRIAL_GUARD_DEADLINE_FILE" 2>/dev/null || true
+fi
+
+while :; do
+    if health_ok "$boot_id"; then
+        : > "$STAY" 2>/dev/null || true
+        if [ -x "$HELPER" ]; then
+            "$HELPER" --rearm >/dev/null 2>&1 || true
+        fi
+        printf '%s\n' "$boot_id" > "$GUARD_DIR/healthy.tmp.$$" 2>/dev/null &&
+            mv -f "$GUARD_DIR/healthy.tmp.$$" "$GUARD_DIR/healthy" 2>/dev/null ||
+            true
+        log "health gate satisfied for boot $boot_id"
+        exit 0
+    fi
+    case "$(tr -d '\r\n' < "$CONF" 2>/dev/null || true)" in
+        linux|openwrt) ;;
+        *) exit 0 ;;
+    esac
+    if [ "$remaining" -le 0 ]; then
+        break
+    fi
+    if [ "$TEST_MODE" = 1 ]; then
+        step=${NX_TRIAL_GUARD_TEST_SLEEP:-0}
+    else
+        step=1
+    fi
+    sleep "$step"
+    remaining=$((remaining - 1))
+done
+
+fallback_to_android "$boot_id"
+exit $?

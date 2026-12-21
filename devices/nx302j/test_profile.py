@@ -139,9 +139,15 @@ class Registration(unittest.TestCase):
         self.assertTrue(callable(stage))
         self.assertFalse((TOP / 'devices/m8/stage.py').read_text(encoding='utf-8').count("'nx302j'"))
 
-    def test_release_builder_does_not_claim_nx302j(self):
+    def test_release_builders_claim_nx302j_exactly(self):
         models = runpy.run_path(str(TOP / 'openwrt/build-profile-tf.py'))['MODELS']
-        self.assertNotIn('nx302j', models)
+        self.assertEqual(models.get('nx302j'), ['NX302J'])
+        packaged = runpy.run_path(str(TOP / 'openwrt/bundle/finalize-package.py'))['MODELS']
+        self.assertEqual(packaged.get('nx302j'), 'NX302J')
+        profiles = runpy.run_path(str(TOP / 'tools/build-release.py'))['PROFILES']
+        self.assertIn('nx302j', profiles)
+        kernel_profiles = runpy.run_path(str(TOP / 'tools/build-profile-kernel.py'))['PROFILES']
+        self.assertIn('nx302j', kernel_profiles)
 
 
 class Patchers(unittest.TestCase):

@@ -18,7 +18,7 @@
 | A10 | `misc` 设备身份 | `/run/e5linux/misc-dev` 与 by-name 链接 | 路径为块设备，目标一致 | `/dev/sda3` |
 | A11 | Android B image | `boot_b` 前 48 MiB `dd bs=4096 count=12288` | 摘要等于本机备份，B 分区未变 | `60340ff1...403ea` |
 | A12 | Android A image | `boot_a` 前 48 MiB | 摘要与本轮候选和备份一致 | `c8c6eb2d...08cd` |
-| A13 | 已部署启动组件 | 9 个固定路径摘要和相对链接 | 等于 `boot-compat/README.md` 审阅值 | 通过 |
+| A13 | 已部署启动组件 | 21 个固定路径摘要和相对链接（含 handoff sync、180 秒门禁和 Android 模块源） | 等于 `boot_acceptance.py` 审阅值 | 离线清单已更新，真机待重验 |
 | A14 | 救援素材 | `spd_dump_full.exe`、FDL1、FDL2、恢复页、脚本 | 长度与 SHA256 匹配 | 通过 |
 | A15 | 救援恢复页 | 4096 字节页 | 前 32 字节为零，`0x800` 为 Android B `1e/9f` 页 | 通过 |
 | A16 | 本机备份 | `misc.bin`、`gpt.bin`、`boot_b.bin` | 摘要匹配 | 通过 |
@@ -93,8 +93,8 @@
 | C05 | 持久意图 | 仍为 `linux` |
 | C06 | 默认启动 | 仍为 `openwrt` |
 | C07 | 下次启动 | `next_boot=android` |
-| C08 | 一次性标记 | `pending_android_once=true` |
-| C09 | 自动返回合同 | `automatic_return=false`、`return_contract=android_handoff_required` |
+| C08 | 一次性标记 | `/run/e5linux/android-once` 为普通文件，`/etc/e5linux/android-once` 含合法 `request_id` |
+| C09 | 自动返回合同 | helper 返回 `return_contract=android_handoff_required`、`automatic_return=false`（helper 本身不调度重启），同时 Android 返回模块已安装 |
 | C10 | 控制页 | Android B `1e/9f` |
 | C11 | A 槽 | `successful=false` |
 | C12 | B 槽 | `successful=true`、`priority` 高于 A |
@@ -112,11 +112,12 @@
 | C19 | 设备身份 | model/build 含 `NX302J` |
 | C20 | Android B 控制页 | 只读首页允许 `1e/9f`、`1e/8f` 或历史 `9e/9f` |
 | C21 | 历史页警告 | 若为 `9e/9f`，记录 A `successful=1` 警告，后续 OpenWrt 试验前先清零 |
-| C22 | 自动返回 | 必须为未发生；不得把 Android 启动当作已回到 OpenWrt |
+| C22 | 自动返回 | Android `sys.boot_completed=1` 后由返回代理写回 Linux A `2f/1e` 并重启；未观察到返回时记录 `ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN` |
 | C23 | 用户可用性 | 人工检查解锁、显示、触控、通信等范围 |
-| C24 | 返回 OpenWrt | 需 Android 侧授权交接和独立证据；不在本工具自动范围 |
+| C24 | 返回 OpenWrt | 新 boot ID、持久标记清理、控制页 `2f/1e`、A `successful=0`、B 摘要不变、代理已安装 |
+| C25 | 返回超时/失败 | 180 秒健康门禁超时后写入 Android B 并重启；`/run/.trial-guard/cancelled` 记录 `health_timeout` 或 `fallback_failed` |
 
-工具成功结果为 `PASS_ANDROID_ONCE_CROSS_REBOOT`，仅表示 Android B 启动、slot、身份和只读控制页证据成立。当前 `automatic_return=false` 仍是既定边界。
+工具完整成功结果为 `PASS_ANDROID_ONCE_AUTO_RETURN`，同时要求 Android B 启动、slot、身份、只读控制页、`sys.boot_completed=1`、代理安装和自动回到新 OpenWrt boot ID。单纯看到 Android B 只作为中间证据，不能判定完整往返通过。
 
 ## D. 安全回退与失败处置
 
@@ -124,7 +125,7 @@
 |---|---|---|
 | LK 次数回退 | `uboot_log` 中 `Booting slot_a`、失败计数、`jump to kernel` 和下一次 `Booting slot_b` 能形成时序 | 停止重复试启动，保留日志，人工判断 |
 | S99 `--rearm` | 普通 OpenWrt 启动到达 S99，控制页回到 `2f/1e`，Linux success 仍为 0 | 不补写成功位，不手工增 tries |
-| 180 秒健康门禁 | 存活守卫、`/run/stay`、当前 boot ID 的 health marker、取消记录或一次重启 | 当前运行态不满足；另立单变量试验 |
+| 180 秒健康门禁 | `NX302J_HEALTH_GUARD_V2` 存活进程、当前 boot ID 的 health marker、`/run/stay`、取消记录和一次真实重启 | 真机尚未部署；必须另立单变量试验，不能只看 sleep 进程 |
 | Android B 实际回退 | Android `_b`、身份、允许的控制页和用户可见启动 | 保留 pstore/串口/USB 证据 |
 | Wi-Fi 备用管理 | 独立源地址 SSH 与同一 boot ID；重启后仍可再次取得完整快照 | 人工改用串口，禁止盲重启 |
 | 串口备用管理 | 唯一 USB COM，非蓝牙；只读回显和同一 boot ID | 人工确认终端可用，禁止猜测端口 |
@@ -135,7 +136,7 @@
 ## E. 本轮结论
 
 - 默认 OpenWrt 的当前运行态、控制块、slot、Android B、部署摘要、Wi-Fi 备用管理和救援素材均通过只读前置检查。
-- 当前结论为 `DEFAULT_OPENWRT_PRECHECK_OK_NOT_YET_CROSS_REBOOT`。
-- Android 单次请求当前未武装。
-- 跨重启、180 秒健康门禁、Android 单次真实落地、自动返回、BROM 握手和 Android 测后回 OpenWrt 均未在本轮执行。
+- 2026-12-18 历史运行态结论为 `DEFAULT_OPENWRT_PRECHECK_OK_NOT_YET_CROSS_REBOOT`。
+- 2026-12-21 离线源码已补齐持久 handoff、Android 返回代理和 `NX302J_HEALTH_GUARD_V2` 180 秒门禁；真机尚未部署该增量。
+- 跨重启、180 秒健康门禁到点回退、Android 单次真实落地、自动返回和 BROM 握手仍必须在真机执行并保存证据。
 - 本轮未修改启动槽、`misc` 或设备启动状态，未重启设备。

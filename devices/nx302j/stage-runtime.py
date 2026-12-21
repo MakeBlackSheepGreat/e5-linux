@@ -75,9 +75,21 @@ BOOT_COMPAT_FILES = {
     'usr/share/luci/menu.d/luci-app-nxboot.json': 0o644,
     'usr/share/rpcd/acl.d/luci-app-nxboot.json': 0o644,
     'www/luci-static/resources/view/nxboot/switch.js': 0o644,
+    'usr/libexec/nx-boot-compat/nx-trial-guard': 0o755,
+    'etc/init.d/nx-trial-guard': 0o755,
+    'usr/libexec/nx-boot-compat/nx-handoff-sync': 0o755,
+    'etc/init.d/nx-handoff-sync': 0o755,
+    'usr/share/nx302j/android-return/module.prop': 0o644,
+    'usr/share/nx302j/android-return/customize.sh': 0o755,
+    'usr/share/nx302j/android-return/service.sh': 0o755,
+    'usr/share/nx302j/android-return/nx-android-return.sh': 0o755,
 }
 BOOT_OK_RC_LINK = 'etc/rc.d/S99e5-boot-ok'
 BOOT_OK_RC_TARGET = '../init.d/e5-boot-ok'
+BOOT_TRIAL_GUARD_RC_LINK = 'etc/rc.d/S20nx-trial-guard'
+BOOT_TRIAL_GUARD_RC_TARGET = '../init.d/nx-trial-guard'
+BOOT_HANDOFF_SYNC_RC_LINK = 'etc/rc.d/S21nx-handoff-sync'
+BOOT_HANDOFF_SYNC_RC_TARGET = '../init.d/nx-handoff-sync'
 LEGACY_BOOT_PATHS = (
     'etc/rc.d/S99nx-boot-default',
     'etc/init.d/nx-boot-default',
@@ -1321,6 +1333,14 @@ def _verify_boot_compat_increment(root):
                         and entry.name != 'S99e5-boot-ok'):
                     raise ValueError('Duplicate NX302J auto-default service: /'
                                      + 'etc/rc.d/' + entry.name)
+                for allowed, stem in (
+                    ('S20nx-trial-guard', 'nx-trial-guard'),
+                    ('S21nx-handoff-sync', 'nx-handoff-sync'),
+                ):
+                    if (re.fullmatch(r'S[0-9]+' + re.escape(stem), entry.name)
+                            and entry.name != allowed):
+                        raise ValueError('Duplicate NX302J boot service: /'
+                                         + 'etc/rc.d/' + entry.name)
     service_link = root.joinpath(*BOOT_OK_RC_LINK.split('/'))
     enabled = False
     if os.path.lexists(service_link):
@@ -1332,6 +1352,20 @@ def _verify_boot_compat_increment(root):
             raise ValueError('Unexpected NX302J boot service link target: '
                              + actual)
         enabled = True
+    for relative, target in (
+        (BOOT_TRIAL_GUARD_RC_LINK, BOOT_TRIAL_GUARD_RC_TARGET),
+        (BOOT_HANDOFF_SYNC_RC_LINK, BOOT_HANDOFF_SYNC_RC_TARGET),
+    ):
+        link = root.joinpath(*relative.split('/'))
+        if not os.path.lexists(link):
+            continue
+        if not os.path.islink(link):
+            raise ValueError('NX302J boot service link is not a symlink: /'
+                             + relative)
+        actual = os.readlink(link).replace('\\', '/')
+        if actual != target:
+            raise ValueError('Unexpected NX302J boot service link target: '
+                             + actual)
     return {
         'status': 'verified',
         'enabled': enabled,

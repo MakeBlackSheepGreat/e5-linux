@@ -3313,7 +3313,9 @@ class PolicyAndStaticContractTests(unittest.TestCase):
 
 
 class BootServiceAndGuardContractTests(unittest.TestCase):
-    def test_boot_compat_does_not_own_health_marker_or_reboot(self) -> None:
+    def test_boot_control_core_does_not_own_health_marker_or_reboot(self) -> None:
+        # The dedicated nx-trial-guard owns the 180-second gate; the helper,
+        # RPC, upstream auto-default files and e5-boot-ok must stay passive.
         import re
 
         sources = [
@@ -3353,13 +3355,28 @@ class StageIntegrationTests(unittest.TestCase):
         "usr/share/luci/menu.d/luci-app-nxboot.json": 0o644,
         "usr/share/rpcd/acl.d/luci-app-nxboot.json": 0o644,
         "www/luci-static/resources/view/nxboot/switch.js": 0o644,
+        "usr/libexec/nx-boot-compat/nx-trial-guard": 0o755,
+        "etc/init.d/nx-trial-guard": 0o755,
+        "usr/libexec/nx-boot-compat/nx-handoff-sync": 0o755,
+        "etc/init.d/nx-handoff-sync": 0o755,
+        "usr/share/nx302j/android-return/module.prop": 0o644,
+        "usr/share/nx302j/android-return/customize.sh": 0o755,
+        "usr/share/nx302j/android-return/service.sh": 0o755,
+        "usr/share/nx302j/android-return/nx-android-return.sh": 0o755,
     }
 
     @staticmethod
-    def current_manifest(module) -> dict:
+    def source_path(relative: str) -> Path:
+        prefix = "usr/share/nx302j/android-return/"
+        if relative.startswith(prefix):
+            return HERE / "android-return" / relative[len(prefix):]
+        return HERE / "root" / relative
+
+    @classmethod
+    def current_manifest(cls, module) -> dict:
         entries = {}
         for relative, (_pinned_hash, mode) in module["BOOT_COMPAT_FILES"].items():
-            source = HERE / "root" / relative
+            source = StageIntegrationTests.source_path(relative)
             data = source.read_bytes().replace(b"\r\n", b"\n")
             entries[relative] = (hashlib.sha256(data).hexdigest(), mode)
         return entries
@@ -3372,7 +3389,7 @@ class StageIntegrationTests(unittest.TestCase):
             with self.subTest(relative=relative):
                 self.assertEqual(manifest[relative][1], mode)
                 self.assertRegex(manifest[relative][0], r"^[0-9a-f]{64}$")
-                self.assertTrue((HERE / "root" / relative).is_file())
+                self.assertTrue(self.source_path(relative).is_file())
 
     def test_stage_enables_safe_boot_integration(self) -> None:
         module = runpy.run_path(str(STAGE_PATH))
@@ -3393,6 +3410,16 @@ class StageIntegrationTests(unittest.TestCase):
                 Path(os.readlink(link)).as_posix(),
                 "../init.d/e5-boot-ok",
             )
+            for name, target in (
+                ("S20nx-trial-guard", "../init.d/nx-trial-guard"),
+                ("S21nx-handoff-sync", "../init.d/nx-handoff-sync"),
+            ):
+                rc = root / "etc/rc.d" / name
+                self.assertTrue(rc.is_symlink())
+                self.assertEqual(Path(os.readlink(rc)).as_posix(), target)
+            self.assertTrue((root / "usr/libexec/nx-boot-compat/nx-trial-guard").is_file())
+            self.assertTrue((root / "usr/libexec/nx-boot-compat/nx-handoff-sync").is_file())
+            self.assertTrue((root / "usr/share/nx302j/android-return/nx-android-return.sh").is_file())
             service = (root / "etc/init.d/e5-boot-ok").read_text(
                 encoding="utf-8")
             self.assertIn("/usr/lib/e5/storage.sh", service)

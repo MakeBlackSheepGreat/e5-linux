@@ -1,0 +1,178 @@
+#!/bin/sh
+# NX302J_ANDROID_HANDOFF_SYNC_V1
+#
+# android-once writes a short-lived marker under /run and then arms Android B.
+# /run disappears across the reboot, so mirror the request onto the persistent
+# Linux root for the Android-side return agent. The Android agent treats the
+# mirrored request id as idempotent: one failed Linux health boot cannot create
+# an endless Android -> Linux loop.
+set -eu
+
+RUNTIME_MARKER=${NX_HANDOFF_RUNTIME_MARKER:-/run/e5linux/android-once}
+PERSISTENT_MARKER=${NX_HANDOFF_PERSISTENT_MARKER:-/etc/e5linux/android-once}
+CONF=${NX_HANDOFF_CONF:-/etc/e5linux/default-boot}
+LOCK=${NX_HANDOFF_LOCK:-/run/nx-android-handoff-sync.lock}
+INTERVAL=${NX_HANDOFF_INTERVAL:-0.5}
+ONCE=${NX_HANDOFF_ONCE:-0}
+TAG=nx-android-handoff-sync
+
+log() {
+    if command -v logger >/dev/null 2>&1; then
+        logger -t "$TAG" -- "$*" 2>/dev/null || true
+    else
+        printf '%s: %s\n' "$TAG" "$*" >&2
+    fi
+}
+
+valid_request_id() {
+    case "${1:-}" in
+        ''|*[!A-Za-z0-9._-]*) return 1 ;;
+    esac
+    [ "${#1}" -ge 8 ] && [ "${#1}" -le 64 ]
+}
+
+runtime_marker_state() {
+    if [ -L "$RUNTIME_MARKER" ] || { [ -e "$RUNTIME_MARKER" ] && [ ! -f "$RUNTIME_MARKER" ]; }; then
+        printf 'invalid\n'
+        return 0
+    fi
+    if [ ! -e "$RUNTIME_MARKER" ]; then
+        printf 'missing\n'
+        return 0
+    fi
+    value=$(tr -d '\r' < "$RUNTIME_MARKER" 2>/dev/null || true)
+    expected='destination=android
+persistent_default=linux
+automatic_return=false'
+    if [ "$value" = "$expected" ]; then
+        printf 'valid\n'
+    else
+        printf 'invalid\n'
+    fi
+}
+
+persistent_request_id() {
+    [ ! -L "$PERSISTENT_MARKER" ] && [ -f "$PERSISTENT_MARKER" ] || return 1
+    value=$(tr -d '\r' < "$PERSISTENT_MARKER" 2>/dev/null || true)
+    expected='destination=android
+persistent_default=linux
+automatic_return=agent'
+    first=$(printf '%s\n' "$value" | sed -n '1,3p')
+    [ "$first" = "$expected" ] || return 1
+    id=$(printf '%s\n' "$value" | sed -n 's/^request_id=//p')
+    valid_request_id "$id" || return 1
+    [ "$(printf '%s\n' "$value" | wc -l | tr -d ' \r')" -eq 4 ] || return 1
+    case "$value" in
+        *"request_id=$id"*) ;;
+        *) return 1 ;;
+    esac
+    printf '%s\n' "$id"
+}
+
+new_request_id() {
+    value=${NX_HANDOFF_REQUEST_ID:-}
+    if [ -z "$value" ] && [ -r /proc/sys/kernel/random/uuid ]; then
+        value=$(tr -d '\r\n' < /proc/sys/kernel/random/uuid 2>/dev/null || true)
+    fi
+    valid_request_id "$value" || return 1
+    printf '%s\n' "$value"
+}
+
+write_persistent() {
+    id=$1
+    parent=${PERSISTENT_MARKER%/*}
+    if [ -z "$parent" ] || [ "$parent" = "$PERSISTENT_MARKER" ]; then
+        parent=.
+    fi
+    if [ -L "$parent" ] || [ -L "$PERSISTENT_MARKER" ]; then
+        log "unsafe persistent marker path"
+        return 1
+    fi
+    mkdir -p "$parent" || return 1
+    temp=$(mktemp "${PERSISTENT_MARKER}.tmp.XXXXXX") || return 1
+    if ! printf 'destination=android\npersistent_default=linux\nautomatic_return=agent\nrequest_id=%s\n' \
+        "$id" > "$temp"; then
+        rm -f "$temp" 2>/dev/null || true
+        return 1
+    fi
+    chmod 600 "$temp" 2>/dev/null || true
+    sync 2>/dev/null || true
+    if ! mv -f "$temp" "$PERSISTENT_MARKER"; then
+        rm -f "$temp" 2>/dev/null || true
+        return 1
+    fi
+    sync 2>/dev/null || true
+    [ "$(persistent_request_id 2>/dev/null || true)" = "$id" ]
+}
+
+remove_persistent() {
+    if [ -d "$PERSISTENT_MARKER" ] && [ ! -L "$PERSISTENT_MARKER" ]; then
+        log "persistent marker is a directory; refusing to remove"
+        return 1
+    fi
+    if [ -e "$PERSISTENT_MARKER" ] || [ -L "$PERSISTENT_MARKER" ]; then
+        rm -f "$PERSISTENT_MARKER" || return 1
+        sync 2>/dev/null || true
+    fi
+    [ ! -e "$PERSISTENT_MARKER" ] && [ ! -L "$PERSISTENT_MARKER" ]
+}
+
+sync_once() {
+    intent=$(tr -d '\r\n' < "$CONF" 2>/dev/null || true)
+    state=$(runtime_marker_state)
+    case "$state" in
+        valid)
+            case "$intent" in
+                linux|openwrt)
+                    existing=$(persistent_request_id 2>/dev/null || true)
+                    if [ -n "$existing" ]; then
+                        return 0
+                    fi
+                    id=$(new_request_id) || {
+                        log "request id unavailable; persistent handoff not written"
+                        return 1
+                    }
+                    write_persistent "$id" || {
+                        log "persistent handoff write failed"
+                        return 1
+                    }
+                    return 0
+                    ;;
+                android)
+                    remove_persistent || return 1
+                    return 0
+                    ;;
+                *)
+                    log "persistent default unknown; retaining prior handoff"
+                    return 1
+                    ;;
+            esac
+            ;;
+        missing)
+            # Running Linux means any previous one-shot handoff has already
+            # reached userspace. The Android agent stores its own consumed
+            # request id, so removing this mirror cannot trigger another boot.
+            remove_persistent || return 1
+            return 0
+            ;;
+        invalid)
+            log "runtime android-once marker invalid; persistent handoff unchanged"
+            return 1
+            ;;
+    esac
+}
+
+case "$ONCE" in
+    1)
+        sync_once
+        exit $?
+        ;;
+esac
+
+exec 9>>"$LOCK" || exit 1
+flock -n 9 || exit 0
+
+while :; do
+    sync_once || true
+    sleep "$INTERVAL"
+done

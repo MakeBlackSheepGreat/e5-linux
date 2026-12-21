@@ -80,7 +80,10 @@ def snapshot_openwrt(
         "/run/.trial-guard/health-ok": "MISSING",
         "/run/.trial-guard/boot-id": "MISSING",
         "/run/.trial-guard/cancelled": "MISSING",
+        "/run/.trial-guard/deadline": "MISSING",
+        "/run/.trial-guard/healthy": "MISSING",
         "/run/e5linux/android-once": "FILE" if android_once else "MISSING",
+        "/etc/e5linux/android-once": "FILE" if android_once else "MISSING",
         "/run/openwrt-boot-manual": "FILE",
     }
     return {
@@ -122,7 +125,16 @@ def snapshot_openwrt(
             if android_once
             else "MISSING"
         ),
+        "persistent_once_marker": (
+            "destination=android\npersistent_default=linux\n"
+            "automatic_return=agent\nrequest_id=request-0001"
+            if android_once
+            else "MISSING"
+        ),
+        "guard_cancelled": "sed: /run/.trial-guard/cancelled: No such file or directory",
+        "guard_healthy": "sed: /run/.trial-guard/healthy: No such file or directory",
         "guard_processes": [],
+        "handoff_sync_processes": ["123 /bin/sh /usr/libexec/nx-boot-compat/nx-handoff-sync"],
         "ipv4": "inet 192.168.77.1/24 br-lan",
         "iw_dev": "Interface wlan0\n type AP",
         "udc_state": "configured",
@@ -299,10 +311,10 @@ class FakeRebootBackend:
             return copy.deepcopy(self.after)
         if self.mode == "wifi_pass":
             return copy.deepcopy(self.before)
-        if self.mode == "android_pass":
-            armed_after = copy.deepcopy(self.after)
-            armed_after["boot_id"] = self.after["boot_id"]
-            return armed_after
+        if self.mode == "android_auto_return":
+            if self.adb_stop_calls:
+                return copy.deepcopy(self.after)
+            return ba.unreachable_snapshot("primary down during Android")
         return ba.unreachable_snapshot("primary down")
 
     def remote_light(self, *, timeout: float = 15) -> dict:
@@ -312,6 +324,8 @@ class FakeRebootBackend:
         if self.mode in ("pass", "unexpected_openwrt"):
             light = copy.deepcopy(self.after)
             return light
+        if self.mode == "android_auto_return" and self.adb_stop_calls:
+            return copy.deepcopy(self.after)
         return ba.unreachable_snapshot("primary down during reboot")
 
     def wifi_snapshot(self, source_ip: str, *, timeout: float = 60) -> dict:
@@ -354,7 +368,7 @@ class FakeRebootBackend:
 
     def adb_list(self, *, timeout: float = 8) -> list:
         self.adb_list_calls += 1
-        if self.mode == "android_pass" and self.rebooted:
+        if self.mode in ("android_pass", "android_auto_return") and self.rebooted:
             return [{"serial": "NXADB001", "state": "device", "detail": "NXADB001 device"}]
         return []
 
@@ -367,8 +381,15 @@ class FakeRebootBackend:
             "model": "NX302J",
             "build": "MyOS13.0.21_NX302J_UNI",
             "boot_id": "99999999-8888-7777-6666-555555555555",
+            "boot_completed": "1",
             "control_hex": ba.ANDROID_CONSUMED_HEX,
             "control_error": None,
+            "return_agent": {
+                "installed": True,
+                "version": "1.0.0",
+                "consumed_request_id": "request-0001",
+                "last_result": "rearm_linux_a",
+            },
         }
 
     def adb_stop(self) -> None:
@@ -472,12 +493,29 @@ class EvaluationTests(unittest.TestCase):
         self.assertIn("marker", joined)
         self.assertIn("persistent intent", joined)
 
+    def test_android_once_requires_persistent_return_request(self) -> None:
+        snap = snapshot_openwrt(android_once=True)
+        snap["persistent_once_marker"] = "MISSING"
+        evaluation = ba.evaluate_android_once_armed(snap)
+        self.assertFalse(evaluation["ok"])
+        self.assertTrue(
+            any("persistent android-once" in reason for reason in evaluation["reasons"])
+        )
+
     def test_post_openwrt_requires_new_boot_id(self) -> None:
         old = "26b05348-7e51-49d7-9f9a-f196e75a1a30"
         new = "11111111-2222-3333-4444-555555555555"
         snap = snapshot_openwrt(new)
         self.assertTrue(ba.evaluate_openwrt_post(snap, old)["ok"])
         self.assertFalse(ba.evaluate_openwrt_post(snap, new)["ok"])
+
+        snap["persistent_once_marker"] = (
+            "destination=android\npersistent_default=linux\n"
+            "automatic_return=agent\nrequest_id=request-0001"
+        )
+        evaluation = ba.evaluate_openwrt_post(snap, old)
+        self.assertFalse(evaluation["ok"])
+        self.assertFalse(evaluation["persistent_android_once_cleared"])
 
     def test_guard_assessment_does_not_mislabel_old_script(self) -> None:
         snap = snapshot_openwrt()
@@ -501,6 +539,31 @@ class EvaluationTests(unittest.TestCase):
         snap["guard_processes"] = ["123 .trial-guard/busybox sleep 180"]
         guard = ba.assess_guard(snap)
         self.assertTrue(guard["ready_for_automatic_health_gated_fallback"])
+
+    def test_new_guard_requires_matching_boot_id_and_fallback_code(self) -> None:
+        snap = snapshot_openwrt()
+        snap["runtime"]["/run/.trial-guard/health-ok"] = "FILE"
+        snap["runtime"]["/run/.trial-guard/boot-id"] = "FILE"
+        snap["trial_guard_run"] = (
+            "#!/bin/sh\n# NX302J_HEALTH_GUARD_V2\n"
+            "# health-ok must equal NX302J_SCREEN_RECOVERY_HEALTH_OK_V1 boot=<boot-id>\n"
+            "# /run/stay alone is insufficient; boot-id must match the current kernel\n"
+            "# timeout path verifies misc, writes Android B, then reboot -f\n"
+        )
+        snap["health_marker"] = (
+            f"NX302J_SCREEN_RECOVERY_HEALTH_OK_V1 boot={snap['boot_id']}"
+        )
+        snap["guard_boot_id"] = snap["boot_id"]
+        snap["guard_processes"] = ["123 /bin/sh /usr/libexec/nx-boot-compat/nx-trial-guard"]
+        guard = ba.assess_guard(snap)
+        self.assertTrue(guard["new_guard"])
+        self.assertTrue(guard["guard_boot_id_matches"])
+        self.assertTrue(guard["ready_for_automatic_health_gated_fallback"])
+
+        snap["guard_boot_id"] = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        guard = ba.assess_guard(snap)
+        self.assertFalse(guard["guard_boot_id_matches"])
+        self.assertFalse(guard["ready_for_automatic_health_gated_fallback"])
 
 
 class InspectCommandTests(unittest.TestCase):
@@ -562,6 +625,36 @@ class InspectCommandTests(unittest.TestCase):
         self.assertEqual(report["verdict"], "ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN")
         self.assertIn("adb_stop", backend.calls)
         self.assertNotIn("send_reboot", backend.calls)
+
+    def test_inspect_adb_branch_reports_installed_return_agent(self) -> None:
+        backend = FakeInspectBackend(ba.unreachable_snapshot("primary down"))
+        backend.adb_list = lambda timeout=8: [
+            {"serial": "NXADB001", "state": "device", "detail": "NXADB001 device"}
+        ]
+        backend.adb_snapshot = lambda serial, timeout=12: {
+            "serial": serial,
+            "available": True,
+            "slot_suffix": "_b",
+            "model": "NX302J",
+            "build": "MyOS13.0.21_NX302J_UNI",
+            "boot_id": "99999999-8888-7777-6666-555555555555",
+            "boot_completed": "1",
+            "control_hex": ba.ANDROID_TEMPLATE_HEX,
+            "control_error": None,
+            "return_agent": {
+                "installed": True,
+                "version": "1.0.0",
+                "consumed_request_id": None,
+                "last_result": None,
+            },
+        }
+        backend.adb_stop = lambda: backend.calls.append("adb_stop")
+        output = io.StringIO()
+        code = ba.main(["inspect", "--json"], backend=backend, out=output)
+        self.assertEqual(code, 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["verdict"], "ANDROID_B_RETURN_AGENT_INSTALLED")
+        self.assertTrue(report["android_postboot"]["return_agent"]["installed"])
 
 
 class ArmSafetyTests(unittest.TestCase):
@@ -808,22 +901,44 @@ class RebootSafetyTests(unittest.TestCase):
         self.assertEqual(backend.reboot_calls, 0)
         self.assertIn("between 1 and 300", stderr.getvalue())
 
-    def test_android_once_success_uses_adb_only_when_expected_and_stops_server(self) -> None:
+    def test_android_once_auto_return_uses_adb_and_verifies_new_openwrt_boot(self) -> None:
         backend = FakeRebootBackend(
             snapshot_openwrt(android_once=True),
-            mode="android_pass",
+            mode="android_auto_return",
         )
         output = io.StringIO()
         code = ba.main(self._args("android-once"), backend=backend, out=output)
         self.assertEqual(code, 0)
         report = json.loads(output.getvalue())
-        self.assertEqual(report["result"], "PASS_ANDROID_ONCE_CROSS_REBOOT")
-        self.assertTrue(report["observation"]["final"]["android_slot_b"])
+        self.assertEqual(report["result"], "PASS_ANDROID_ONCE_AUTO_RETURN")
+        self.assertTrue(report["observation"]["android_boot_completed_seen"])
+        self.assertTrue(report["observation"]["final"]["android_post"]["android_slot_b"])
+        self.assertTrue(report["observation"]["final"]["return_agent"]["installed"])
+        self.assertTrue(
+            report["observation"]["final"]["persistent_android_once_cleared"]
+        )
         self.assertGreaterEqual(backend.adb_list_calls, 1)
         self.assertGreaterEqual(backend.adb_snapshot_calls, 1)
         self.assertEqual(backend.adb_stop_calls, 1)
         self.assertEqual(backend.reboot_calls, 1)
         self.assertEqual(backend.helper_calls, [])
+
+    def test_android_once_without_auto_return_times_out_after_android_boot(self) -> None:
+        backend = FakeRebootBackend(
+            snapshot_openwrt(android_once=True),
+            mode="android_pass",
+        )
+        output = io.StringIO()
+        code = ba.main(
+            self._args("android-once", observe=12, backup="serial"),
+            backend=backend,
+            out=output,
+        )
+        self.assertEqual(code, 4)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["result"], "ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN")
+        self.assertTrue(report["observation"]["android_boot_completed_seen"])
+        self.assertEqual(backend.adb_stop_calls, 1)
 
     def test_android_once_unexpected_openwrt_boot_is_failure_without_adb(self) -> None:
         backend = FakeRebootBackend(

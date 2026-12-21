@@ -32,7 +32,8 @@ import time
 PAIRS = (('nr_fixnv1_a', 'nr_fixnv2_a'), ('nr_fixnv1_b', 'nr_fixnv2_b'),
          ('nr_runtimenv1', 'nr_runtimenv2'))
 
-PROFILES = {'e5', 't551m', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60'}
+PROFILES = {'e5', 't551m', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60', 'nx302j'}
+READ_ONLY_PROFILES = frozenset({'nx302j'})
 NAMES = ('nr_fixnv1_a', 'nr_fixnv2_a', 'nr_fixnv1_b', 'nr_fixnv2_b',
          'nr_runtimenv1', 'nr_runtimenv2', 'nr_deltanv_a', 'nr_deltanv_b', 'calinv')
 METHODS = {'status': {}, 'preview': {'direction': ''},
@@ -296,6 +297,8 @@ def factory_archive(root, output, devices=None):
     root = Path(root)
     if (root/'opt/e5/nv-import.json').exists() or (root/'etc/e5-nv/writeback.json').exists():
         raise NVError('nv_recovery_pending')
+    if (root/'etc/e5/device-profile').read_text().strip() in READ_ONLY_PROFILES:
+        raise NVError('nv_read_only')
     manager = Manager(root, devices)
     profile, slot = manager.identity()
     sources = manager.map()
@@ -447,6 +450,13 @@ class Manager:
         self.state = self.root/'etc/e5-nv'; self.ram = self.root/'run/e5-nv'
         self.devices = devices
 
+    def _read_only(self):
+        path = self.root/'etc/e5/device-profile'
+        try:
+            return path.read_text().strip() in READ_ONLY_PROFILES
+        except OSError:
+            return False
+
     def map(self):
         if self.devices is not None:
             if self.root == Path('/'): raise NVError('nv_fixture_forbidden')
@@ -571,6 +581,13 @@ class Manager:
         if job.get('state') == 'running': atomic_json(self.ram/'job.json', {**job, 'phase': value})
 
     def status(self):
+        if self._read_only():
+            return {'ok': True, 'read_only': True, 'initialized': False,
+                    'validated': False, 'work_validated': False,
+                    'original_validated': False, 'can_import': False,
+                    'can_export': False, 'reason': 'nv_read_only',
+                    'import_reason': 'nv_read_only',
+                    'export_reason': 'nv_read_only'}
         job = self.active_job()
         if job.get('state') in ('queued', 'running'):
             return {'ok': True, 'busy': True, 'job': job, 'can_import': False, 'can_export': False}
@@ -612,6 +629,7 @@ class Manager:
                     'import_reason': reason, 'export_reason': reason, 'imei': identities}
 
     def preview(self, direction):
+        if self._read_only(): raise NVError('nv_read_only')
         if direction not in ('from-original', 'to-original'): raise NVError('nv_invalid_direction')
         if self.active_job().get('state') in ('queued', 'running'): raise NVError('nv_busy')
         if (self.state/'writeback.json').exists() or (self.root/'opt/e5/nv-import.json').exists():
@@ -631,6 +649,7 @@ class Manager:
                 'direction': direction, 'firmware_slot': data['firmware_slot'], **details}
 
     def sync(self, data):
+        if self._read_only(): raise NVError('nv_read_only')
         if data.get('confirmation') != 'yes': raise NVError('nv_confirmation_required')
         direction = data.get('direction')
         if direction not in ('from-original', 'to-original'): raise NVError('nv_invalid_direction')
@@ -774,6 +793,7 @@ class Manager:
                 raise NVError(code) from error
 
     def start(self, data, operation='sync'):
+        if self._read_only(): raise NVError('nv_read_only')
         if operation in ('sync','compress_backup') and data.get('confirmation') != 'yes': raise NVError('nv_confirmation_required')
         if operation == 'sync':
             if data.get('direction') not in ('from-original', 'to-original'): raise NVError('nv_invalid_direction')
@@ -835,6 +855,7 @@ class Manager:
 
     def compress_backup(self, data, _worker=False):
         """Lossless backup-only conversion. Never opens a live NV or partition."""
+        if self._read_only(): raise NVError('nv_read_only')
         if data.get('confirmation') != 'yes': raise NVError('nv_confirmation_required')
         ident = data.get('id', '')
         if not isinstance(ident, str) or not re.fullmatch(r'(?:(?:update|manual)-)?[0-9]{8}-[0-9]{6}-[0-9a-f]{12}', ident):
@@ -871,6 +892,7 @@ class Manager:
         return {'ok': True, 'backup_compressed': True}
 
     def delete_backup(self, data):
+        if self._read_only(): raise NVError('nv_read_only')
         if data.get('confirmation') != 'yes': raise NVError('nv_confirmation_required')
         ident = data.get('id', '')
         if not isinstance(ident, str) or not re.fullmatch(r'(?:(?:update|manual)-)?[0-9]{8}-[0-9]{6}-[0-9a-f]{12}', ident):

@@ -30,6 +30,7 @@ preflight() {
         changxing60) [ "$(getprop ro.product.device)" = P720S20 ] || fail 'unknown Changxing60 board' ;;
         lym10k) [ "$(getprop ro.product.device)" = RY5G ] || fail 'unknown LYM-10K board' ;;
         y60) [ "$(getprop ro.product.device)" = CP23NV3 ] || fail 'unknown Y60 board' ;;
+        nx302j) [ "$(getprop ro.product.device)" = NX302J ] && [ "$(getprop ro.product.board)" = ums9620_2h10 ] || fail 'unknown NX302J board' ;;
     esac
     [ -s "$P/files/ext4-tools.tar" ] || fail 'missing bundled ext4 tools'
     tar -tf "$P/files/ext4-tools.tar" > "$STATE/ext4-tools.list"
@@ -80,7 +81,7 @@ prepare_firmware() {
     mkdir -p "$view/tmp/e5-convert/raw" "$view/tmp/e5-convert/tools"
     raw=$view/tmp/e5-convert/raw
     bt_files='bt_configure_pskey.xpe.ini bt_configure_rf.xpe.ini'
-    [ "$PROFILE" != yuanhang41s ] || bt_files='bt_configure_pskey.ini bt_configure_rf.ini'
+    [ "$PROFILE" != yuanhang41s ] && [ "$PROFILE" != nx302j ] || bt_files='bt_configure_pskey.ini bt_configure_rf.ini'
     for name in wcnmodem.bin $bt_files; do
         cp "/odm/firmware/$name" "$raw/$name"
     done
@@ -103,6 +104,18 @@ prepare_firmware() {
         cp /odm/etc/audio_route.xml /odm/etc/audio_params/sprd/audio_pga.xml "$raw/"
         cp /vendor/firmware/aw87xxx_acf.bin /odm/etc/audio_params/sprd/codec.xml "$raw/"
     fi
+    if [ "$PROFILE" = nx302j ]; then
+        cp /odm/etc/audio_config.xml /odm/etc/audio_route.xml /odm/etc/audio_params/sprd/audio_pga.xml "$raw/"
+        cp /odm/firmware/fm_board_config.ini "$raw/"
+        if [ -s /vendor/firmware/ovt_6_56_default_firmware_huaying.img ]; then
+            cp /vendor/firmware/ovt_6_56_default_firmware_huaying.img "$raw/"
+        elif [ -s /odm/firmware/ovt_6_56_default_firmware_huaying.img ]; then
+            cp /odm/firmware/ovt_6_56_default_firmware_huaying.img "$raw/"
+        else
+            fail 'missing NX302J touch firmware'
+        fi
+        cp /odm/firmware/bt_configure_pskey_aa.ini /odm/firmware/bt_configure_rf_aa.ini "$raw/" 2>/dev/null || true
+    fi
     cp /mnt/vendor/btmac.txt "$raw/"
     cp /odm/firmware/wifi_board_config*.ini "$raw/"
     for name in audio_structure.xml dsp_vbc.xml cvs.xml; do
@@ -111,7 +124,9 @@ prepare_firmware() {
     for entry in /odm/firmware/gnssmodem.bin /vendor/firmware/aw87xxx_acf.bin /vendor/firmware/tsx_data /odm/etc/audio_params/sprd/codec.xml; do
         [ ! -f "$entry" ] || cp -L "$entry" "$raw/"
     done
-    dd if=/dev/block/by-name/l_agdsp_$ANDROID_SLOT of="$raw/l_agdsp_a.img" bs=1048576 count=6
+    dsp_image=l_agdsp_a.img
+    [ "$PROFILE" != nx302j ] || dsp_image=l_agdsp_b.img
+    dd if=/dev/block/by-name/l_agdsp_$ANDROID_SLOT of="$raw/$dsp_image" bs=1048576 count=6
     for entry in /data/misc/apexdata/com.android.wifi/WifiConfigStoreSoftAp.xml /data/misc/wifi/WifiConfigStoreSoftAp.xml; do
         if [ -s "$entry" ]; then cp "$entry" "$raw/android-hotspot.xml"; break; fi
     done

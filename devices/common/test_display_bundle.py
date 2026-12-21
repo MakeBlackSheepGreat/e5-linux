@@ -8,7 +8,8 @@ import tarfile
 
 HERE = Path(__file__).resolve().parent
 TOUCH = {'t551m': 'tlsc6x', 't512n': 'edt-ft5x06', 'lym10k': 'lym10k-touch',
-         'm8': 'tlsc6x', 'k1': 'tlsc6x', 'changxing60': 'axs15205', 'y60': 'tlsc6x'}
+         'm8': 'tlsc6x', 'k1': 'tlsc6x', 'changxing60': 'axs15205', 'y60': 'tlsc6x',
+         'nx302j': 'nx302j_ovt'}
 
 
 def check(bundle, objects, profile):
@@ -21,12 +22,18 @@ def check(bundle, objects, profile):
         # This board builds a minimal probe list; production assembly expands
         # it with the common list, using its existing real dependency resolver.
         order = runpy.run_path(str(HERE.parent / 'changxing60/stage.py'))['early_module_order'](bundle, release)
+    elif profile == 'nx302j':
+        order = runpy.run_path(str(HERE.parent / 'nx302j/stage.py'))['early_module_order'](bundle, release)
     else:
         order = (bundle / 'module-order.txt').read_text().split()
-    assert order.index('sprd-drm.ko') < order.index(touch)
+    if profile == 'nx302j':
+        assert order.index('sprd-drm.ko') < order.index('spi-sprd.ko') < order.index(touch)
+    else:
+        assert order.index('sprd-drm.ko') < order.index(touch)
     modules = bundle / 'modules'
     depends = subprocess.check_output(['modinfo', '-F', 'depends', str(modules / touch)], text=True)
-    assert 'sprd-drm' in depends.strip().replace('_', '-').split(',')
+    if profile != 'nx302j':
+        assert 'sprd-drm' in depends.strip().replace('_', '-').split(',')
     with tarfile.open(bundle / 'modules.tar') as archive:
         for name in ('sprd-drm.ko', touch):
             path = modules / name

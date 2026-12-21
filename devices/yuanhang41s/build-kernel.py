@@ -33,13 +33,24 @@ def config(base, here=HERE):
 
 
 def main(*, profile='yuanhang41s', here=HERE):
-    if profile not in ('yuanhang41s','changxing60','y60'):
+    if profile not in ('yuanhang41s','changxing60','y60','nx302j'):
         raise ValueError('Unsupported UMS9620 profile')
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('kernel','build','base-config','out'):parser.add_argument('--'+name,type=Path,required=True)
     parser.add_argument('--jobs',type=int,default=8)
+    parser.add_argument('--vendor-kernel',type=Path)
     args=parser.parse_args()
     if os.name=='nt':parser.error('Use Linux/WSL and reuse the existing source/object directories')
+    if profile=='nx302j':
+        if args.vendor_kernel is None:
+            parser.error('--vendor-kernel is required for nx302j')
+        subprocess.run([
+            'python3',str(TOP/'devices/nx302j/build-kernel.py'),
+            '--kernel',str(args.kernel),'--build',str(args.build),
+            '--base-config',str(args.base_config),'--out',str(args.out),
+            '--vendor-kernel',str(args.vendor_kernel),'--jobs',str(args.jobs),
+        ],check=True)
+        return
     kernel,build,out=(p.resolve() for p in (args.kernel,args.build,args.out))
     baseline=args.base_config.read_bytes();wanted=config(baseline.decode(),here)
     if kernel==build or out==kernel or out==build or Path('/') in (build,out):

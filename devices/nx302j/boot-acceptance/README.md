@@ -1,6 +1,6 @@
 # NX302J 启动跨重启验收工具
 
-本目录为默认 OpenWrt 与 Android 单次启动准备只读证据、受控重启入口和安全回退清单。当前实机证据只覆盖运行态合同和重启前前置条件，尚未执行跨重启动作。
+本目录为默认 OpenWrt 与 Android 单次启动准备只读证据、受控重启入口和安全回退清单。2026-12-21 离线增量已加入持久 handoff、Android 返回代理和 180 秒健康门禁的验收字段；这些组件尚未部署到真机，真实跨重启结果仍需单独验收。
 
 ## 安全边界
 
@@ -9,7 +9,8 @@
 - `reboot` 默认 dry-run。执行时必须同时给出 `--execute-reboot`、精确高危确认词 `REBOOT_NX302J_BOOT_ACCEPTANCE`、`--backup-management wifi|serial`，并通过新鲜的备用管理探针。脚本只发送一次 `sync; reboot`，不会重试。
 - 观察有明确期限，`--max-observe-seconds` 默认 180，硬上限 300。超时后停止自动动作，改为人工处置。
 - 工具不直接写 `misc`，不修改槽位属性，不擦写 `boot_a`/`boot_b`，不执行 fastboot，不标记 Linux A `successful=1`，不创建永久 Linux 成功状态。
-- Android 单次请求保留 `automatic_return=false`、`return_contract=android_handoff_required`。当前仓库没有 Android 侧持久交接代理，工具不会把进入 Android B 说成自动往返成功。
+- Android 单次请求除 `/run/e5linux/android-once` 外，还必须由 `nx-handoff-sync` 在 Linux 根生成带 `request_id` 的 `/etc/e5linux/android-once`。`reboot android-once` 现在必须看到 Android B `sys.boot_completed=1`、返回代理安装状态和新 boot ID 的 OpenWrt；只看到 Android B 会按超时处理，不能判定自动返回成功。
+- Android 自动返回由 `boot-compat/android-return/` 的 Magisk 模块执行，本工具不安装模块、不直接写 `misc`，仅核对模块状态和最终跨重启证据。
 - 失联时只按 [BROM 救援 SOP](../../../../docs/10-recovery/BROM-救援SOP.md) 由人工进入下载模式并使用 `tools/rescue-fix.ps1`。本工具只检查救援素材和主机状态，不执行 BROM 写入。
 
 ## 文件
@@ -19,6 +20,14 @@
 | `boot_acceptance.py` | 只读快照、启动前置检查、默认 dry-run 的 `arm`/`reboot`、备用管理探针和有界观察 |
 | `test_boot_acceptance.py` | 控制块、状态合同、安全门、单次重启、有界超时、Android B 与救援静态检查 |
 | `EVIDENCE-CHECKLIST.md` | 默认 OpenWrt、Android 单次启动、回退和救援的逐项证据表 |
+
+## 2026-12-21 离线增量验收合同
+
+- `reviewed_deployed_files` 新增核对 `nx-trial-guard`、`nx-handoff-sync`、两个 init 脚本、两个自启链接及 `/usr/share/nx302j/android-return/` 下的 Magisk 模块源。
+- `arm android-once` 执行后等待最多 5 秒核对持久 handoff；缺少 `/etc/e5linux/android-once`、`request_id` 格式错误或清理失败都返回 `POSTCONDITION_NOT_VERIFIED`。
+- `reboot android-once` 观察到 ADB Android B 后，立即停止隔离 ADB server，继续等待 OpenWrt 新 boot ID；最终结果为 `PASS_ANDROID_ONCE_AUTO_RETURN` 时，必须同时满足 Android `sys.boot_completed=1`、返回代理已安装、持久请求已清理、控制页恢复 `2f/1e`、Linux A 仍 `successful=0` 和 `boot_b` 摘要不变。
+- 超时结果区分 `ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN`、`ANDROID_B_VISIBLE_BOOT_COMPLETION_UNPROVEN` 与 `INCONCLUSIVE_OBSERVATION_TIMEOUT`；任何结果都不能单独替代开发者对屏幕和 Android 页面的现场核对。
+- 健康门禁检查识别 `NX302J_HEALTH_GUARD_V2`：必须有存活进程、当前 boot ID 的 `health-ok`、匹配的 `boot-id` 和固定回退脚本；旧式只 `sleep 180` 的守卫不算通过。
 
 ## 常用命令
 
@@ -35,7 +44,7 @@ python -B -X utf8 e5-linux/devices/nx302j/boot-acceptance/boot_acceptance.py ins
 python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/boot-acceptance -p "test_boot_acceptance.py" -v
 ```
 
-本轮离线回归 49 项通过，含已部署 helper 在普通文件上执行只读 `status --json` 的无副作用检查。
+2026-12-21 离线回归 53 项通过，包含新增持久 handoff、Android 自动返回观察和 `NX302J_HEALTH_GUARD_V2` 门禁合同检查。
 
 准备下一次启动的 dry-run 命令。它们不会写设备。
 
@@ -100,17 +109,18 @@ S99 重武装后的完整 trial 页和“自动回退已端到端发生”是两
 ### Android 单次启动
 
 1. 先完成默认 OpenWrt 基线检查，确认持久意图 `/etc/e5linux/default-boot=linux`、页面 `2f/1e`、无待执行单次请求。
-2. 单独授权 `arm android-once`。执行后必须读到 `default=openwrt`、`default_intent=linux`、`next_boot=android`、`pending_android_once=true`、`return_contract=android_handoff_required`、`automatic_return=false`、`linux_successful=false`、`android_b_preserved=true`，独立控制页为 Android B `1e/9f`，tmpfs 标记 `/run/e5linux/android-once` 为普通文件，Linux A 仍 `successful=0`。
+2. 单独授权 `arm android-once`。执行后必须读到 `default=openwrt`、`default_intent=linux`、`next_boot=android`、`pending_android_once=true`、`return_contract=android_handoff_required`、`automatic_return=false`、`linux_successful=false`、`android_b_preserved=true`，独立控制页为 Android B `1e/9f`，tmpfs 标记 `/run/e5linux/android-once` 为普通文件，Linux 根持久请求 `/etc/e5linux/android-once` 含合法 `request_id`，Linux A 仍 `successful=0`。
 3. 单独授权 `reboot android-once`。发送前仍要求 Wi-Fi 或串口备用管理可用，且 boot ID 与主通道一致。
-4. 启动后通过只读 ADB 证据核对 `ro.boot.slot_suffix=_b`、型号或构建包含 `NX302J`，并尝试用 root 只读 `dd bs=4096 count=1` 取 `misc` 首页。允许的 Android B 记录包括 `1e/9f`、消耗态 `1e/8f` 和历史 `9e/9f`。历史 `9e/9f` 含 A `successful=1`，工具会保留警告；任何后续 OpenWrt 试启动前都必须先清零双槽成功位。
+4. 启动后通过只读 ADB 证据核对 `ro.boot.slot_suffix=_b`、型号或构建包含 `NX302J`、`sys.boot_completed=1`、模块 `/data/adb/modules/nx302j_boot_return` 已安装，并尝试用 root 只读 `dd bs=4096 count=1` 取 `misc` 首页。允许的 Android B 记录包括 `1e/9f`、消耗态 `1e/8f` 和历史 `9e/9f`。历史 `9e/9f` 含 A `successful=1`，工具会保留警告；任何后续 OpenWrt 试启动前都必须先清零双槽成功位。
 5. 若 ADB 未授权、未出现在观察窗口内或无法只读取得控制页，结论保持未完成，转人工用串口/屏幕/Android 工具取证。不能把 OpenWrt SSH 消失单独当作 Android B 成功。
-6. Android 启动会清空 tmpfs 的 `/run/e5linux/android-once`。当前没有 Android 侧持久代理，跨 Android 自动返回 OpenWrt 不成立。测试完成后回到默认 OpenWrt 需要另行授权的 Android 侧交接路径；不要自行拼 `misc` 整页或套用旧脚本。
+6. Android 返回代理读取持久请求后，写入 Linux A `2f/1e` 并记录 `request_id` 到 `/data/adb/nx302j-boot-return/consumed`，随后重启。只有观察到新 boot ID 的 OpenWrt、持久请求被清理且控制器恢复 `2f/1e`，才判定 `PASS_ANDROID_ONCE_AUTO_RETURN`。如果 Android 停在桌面不再返回，结论为 `ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN`；如果持久请求未生成，前置检查直接阻止重启。
+7. Android 侧模块安装、延迟设置（`/data/adb/nx302j-boot-return/delay`，默认 20 秒）和真实 Magisk 环境必须在真机确认。本工具不会替用户安装模块，也不会在未观察到返回时自动重试。
 
 ### 安全回退证据
 
 - LK 层看控制块和 `uboot_log`。`2f/1e` 表示 A 有两次有界尝试且 `successful=0`，B 保留为回退。必须用新启动后的控制页、slot 和日志证明实际消耗与回退，单靠模板或离线测试不足。
 - OpenWrt 用户态看 S99 与 `--rearm`。只有持久意图为 OpenWrt 且普通启动到达 S99 才恢复 A 的次数；`--rearm` 永不设置 Linux 成功位。
-- 180 秒 init 守卫只适用于 `e5.openwrt=` 或 `trial` 模式，并要求 `/run/stay`、普通目录、当前 boot ID 的严格健康标记以及存活守卫进程。当前运行态不具备这组实时证据，本轮不把它列为已生效回退。
+- 180 秒健康门禁由 `nx-trial-guard` 负责，只接受当前 boot ID 的严格健康标记，不以 `/run/stay` 或独立 SSH 代替屏幕健康。超时路径必须在锁内读取完整 4096 字节页、校验控制块、写入 Android B 模板并完整回读后才执行 `reboot -f`；失败时保留原页并记录 `fallback_failed`。当前真机尚未部署和实测该脚本，不能把现有旧 c13 `sleep 180` 进程当作新门禁证据。
 - 主机侧救援只使用 `tools/rescue-fix.ps1`。先电脑轮询，再人工 `POWER+VOL_UP` 7–10 秒关机，随后 `POWER+VOL_DOWN` 进下载模式；看到 `Write Part Done: misc` 后还须核对 Android B 槽。该握手只能人工触发，本轮未测试。
 
 ## 不能自动化的判断点
@@ -120,10 +130,10 @@ S99 重武装后的完整 trial 页和“自动回退已端到端发生”是两
 | 是否授权重启或写入一次启动控制 | 工具只能提示 dry-run 和检查确认词，无法替人承担风险 | 当次明确授权；备用管理已就绪；操作者知情 |
 | 屏幕是否黑屏、卡 logo、花屏或输入失效 | SSH/ADB 看不到真实光学和触控体验 | 人工目视、拍照或录像，必要时串口日志 |
 | OpenWrt 是否“足够正常”可长期使用 | 脚本能核对协议、页面、哈希和可达性 | 人工规定观察时间与功能抽样范围 |
-| 180 秒超时是正常取消、健康门禁触发的回退，还是 panic/硬锁死 | 当前实时健康门禁缺失；脚本只记录当前运行态 | 单独授权试验、守卫日志、`/run/.trial-guard/cancelled`、pstore、`uboot_log` |
+| 180 秒超时是正常取消、健康门禁触发的回退，还是 panic/硬锁死 | 可核对新守卫进程、`boot-id`、健康标记和 `cancelled` 内容，无法自动证明光学画面 | 单独授权故障试验、`/run/.trial-guard/cancelled`、串口日志、pstore、`uboot_log` |
 | Android B 是否真的适合作为用户回退系统 | ADB 属性和控制页只能证明启动身份与页面 | 人工检查解锁、显示、触控、通信等基本可用性，并接受是否恢复用户数据由操作者决定 |
-| Android 单次后是否应自动回 OpenWrt | 当前合同为 `automatic_return=false`，缺少 Android 侧交接 | 产品验收决定是否要求自动往返；若要求，另立实现与真机试验 |
-| Android 测完后如何恢复默认 OpenWrt | 从 Android 写回 A 的授权交接路径尚未纳入本工具 | 单独授权的 Android 侧交接方案和回读证据 |
+| Android 单次后是否自动回 OpenWrt | 代码已提供持久请求镜像和 Android Magisk 返回代理；工具核对 `sys.boot_completed=1`、agent 安装和新 OpenWrt boot ID | 部署模块后在真实 Android B 上做一次完整往返；不能仅凭离线测试通过 |
+| Android 模块是否已在指定 Magisk 环境运行 | 本工具只读查询 `/data/adb/modules/nx302j_boot_return` 与 `/data/adb/nx302j-boot-return/consumed` | 人工在 Magisk 安装模块、确认 root/授权与 `service.sh` 日志 |
 | BROM 下载模式握手是否成功 | Linux 运行态无法证明，且需人工按键和提权 | 人工按 SOP 操作；`Write Part Done: misc` 日志；重启后 `_b` 与 Android 正常启动 |
 | 超时或 ADB 不可见时的真实状态 | 有界观察结束后信息不足 | 通过 Wi-Fi/串口人工检查；必要时拍照、看屏幕或进入 SOP |
 | 一次通过能否代表所有未来启动 | 单次证据只覆盖该候选、该 boot ID 和该环境 | 人工决定是否追加多轮重启、长稳或故障注入验收 |

@@ -21,7 +21,7 @@ import time
 import zipfile
 
 TOP = Path(__file__).resolve().parents[1]
-MODELS = {'e5': ['E5'], 't551m': ['T551M'], 'm8': ['VIPME M8'], 't512n': ['T512N'], 'yuanhang41s': ['ZTE 7546N'], 'k1': ['angelcare K1'], 'lym10k': ['LYM-10K'], 'changxing60': ['ZTE 7552N'], 'y60': ['CP23NV3']}
+MODELS = {'e5': ['E5'], 't551m': ['T551M'], 'm8': ['VIPME M8'], 't512n': ['T512N'], 'yuanhang41s': ['ZTE 7546N'], 'k1': ['angelcare K1'], 'lym10k': ['LYM-10K'], 'changxing60': ['ZTE 7552N'], 'y60': ['CP23NV3'], 'nx302j': ['NX302J']}
 
 
 def digest(path):
@@ -220,11 +220,12 @@ def main():
     init.write_bytes((TOP / 'boot/init').read_bytes().replace(b'\r\n', b'\n'))
     boot_order = a.kernel/'module-order.txt'
     ufs_args = []
-    if a.profile == 'changxing60':
+    if a.profile in ('changxing60', 'nx302j'):
         helper = root/'usr/libexec/e5-ufs-id'
         shutil.copyfile(helper, files/'e5-ufs-id')
         ufs_args = ['--ufs-helper', helper]
-        ordered = runpy.run_path(str(TOP/'devices/changxing60/stage.py'))['early_module_order'](a.kernel,release)
+    if a.profile in ('changxing60', 'nx302j'):
+        ordered = runpy.run_path(str(TOP/'devices'/a.profile/'stage.py'))['early_module_order'](a.kernel,release)
         boot_order = a.work/'release-module-order.txt'
         boot_order.write_text('\n'.join(ordered)+'\n')
     run('python3', TOP / 'boot/build-boot-image.py', '--stock-boot', a.stock_boot,

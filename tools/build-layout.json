@@ -84,6 +84,13 @@
       "stock_boot": "{repo}/dumps/changxing60-stock/boot_a.img",
       "misc_head": "{repo}/dumps/changxing60-stock/misc-head.bin",
       "platform_config": "{workspace}/kernels/m8/config"
+    },
+    "nx302j": {
+      "kernel": "{workspace}/kernels/nx302j",
+      "stock_boot": "{workspace}/nx302j-stock/boot_a.img",
+      "misc_head": "{workspace}/nx302j-stock/misc-head.bin",
+      "platform_config": "{workspace}/kernels/m8/config",
+      "vendor_kernel": "{workspace}/sources/vendor54"
     }
   }
 }

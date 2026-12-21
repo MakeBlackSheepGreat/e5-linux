@@ -33,11 +33,10 @@ NATIVE_DIR = WORKSPACE / 'tools' / 'nx-display'
 if str(NATIVE_DIR) not in sys.path:
     sys.path.insert(0, str(NATIVE_DIR))
 
-import build_native_ui
 import test_nx_charge_main as policy_harness
 
 STAGE = runpy.run_path(str(HERE / 'stage.py'))
-RAW_POLICY = build_native_ui.charge_policy()
+RAW_POLICY = (HERE / 'nx-charge.uc').read_bytes()
 ITEMS = STAGE['files'](RAW_POLICY)
 GENERATED_E5_CHARGE = ITEMS['usr/lib/e5/e5_charge.py'][0]
 RPCD_SHIM = ITEMS['usr/libexec/rpcd/e5-charge'][0]
@@ -179,8 +178,8 @@ def rpc_with_run(module, method, payload='{}', *, stdout='', returncode=0,
         return run_rpcd(module, ['call', method], payload)
 
 
-def assert_fixed_cli_call(test, calls, expected_argv):
-    test.assertEqual(len(calls), 1)
+def assert_fixed_cli_call(test, calls, expected_argv, *, reload=False):
+    test.assertEqual(len(calls), 2 if reload else 1)
     argv, kwargs = calls[0]
     test.assertIsInstance(argv, list)
     test.assertEqual(argv, expected_argv)
@@ -189,6 +188,13 @@ def assert_fixed_cli_call(test, calls, expected_argv):
     test.assertIs(kwargs['text'], True)
     test.assertEqual(kwargs['timeout'], 8)
     test.assertNotIn('input', kwargs)
+    if reload:
+        reload_argv, reload_kwargs = calls[1]
+        test.assertEqual(reload_argv, ['/etc/init.d/e5-charge', 'reload'])
+        test.assertIs(reload_kwargs.get('shell', False), False)
+        test.assertIs(reload_kwargs['capture_output'], True)
+        test.assertIs(reload_kwargs['text'], True)
+        test.assertEqual(reload_kwargs['timeout'], 8)
 
 
 def prepare_upstream_environment(module, lock_path, calls):
@@ -487,7 +493,9 @@ class GeneratedPythonTests(unittest.TestCase):
                     payload,
                     stdout=json.dumps(response),
                 )
-                assert_fixed_cli_call(self, calls, CLI_PREFIX + tail)
+                assert_fixed_cli_call(
+                    self, calls, CLI_PREFIX + tail, reload=True
+                )
                 self.assertEqual(result, response)
 
     def test_nx_configure_omits_absent_null_and_empty_power_on(self):
@@ -501,6 +509,7 @@ class GeneratedPythonTests(unittest.TestCase):
                     self,
                     calls,
                     CLI_PREFIX + ['configure', '1', '70', '80'],
+                    reload=True,
                 )
 
     def test_nx_invalid_parameters_never_start_a_process(self):
@@ -551,7 +560,7 @@ class GeneratedPythonTests(unittest.TestCase):
                     stdout='{"ok":true,"field":"kept"}',
                 )
                 assert_fixed_cli_call(
-                    self, calls, CLI_PREFIX + [method]
+                    self, calls, CLI_PREFIX + [method], reload=True
                 )
                 self.assertEqual(result, {'ok': True, 'field': 'kept'})
 
@@ -578,6 +587,43 @@ class GeneratedPythonTests(unittest.TestCase):
             CLI_PREFIX + ['configure', '1', '65', '85'],
         )
         self.assertEqual(result, core)
+
+    def test_nx_reload_failure_is_reported_after_saved_write(self):
+        def fake_run(args, **kwargs):
+            if args == CLI_PREFIX + ['full_once']:
+                return subprocess.CompletedProcess(
+                    args, 0, '{"ok":true,"full_once":true}', ''
+                )
+            return subprocess.CompletedProcess(args, 1, '', 'restart failed')
+
+        with mock.patch.object(
+            self.nx.subprocess, 'run', side_effect=fake_run
+        ) as run:
+            result = self.nx.dispatch('full_once', {})
+        self.assertEqual(result, {
+            'ok': False,
+            'saved': True,
+            'error': 'charge_reload_failed',
+        })
+        self.assertEqual(run.call_count, 2)
+
+    def test_nx_reload_os_error_is_reported_after_saved_write(self):
+        def fake_run(args, **kwargs):
+            if args == CLI_PREFIX + ['pause']:
+                return subprocess.CompletedProcess(
+                    args, 0, '{"ok":true}', ''
+                )
+            raise OSError('service hook missing')
+
+        with mock.patch.object(
+            self.nx.subprocess, 'run', side_effect=fake_run
+        ):
+            result = self.nx.dispatch('pause', {})
+        self.assertEqual(result, {
+            'ok': False,
+            'saved': True,
+            'error': 'charge_reload_failed',
+        })
 
     def test_cli_errors_map_to_busy_invalid_threshold_and_unavailable(self):
         self.assertEqual(
@@ -679,13 +725,14 @@ class GeneratedPythonTests(unittest.TestCase):
             self,
             calls,
             CLI_PREFIX + ['configure', '1', '70', '80'],
+            reload=True,
         )
 
     def test_nx_rpc_result_round_trips_the_policy_cli_output(self):
-        captured = {}
+        captured = []
 
         def fake_run(args, **kwargs):
-            captured['argv'] = args
+            captured.append(args)
             return subprocess.CompletedProcess(
                 args, 0, '{"ok":true}', ''
             )
@@ -697,7 +744,9 @@ class GeneratedPythonTests(unittest.TestCase):
                 'configure',
                 {'enabled': 1, 'start': 65, 'stop': 85, 'power_on': 0},
             )
-        argv = captured['argv']
+        self.assertEqual(len(captured), 2)
+        argv = captured[0]
+        self.assertEqual(captured[1], ['/etc/init.d/e5-charge', 'reload'])
         self.assertEqual(argv[:len(CLI_PREFIX)], CLI_PREFIX)
         policy_argv = argv[len(CLI_PREFIX):]
         policy_result = run_policy(policy_argv, RAW_POLICY)
@@ -718,6 +767,7 @@ class GeneratedPythonTests(unittest.TestCase):
             self,
             calls,
             CLI_PREFIX + ['configure', '1', '65', '85', '0'],
+            reload=True,
         )
 
 
@@ -745,6 +795,61 @@ def run_policy(argv, policy, **kwargs):
     }
     if kwargs:
         raise TypeError('unexpected scenario fields: ' + ', '.join(kwargs))
+    process = subprocess.run(
+        [NODE, '-e', policy_harness.NODE_HARNESS],
+        input=json.dumps(scenario, ensure_ascii=False).encode('utf8'),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if process.returncode:
+        raise AssertionError(process.stderr.decode('utf8', errors='replace'))
+    run = json.loads(process.stdout.decode('utf8'))
+    run['result'] = json.loads(run['output'])
+    return run
+
+
+def run_external_full_once_tick(policy):
+    """Commit UCI outside a live controller, then run one daemon tick."""
+    if not NODE:
+        raise AssertionError('node is required for policy tests')
+    runtime = policy.decode('utf8') + """
+
+const cached_client = controller();
+const external = uci.cursor();
+external.set('e5-charge', 'main', 'full_once', '1');
+external.commit('e5-charge');
+print(sprintf('%J\\n', cached_client.tick()));
+"""
+    files = policy_harness.make_files(**{
+        policy_harness.BAT + '/capacity': '99\n',
+        policy_harness.CHG + '/status': 'Not charging\n',
+        policy_harness.CHG + '/charge_type': 'N/A\n',
+        policy_harness.STATE: json.dumps({
+            'owned': True,
+            'stopped': True,
+            'reason': 'limit',
+            'pending': False,
+            'since': None,
+            'last': 99,
+        }),
+    })
+    scenario = {
+        'source': runtime,
+        'argv': [],
+        'files': files,
+        'config': policy_harness.make_config(
+            enabled=1, start=70, stop=80, paused=0, full_once=0
+        ),
+        'controlPath': policy_harness.CHG + '/charge_type',
+        'controlReplies': [],
+        'accessPaths': [],
+        'env': {
+            'E5_CHARGE_DEVICE': 'nx302j',
+            'E5_CHARGE_STATE': policy_harness.STATE,
+        },
+        'glob': [],
+    }
     process = subprocess.run(
         [NODE, '-e', policy_harness.NODE_HARNESS],
         input=json.dumps(scenario, ensure_ascii=False).encode('utf8'),
@@ -892,6 +997,18 @@ class PolicyCompatibilityTests(unittest.TestCase):
         self.assertIs(once['result']['paused'], False)
         main = once['config']['e5-charge']['main']
         self.assertEqual((main['full_once'], main['paused']), ('1', '0'))
+
+    def test_live_controller_reads_external_full_once_commit_on_next_tick(self):
+        run = run_external_full_once_tick(self.policy)
+        state = run['result']
+        self.assertIs(state['ok'], True)
+        self.assertIs(state['full_once'], True)
+        self.assertIs(state['stopped'], False)
+        self.assertEqual(state['charge_type'], 'Fast')
+        self.assertEqual(run['controlWrites'], ['Fast'])
+        self.assertEqual(
+            run['config']['e5-charge']['main']['full_once'], '1'
+        )
 
     def test_apply_failure_after_commit_keeps_saved_true(self):
         files = policy_harness.make_files(**{

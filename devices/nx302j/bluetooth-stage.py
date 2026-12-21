@@ -6,7 +6,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 BT = runpy.run_path(str(HERE.parents[1] / 'tools/sprd-bt-config.py'))
-ADDRESS = runpy.run_path(str(HERE / 'bluetooth-address.py'))
+ADDRESS = runpy.run_path(str(HERE.parent / 'm8' / 'bluetooth-address.py'))
 
 
 def payloads(pskey, rf, btmac):

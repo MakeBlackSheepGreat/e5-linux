@@ -11,7 +11,6 @@ export function controller(root, config) {
     root ??= '';
     config ??= '/etc/config';
 
-    const cfg = uci.cursor(config);
     const PKG = 'e5-charge';
     const SYS = getenv('E5_CHARGE_SYS') ||
         (root ? root + '/sys/class/power_supply' : '/sys/class/power_supply');
@@ -35,6 +34,7 @@ export function controller(root, config) {
     }
 
     function settings() {
+        const cfg = uci.cursor(config);
         return {
             enabled: integer(cfg.get(PKG, 'main', 'enabled') || '0', 0, 1),
             start: integer(cfg.get(PKG, 'main', 'start') || '70', 20, 95),
@@ -46,6 +46,7 @@ export function controller(root, config) {
     }
 
     function store(values) {
+        const cfg = uci.cursor(config);
         for (let key, value in values)
             if (!cfg.set(PKG, 'main', key, '' + value)) die('charge_save_failed');
         if (!cfg.commit(PKG)) die('charge_save_failed');
@@ -70,6 +71,7 @@ export function controller(root, config) {
     }
 
     function snapshot(c) {
+        const cfg = uci.cursor(config);
         let old = previous(), valid = available();
         let cap = valid ? int(read(BAT + '/capacity')) : null;
         let current = valid ? read(BAT + '/current_now') : '';

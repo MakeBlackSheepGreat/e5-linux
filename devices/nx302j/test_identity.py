@@ -841,9 +841,17 @@ class Identity(unittest.TestCase):
             first_state = snapshot(root)
             for relative, (_, mode) in module['BOOT_COMPAT_FILES'].items():
                 target = root / relative
+                source = (
+                    BOOT_COMPAT_ROOT.parent / 'android-return' /
+                    relative.rsplit('/', 1)[1]
+                    if relative.startswith(
+                        'usr/share/nx302j/android-return/'
+                    )
+                    else BOOT_COMPAT_ROOT / relative
+                )
                 self.assertEqual(
                     target.read_bytes(),
-                    (BOOT_COMPAT_ROOT / relative).read_bytes().replace(
+                    source.read_bytes().replace(
                         b'\r\n', b'\n'),
                     relative,
                 )
@@ -856,6 +864,8 @@ class Identity(unittest.TestCase):
                 set(first['changed']),
                 set(module['BOOT_COMPAT_FILES']) | {
                     'etc/rc.d/S99e5-boot-ok',
+                    'etc/rc.d/S20nx-trial-guard',
+                    'etc/rc.d/S21nx-handoff-sync',
                     'opt/e5/e5-next-boot',
                     'usr/bin/e5-next-boot',
                 },
