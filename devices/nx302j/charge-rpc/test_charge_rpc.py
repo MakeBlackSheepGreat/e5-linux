@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import os
 import runpy
 import shutil
 import subprocess
@@ -385,6 +386,10 @@ class UpstreamContractTests(unittest.TestCase):
             )
             for relative, (data, _mode) in ITEMS.items():
                 self.assertEqual((root / relative).read_bytes(), data, relative)
+            for name in ('S85e5-charge', 'K10e5-charge'):
+                link = root / 'etc/rc.d' / name
+                self.assertTrue(link.is_symlink(), name)
+                self.assertEqual(os.readlink(link), '../init.d/e5-charge')
 
 
 class GeneratedPythonTests(unittest.TestCase):
@@ -892,19 +897,21 @@ class PolicyCompatibilityTests(unittest.TestCase):
         self.assertEqual(state['nx_gate'], True)
         self.assertEqual(state['charge_type'], 'Fast')
 
-    def test_capacity_101_is_clamped_to_full_for_nx_fuel_gauge(self):
-        files = policy_harness.make_files(
-            **{
-                policy_harness.BAT + '/capacity': '101\n',
-                policy_harness.CHG + '/status': 'Full\n',
-                policy_harness.CHG + '/charge_type': 'N/A\n',
-            }
-        )
-        state = run_policy(['get'], self.policy, files=files)['result']
-        self.assertTrue(state['available'])
-        self.assertEqual(state['capacity'], 100)
-        self.assertEqual(state['status'], 'Full')
-        self.assertEqual(state['charge_type'], 'N/A')
+    def test_overfull_fuel_gauge_values_are_clamped_to_100(self):
+        for raw in ('101', '102'):
+            with self.subTest(raw=raw):
+                files = policy_harness.make_files(
+                    **{
+                        policy_harness.BAT + '/capacity': raw + '\n',
+                        policy_harness.CHG + '/status': 'Full\n',
+                        policy_harness.CHG + '/charge_type': 'N/A\n',
+                    }
+                )
+                state = run_policy(['get'], self.policy, files=files)['result']
+                self.assertTrue(state['available'])
+                self.assertEqual(state['capacity'], 100)
+                self.assertEqual(state['status'], 'Full')
+                self.assertEqual(state['charge_type'], 'N/A')
 
     def test_unavailable_get_works_while_mutations_remain_blocked(self):
         files = policy_harness.make_files()

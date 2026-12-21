@@ -812,6 +812,89 @@ def stage_screen(root):
     runpy.run_path(str(HERE / 'infoscreen.py'))['stage_screen'](root)
 
 
+SCREEN_POWER_MARKER = 'NX302J power supply paths:'
+
+
+def stage_screen_power_paths(root):
+    """Adapt upstream infoscreen battery reads to this board's power_supply names."""
+    root = Path(root).resolve()
+    api = root / 'usr/share/e5-infoscreen/api.uc'
+    settings = root / 'usr/share/e5-infoscreen/settings.uc'
+    if not api.is_file() or not settings.is_file():
+        return {
+            'status': 'skipped',
+            'files': (),
+            'changed': (),
+        }
+    if api.is_symlink() or settings.is_symlink():
+        raise ValueError('Infoscreen power path target is a symlink')
+    api_text = api.read_text(encoding='utf-8').replace('\r\n', '\n')
+    settings_text = settings.read_text(encoding='utf-8').replace('\r\n', '\n')
+    changed = []
+
+    if SCREEN_POWER_MARKER not in api_text:
+        old_battery = (
+            "\tlet b = '/sys/class/power_supply/battery/';\n"
+            "\tlet cur = read_num(b + 'current_now'), volt = read_num(b + 'voltage_now');\n"
+            "\treturn {\n"
+            "\t\tcapacity: read_num(b + 'capacity'),"
+        )
+        new_battery = (
+            "\t/* " + SCREEN_POWER_MARKER + " sc27xx-fgu / bq256xx-charger */\n"
+            "\tlet b = '/sys/class/power_supply/sc27xx-fgu/';\n"
+            "\tlet cur = read_num(b + 'current_now'), volt = read_num(b + 'voltage_now');\n"
+            "\tlet capacity = read_num(b + 'capacity');\n"
+            "\treturn {\n"
+            "\t\tcapacity: capacity != null && capacity > 100 ? 100 : capacity,"
+        )
+        if api_text.count(old_battery) != 1:
+            raise ValueError('Recognized infoscreen battery function anchor is missing')
+        api_text = api_text.replace(old_battery, new_battery, 1)
+        api_text = api_text.replace(
+            "/sys/class/power_supply/battery/",
+            "/sys/class/power_supply/sc27xx-fgu/",
+        )
+        api_text = api_text.replace(
+            "/sys/class/power_supply/usb/online",
+            "/sys/class/power_supply/bq256xx-charger/online",
+        )
+        old_paused = "paused: read_trim('/tmp/run/e5-charge/stopped') == '1',"
+        new_paused = (
+            "paused: (json(readfile('/run/e5-charge.json') ?? '{}')?.stopped == true),"
+        )
+        if api_text.count(old_paused) != 1:
+            raise ValueError('Recognized infoscreen paused-state anchor is missing')
+        api_text = api_text.replace(old_paused, new_paused, 1)
+        if _write_planned_file(
+            root,
+            'usr/share/e5-infoscreen/api.uc',
+            api_text.encode('utf-8'),
+            0o644,
+        ):
+            changed.append('usr/share/e5-infoscreen/api.uc')
+
+    old_current = "/sys/class/power_supply/battery/current_now 2>/dev/null"
+    new_current = "/sys/class/power_supply/sc27xx-fgu/current_now 2>/dev/null"
+    if old_current in settings_text:
+        settings_text = settings_text.replace(old_current, new_current, 1)
+        if _write_planned_file(
+            root,
+            'usr/share/e5-infoscreen/settings.uc',
+            settings_text.encode('utf-8'),
+            0o644,
+        ):
+            changed.append('usr/share/e5-infoscreen/settings.uc')
+
+    return {
+        'status': 'integrated',
+        'files': (
+            api.relative_to(root).as_posix(),
+            settings.relative_to(root).as_posix(),
+        ),
+        'changed': tuple(changed),
+    }
+
+
 def stage_battery_history(root):
     """Use the shared E5 collector with the status from the NX302J charger."""
     root = Path(root)
@@ -2298,6 +2381,10 @@ def stage_charge_rpc(root):
     for relative, (data, mode) in outputs.items():
         if _write_planned_file(root, relative, data, mode):
             changed.append(Path(relative).as_posix())
+    for name in ('S85e5-charge', 'K10e5-charge'):
+        relative = 'etc/rc.d/' + name
+        if _ensure_link(root, relative, '../init.d/e5-charge', replace=False):
+            changed.append(relative)
     return {
         'status': 'integrated',
         'root': str(root),
@@ -2696,7 +2783,6 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
                 continue
             if path.is_file():
                 copy(planned_root, path, 'opt/e5/' + path.name)
-        stage_modem_node_perms(planned_root)
         # Shared UI staging expects an E5-compatible base tree.  NX supplies
         # that base with its board-owned startup service and applies the
         # shared UI with the generic m8 profile to remove donor band defaults.
@@ -2793,6 +2879,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
                                           if 'option lte_supported_bands ' not in line))
         stage_identity(planned_root)
         upstream_services = stage_upstream_services(planned_root)
+        stage_modem_node_perms(planned_root)
         stage_battery_history(planned_root)
         stage_screen(planned_root)
         luci_screen = stage_luci_screen(planned_root)
@@ -2813,6 +2900,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         charge_rpc = stage_charge_rpc(planned_root)
         charge_boot_gate = stage_charge_boot_gate(planned_root)
         ufi_overlay = _stage_ufi_overlay(planned_root)
+        screen_power = stage_screen_power_paths(planned_root)
         release_align = stage_release_align(planned_root)
         release_helpers = stage_upstream_release_helpers(planned_root)
         if audio:
@@ -2844,6 +2932,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         'nv_compat': nv_compat,
         'charge_rpc': charge_rpc,
         'charge_boot_gate': charge_boot_gate,
+        'screen_power': screen_power,
         'luci_screen': luci_screen,
         'ufi_overlay': ufi_overlay,
         'release_align': release_align,

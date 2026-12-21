@@ -497,6 +497,10 @@ class Identity(unittest.TestCase):
                 (root / 'etc/config/system').read_text(encoding='utf-8'))
             self.assertEqual((root / 'etc/hostname').read_text(encoding='utf-8'),
                              'Xiaoniu\n')
+            self.assertIn(
+                module['MODEM_NODE_PERMS_MARKER'],
+                (root / 'opt/e5/node-perms.sh').read_text(encoding='utf-8'),
+            )
             self.assertTrue((root / 'etc/rc.d/S11e5-board-identity').is_symlink())
             self.assertEqual(report['profile'], 'nx302j')
             self.assertEqual(report['root'], str(root.resolve()))
@@ -1559,6 +1563,47 @@ class Identity(unittest.TestCase):
 
             self.assertFalse((rc / 'S99cage').exists())
             self.assertFalse((rc / 'S95e5-infoscreen').exists())
+
+    def test_screen_power_paths_use_nx_driver_names_without_touching_upstream(self):
+        module = load_stage()
+        common = runpy.run_path(
+            str(TOP / 'devices/common/infoscreen/stage.py'))
+        sources = common['sources']()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            put(root, 'usr/share/e5-infoscreen/api.uc', sources['api.uc'])
+            put(root, 'usr/share/e5-infoscreen/settings.uc',
+                sources['settings.uc'])
+            report = module['stage_screen_power_paths'](root)
+            self.assertEqual(
+                set(report['changed']),
+                {
+                    'usr/share/e5-infoscreen/api.uc',
+                    'usr/share/e5-infoscreen/settings.uc',
+                },
+            )
+            api = (root / 'usr/share/e5-infoscreen/api.uc').read_text(
+                encoding='utf-8')
+            settings = (
+                root / 'usr/share/e5-infoscreen/settings.uc'
+            ).read_text(encoding='utf-8')
+            self.assertIn(module['SCREEN_POWER_MARKER'], api)
+            self.assertIn('/sys/class/power_supply/sc27xx-fgu/', api)
+            self.assertIn('/sys/class/power_supply/bq256xx-charger/online', api)
+            self.assertNotIn('/sys/class/power_supply/battery/', api)
+            self.assertIn('/run/e5-charge.json', api)
+            self.assertNotIn('/tmp/run/e5-charge/stopped', api)
+            self.assertIn('capacity != null && capacity > 100 ? 100 : capacity',
+                          api)
+            self.assertIn('/sys/class/power_supply/sc27xx-fgu/current_now',
+                          settings)
+            self.assertNotIn('/sys/class/power_supply/battery/current_now',
+                             settings)
+            self.assertEqual(
+                module['stage_screen_power_paths'](root)['changed'], ())
+        with tempfile.TemporaryDirectory() as tmp:
+            report = module['stage_screen_power_paths'](Path(tmp))
+            self.assertEqual(report['status'], 'skipped')
 
 
 if __name__ == '__main__':

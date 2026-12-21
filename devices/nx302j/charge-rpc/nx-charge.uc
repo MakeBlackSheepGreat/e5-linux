@@ -66,8 +66,9 @@ export function controller(root, config) {
 
     function capacity() {
         let raw = read(BAT + '/capacity');
-        if (raw == '101') return 100;
-        return whole(raw, /^(100|[0-9]{1,2})$/) ? int(raw) : null;
+        let value = whole(raw, /^[0-9]{1,3}$/) ? int(raw) : null;
+        if (value == null || value > 110) return null;
+        return value >= 100 ? 100 : value;
     }
 
     function available() {
