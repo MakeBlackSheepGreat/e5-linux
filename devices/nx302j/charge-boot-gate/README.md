@@ -33,6 +33,10 @@ NX302J 保留上游的模式识别、充电在线检测、`KEY_POWER` 识别和 
 `poweroff`、`reboot`、`nx-next-boot`、`misc`、块设备或重挂文件系统，
 符合当前 Linux A 有界试启动条件。
 
+上游 `e5-charge-mode` 文件和 `/usr/libexec/e5-charge-mode` 仍随共享 root
+保留，但 NX302J 不启用 `S14e5-charge-mode`，避免与 25 秒有界门控形成双重
+启动门禁。当前唯一启用项为 `S08nx-charge-mode -> ../init.d/nx-charge-mode`。
+
 ## 屏幕与 RPC 合同
 
 `screen-power-control` 的固定合同如下。

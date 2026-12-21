@@ -1860,6 +1860,17 @@ def stage_charge_boot_gate(root):
             ):
                 changed.append('etc/config/e5-charge')
             uci_activated = True
+    upstream_gate_link = root / 'etc/rc.d/S14e5-charge-mode'
+    if os.path.lexists(upstream_gate_link):
+        if (not upstream_gate_link.is_symlink()
+                or os.readlink(upstream_gate_link)
+                != '../init.d/e5-charge-mode'):
+            raise ValueError(
+                'Unexpected upstream charge boot gate link: '
+                + str(upstream_gate_link)
+            )
+        upstream_gate_link.unlink()
+        changed.append('etc/rc.d/S14e5-charge-mode')
     return {
         'status': 'integrated',
         'root': str(root),
@@ -2279,7 +2290,6 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         ):
             copy(planned_root, TOP / 'devices/t551m' / name, target,
                  0o644 if name.endswith(('.zip', '.modules')) else 0o755)
-        link(planned_root, 'S14e5-charge-mode', 'e5-charge-mode')
         link(planned_root, 'S25t551m-usb', 't551m-usb')
         (planned_root / 'usr/share/e5-infoscreen/ADAPTATION').write_text(profile + '-mobile-v1\n')
         config = planned_root / 'etc/config/unisoc_modem'

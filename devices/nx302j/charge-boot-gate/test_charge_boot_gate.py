@@ -247,14 +247,12 @@ class CandidateTests(unittest.TestCase):
             str(NX_DIR / "charge-stage.py")
         )["files"](RAW_POLICY)
         e5_helper = old_files["usr/libexec/rpcd/e5-charge"][0]
+        e5_charge = old_files["usr/lib/e5/e5_charge.py"][0]
         self.assertNotIn("usr/libexec/rpcd/mu300-charge", old_files)
-        self.assertIn(b"/usr/libexec/e5-charge-cli.uc", e5_helper)
-        self.assertNotIn(b"/opt/nx-e5/nx-charge.uc", e5_helper)
-        text = e5_helper.decode("utf-8")
-        self.assertIn(
-            '"configure":{"enabled":"","start":"","stop":"","power_on":""}',
-            text,
-        )
+        self.assertIn(b"from e5_charge import METHODS, dispatch", e5_helper)
+        self.assertIn(b"/usr/libexec/e5-charge-cli.uc", e5_charge)
+        self.assertIn(b"NX302J board dispatch extension", e5_charge)
+        self.assertNotIn(b"/opt/nx-e5/nx-charge.uc", e5_charge)
 
 
 class GateScriptTests(unittest.TestCase):
