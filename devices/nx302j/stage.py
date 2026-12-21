@@ -232,6 +232,15 @@ UPSTREAM_E5_FILES = {
     'usr/libexec/unisoc-modem/boot-status': (
         'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/boot-status',
         0o755, None),
+    'usr/libexec/unisoc-boot-default': (
+        'openwrt/overlay/usr/libexec/unisoc-boot-default',
+        0o644, None),
+    'usr/share/ucode/unisoc/boot-default.uc': (
+        'openwrt/overlay/usr/share/ucode/unisoc/boot-default.uc',
+        0o644, None),
+    'usr/libexec/unisoc-modem/boot-temporary.uc': (
+        'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/boot-temporary.uc',
+        0o644, None),
     'usr/libexec/unisoc-modem/wifi-station-metrics': (
         'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/wifi-station-metrics',
         0o755, None),
@@ -322,12 +331,12 @@ BOOT_COMPAT_FILES = {
         0o755,
     ),
     'usr/libexec/nx-boot-compat/nxboot.uc': (
-        'a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a',
+        '0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127',
         0o644,
     ),
-    'usr/libexec/nx-boot-compat/boot-default.uc': (
-        '03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5',
-        0o644,
+    'etc/init.d/e5-boot-ok': (
+        'f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f',
+        0o755,
     ),
     'usr/libexec/rpcd/nxboot': (
         'c2990eef2c28449d404cba056bd0a489866d1a5f3ec9e59124a302f491007432',
@@ -350,91 +359,42 @@ BOOT_HELPER_LINK = 'opt/e5/e5-next-boot'
 BOOT_HELPER_TARGET = '/usr/libexec/nx-boot-compat/nx-next-boot'
 BOOT_COMMAND_LINK = 'usr/bin/e5-next-boot'
 BOOT_COMMAND_TARGET = '/opt/e5/e5-next-boot'
-
-BOOT_DEFAULT_SERVICE = """#!/bin/sh /etc/rc.common
-# NX302J boot-control service. OpenWrt remains a bounded trial: no path marks
-# Linux A successful, and a failed userspace rearm leaves Android B to win.
-START=99
-USE_PROCD=1
-
-log_message() {
-    logger -t nx-boot-default "$*" 2>/dev/null || true
+BOOT_OK_RC_LINK = 'etc/rc.d/S99e5-boot-ok'
+BOOT_OK_RC_TARGET = '../init.d/e5-boot-ok'
+LEGACY_BOOT_RC_LINK = 'etc/rc.d/S99nx-boot-default'
+LEGACY_BOOT_RC_TARGET = '../init.d/nx-boot-default'
+LEGACY_BOOT_FILES = {
+    'etc/init.d/nx-boot-default': frozenset({
+        '92a10b9d0f7aa811489ac8bac5ed1b64c06ad286059e71835c8e3a0194d3cb12',
+        '635a43f4913e333ea36e409ef9570a193c2ef7fd5cfb00405bb6268805a0eef8',
+        '8b99a5e604db9cb35ba65bd51e49b5cd85de927cdc16c73fe3a90abe920da25d',
+    }),
+    'usr/libexec/nx-boot-compat/boot-default.uc': frozenset({
+        '03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5',
+        'd658f475a33b73f040322a0e8add293670ad566c5ec9ce1ea4fed129d7f2f33a',
+    }),
 }
-
-resolve_misc_dev() {
-    local disk node target candidate
-    target=
-    if [ -r /usr/lib/e5/storage.sh ]; then
-        . /usr/lib/e5/storage.sh
-        if disk=$(e5_storage_disk 2>/dev/null); then
-            if node=$(e5_storage_part misc "$disk" 2>/dev/null); then
-                [ -z "$node" ] || target="/dev/$node"
-            fi
-        fi
-    fi
-    case "$target" in
-        /dev/*) ;;
-        *) return 1 ;;
-    esac
-    [ -e "$target" ] && [ ! -d "$target" ] || return 1
-    mkdir -p /run/e5linux || return 1
-    candidate=/run/e5linux/.misc-dev.$$
-    printf '%s\\n' "$target" > "$candidate" &&
-        mv -f "$candidate" /run/e5linux/misc-dev || {
-        rm -f "$candidate"
-        return 1
-    }
-    export NX_BOOT_MISC="$target"
-}
-
-start_service() {
-    resolve_misc_dev || {
-        log_message 'misc target unavailable; boot control unchanged'
-        return 1
-    }
-    /usr/libexec/nx-boot-compat/nx-next-boot status --json >/dev/null 2>&1 || {
-        log_message 'boot status validation failed; boot control unchanged'
-        return 1
-    }
-    [ -x /usr/bin/ucode ] &&
-        [ -r /usr/libexec/nx-boot-compat/boot-default.uc ] || {
-        log_message 'automatic default helper unavailable; trial not promoted'
-        return 1
-    }
-    procd_open_instance auto-default
-    procd_set_param command /usr/bin/ucode /usr/libexec/nx-boot-compat/boot-default.uc
-    procd_set_param stdout 1
-    procd_set_param stderr 1
-    procd_close_instance
-}
-"""
-
-BOOT_DEFAULT_RC_LINK = 'etc/rc.d/S99nx-boot-default'
 
 BOOT_READY_PROGRAM = """#!/bin/sh
-# Consume the screen-health marker or an independent SSH management channel
-# before retiring a legacy c13 180-second guard.  Fresh E5 initramfs images do
-# not create that guard and re-arm the bounded Linux slot immediately.
+# Require current-boot screen health or an independent SSH management channel
+# before retiring a legacy c13 180-second guard and re-arming the bounded slot.
+# A missing guard does not permit an early re-arm.
 set -u
 CONF=/etc/e5linux/default-boot
 MARKER=/run/.trial-guard/health-ok
-GUARD=/run/.trial-guard/run
 
 case "$(cat "$CONF" 2>/dev/null)" in
     linux|openwrt) ;;
     *) exit 0 ;;
 esac
 
-if [ ! -e "$GUARD" ]; then
-    /usr/libexec/nx-boot-compat/nx-next-boot --rearm >/dev/null 2>&1 || true
-    exit 0
-fi
-
 i=0
 while [ "$i" -lt 75 ]; do
     boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) || boot_id=
     ready=0
-    if [ -n "$boot_id" ] && grep -qF "boot=$boot_id" "$MARKER" 2>/dev/null; then
+    if [ -n "$boot_id" ] &&
+       grep -qxF "NX302J_SCREEN_RECOVERY_HEALTH_OK_V1 boot=$boot_id" \\
+           "$MARKER" 2>/dev/null; then
         ready=1
     fi
     if [ "$(cat /sys/class/net/usb0/operstate 2>/dev/null)" = up ] &&
@@ -454,7 +414,7 @@ while [ "$i" -lt 75 ]; do
                     ;;
             esac
         done
-        /usr/libexec/nx-boot-compat/nx-next-boot --rearm >/dev/null 2>&1 || true
+        /opt/e5/e5-next-boot --rearm >/dev/null 2>&1 || true
         exit 0
     fi
     i=$((i + 1))
@@ -747,8 +707,44 @@ def stage_aurora(root):
     return runpy.run_path(str(AURORA_STAGE))['stage_root'](root)
 
 
+def _legacy_boot_cleanup_paths(root):
+    """Validate exact retired NX302J boot-compat artifacts before removal."""
+    root = Path(root).resolve()
+    removals = []
+    for relative, allowed_hashes in LEGACY_BOOT_FILES.items():
+        path = _safe_target(root, relative, output=False)
+        if not os.path.lexists(path):
+            continue
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(
+                'Unexpected NX302J legacy boot compatibility path: '
+                + relative
+            )
+        data = path.read_bytes().replace(b'\r\n', b'\n')
+        if hashlib.sha256(data).hexdigest() not in allowed_hashes:
+            raise ValueError(
+                'Unexpected NX302J legacy boot compatibility content: '
+                + relative
+            )
+        removals.append(relative)
+
+    link = _safe_target(root, LEGACY_BOOT_RC_LINK, output=False)
+    if os.path.lexists(link):
+        if not link.is_symlink():
+            raise ValueError(
+                'NX302J legacy boot service link occupied: ' + str(link)
+            )
+        actual = os.readlink(link).replace('\\', '/')
+        if actual != LEGACY_BOOT_RC_TARGET:
+            raise ValueError(
+                'Unexpected NX302J legacy boot service link: ' + str(link)
+            )
+        removals.append(LEGACY_BOOT_RC_LINK)
+    return removals
+
+
 def stage_boot_compat(root):
-    """Install NX302J boot control and its S99 default-trial integration."""
+    """Install NX302J boot control and its S99 auto-default integration."""
     root = Path(root)
     if (root / 'etc/e5/device-profile').read_text().strip() != 'nx302j':
         raise ValueError('Boot compatibility profile belongs to another board')
@@ -764,10 +760,7 @@ def stage_boot_compat(root):
                              + relative)
         sources.append((relative, data, mode))
 
-    targets = [relative for relative, _, _ in sources]
-    service = 'etc/init.d/nx-boot-default'
-    targets.append(service)
-    for relative in targets:
+    for relative in (relative for relative, _, _ in sources):
         destination = root / relative
         if destination.is_symlink():
             raise ValueError('Unexpected NX302J boot compatibility symlink: '
@@ -776,31 +769,38 @@ def stage_boot_compat(root):
             raise ValueError('NX302J boot compatibility target is not a file: '
                              + relative)
 
-    link = root / BOOT_DEFAULT_RC_LINK
-    target = Path('../init.d/nx-boot-default')
-    if link.is_symlink():
+    link = _safe_target(root, BOOT_OK_RC_LINK, output=False)
+    target = Path(BOOT_OK_RC_TARGET)
+    if os.path.lexists(link):
+        if not link.is_symlink():
+            raise ValueError('NX302J boot service link occupied: ' + str(link))
         current_target = link.readlink()
         if (current_target != target
                 and current_target.as_posix() != target.as_posix()):
             raise ValueError('Unexpected NX302J boot service link: ' + str(link))
-    elif link.exists():
-        raise ValueError('NX302J boot service link occupied: ' + str(link))
+    rc_dir = root / 'etc/rc.d'
+    if os.path.lexists(rc_dir):
+        if rc_dir.is_symlink() or not rc_dir.is_dir():
+            raise ValueError('Unsafe NX302J boot service directory: ' + str(rc_dir))
+        with os.scandir(rc_dir) as entries:
+            for entry in entries:
+                if (re.fullmatch(r'S[0-9]+e5-boot-ok', entry.name)
+                        and entry.name != 'S99e5-boot-ok'):
+                    raise ValueError(
+                        'Duplicate NX302J auto-default service: '
+                        + 'etc/rc.d/' + entry.name
+                    )
     create_link = not link.is_symlink()
+    legacy_removals = _legacy_boot_cleanup_paths(root)
 
     changed = []
     for relative, data, mode in sources:
         if _write_if_changed(root / relative, data, mode):
             changed.append(relative)
-    if _write_if_changed(
-        root / service,
-        BOOT_DEFAULT_SERVICE.encode('utf-8').replace(b'\r\n', b'\n'),
-        0o755,
-    ):
-        changed.append(service)
     link.parent.mkdir(parents=True, exist_ok=True)
     if create_link:
         link.symlink_to(target)
-        changed.append(BOOT_DEFAULT_RC_LINK)
+        changed.append(BOOT_OK_RC_LINK)
     if _ensure_link(
         root, BOOT_HELPER_LINK, BOOT_HELPER_TARGET, replace=True
     ):
@@ -809,12 +809,16 @@ def stage_boot_compat(root):
         root, BOOT_COMMAND_LINK, BOOT_COMMAND_TARGET, replace=True
     ):
         changed.append(BOOT_COMMAND_LINK)
+    for relative in legacy_removals:
+        if _remove_planned_path(root, relative):
+            changed.append(relative)
     return {
         'status': 'integrated',
         'enabled': True,
-        'service_mode': 'auto_default_and_rearm',
+        'service_mode': 'auto_default',
         'misc_source': '/run/e5linux/misc-dev',
-        'rc_link': BOOT_DEFAULT_RC_LINK,
+        'rc_link': BOOT_OK_RC_LINK,
+        'legacy_removed': tuple(legacy_removals),
         'changed': changed,
     }
 

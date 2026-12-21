@@ -38,6 +38,17 @@ BOOT_COMPAT_UI_FILES = {
     'usr/share/rpcd/acl.d/luci-app-nxboot.json': 0o644,
     'www/luci-static/resources/view/nxboot/switch.js': 0o644,
 }
+UPSTREAM_BOOT_FILES = {
+    'usr/libexec/unisoc-boot-default': (
+        '91cf875b5cd7f7cffb9a2e67b839bd6f0e9407fc0cfed8248328f947c63e03e8'
+    ),
+    'usr/share/ucode/unisoc/boot-default.uc': (
+        'f35469b18bd9e60c05c3c66018177fca66b86f4d956903f8932c86b70461b339'
+    ),
+    'usr/libexec/unisoc-modem/boot-temporary.uc': (
+        '2a186dc683a0e164573c2590546062de60b901ac4044ff35166637eb9a16a6b0'
+    ),
+}
 
 
 def load_stage():
@@ -416,7 +427,7 @@ class Identity(unittest.TestCase):
             self.assertTrue(report['boot_compat']['enabled'])
             self.assertEqual(
                 report['boot_compat']['service_mode'],
-                'auto_default_and_rearm')
+                'auto_default')
             self.assertTrue(
                 (root / 'usr/libexec/nx-boot-compat/nx-next-boot').is_file())
             self.assertTrue((root / 'usr/libexec/rpcd/nxboot').is_file())
@@ -480,19 +491,45 @@ class Identity(unittest.TestCase):
                 graphics_autostarts,
                 ['S99nx-screen-recovery'],
             )
-            self.assertTrue((root / 'etc/init.d/nx-boot-default').is_file())
-            boot_link = root / 'etc/rc.d/S99nx-boot-default'
+            self.assertTrue((root / 'etc/init.d/e5-boot-ok').is_file())
+            boot_link = root / 'etc/rc.d/S99e5-boot-ok'
             self.assertTrue(boot_link.is_symlink())
             self.assertEqual(
                 Path(os.readlink(boot_link)).as_posix(),
-                '../init.d/nx-boot-default',
+                '../init.d/e5-boot-ok',
             )
+            self.assertFalse(os.path.lexists(
+                root / 'etc/rc.d/S99nx-boot-default'))
+            self.assertFalse(os.path.lexists(
+                root / 'etc/init.d/nx-boot-default'))
+            self.assertFalse(os.path.lexists(
+                root / 'usr/libexec/nx-boot-compat/boot-default.uc'))
+            boot_ok = (root / 'etc/init.d/e5-boot-ok').read_text(
+                encoding='utf-8')
+            self.assertIn(
+                '/usr/bin/ucode /usr/libexec/unisoc-boot-default '
+                '/opt/e5/e5-next-boot /etc/e5linux/default-boot',
+                boot_ok,
+            )
+            self.assertNotIn('--rearm', boot_ok)
+            for relative, digest in UPSTREAM_BOOT_FILES.items():
+                data = (root / relative).read_bytes()
+                self.assertNotIn(b'\r\n', data, relative)
+                self.assertEqual(
+                    hashlib.sha256(data).hexdigest(), digest, relative
+                )
             self.assertEqual(report['boot_ready']['status'], 'integrated')
             boot_ready = root / 'usr/libexec/nx302j/boot-ready'
             self.assertTrue(boot_ready.is_file())
             ready_text = boot_ready.read_text(encoding='utf-8')
-            self.assertIn('nx-next-boot --rearm', ready_text)
+            self.assertIn('/opt/e5/e5-next-boot --rearm', ready_text)
+            self.assertNotIn('/usr/libexec/nx-boot-compat/nx-next-boot', ready_text)
             self.assertIn('/run/.trial-guard/health-ok', ready_text)
+            self.assertIn(
+                'NX302J_SCREEN_RECOVERY_HEALTH_OK_V1 boot=$boot_id',
+                ready_text,
+            )
+            self.assertNotIn('[ ! -e "$GUARD" ]', ready_text)
             self.assertIn('pidof dropbear', ready_text)
             self.assertNotIn('reboot', ready_text)
             ready_link = root / 'etc/rc.d/S99nx-boot-ready'
@@ -693,8 +730,7 @@ class Identity(unittest.TestCase):
             self.assertEqual(
                 set(first['changed']),
                 set(module['BOOT_COMPAT_FILES']) | {
-                    'etc/init.d/nx-boot-default',
-                    'etc/rc.d/S99nx-boot-default',
+                    'etc/rc.d/S99e5-boot-ok',
                     'opt/e5/e5-next-boot',
                     'usr/bin/e5-next-boot',
                 },

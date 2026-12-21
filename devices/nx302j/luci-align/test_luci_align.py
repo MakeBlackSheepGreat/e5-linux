@@ -70,11 +70,10 @@ class SourceContractTests(unittest.TestCase):
         self.assertTrue(actual)
 
     def test_output_count_and_exact_sorted_paths(self):
-        self.assertEqual(len(self.outputs), 19)
-        self.assertEqual(self.symlinks, {"etc/rc.d/S99nx-boot-default": "../init.d/nx-boot-default"})
+        self.assertEqual(len(self.outputs), 18)
+        self.assertEqual(self.symlinks, {"etc/rc.d/S99e5-boot-ok": "../init.d/e5-boot-ok"})
         expected = {
-            "etc/init.d/nx-boot-default",
-            "usr/libexec/nx-boot-compat/boot-default.uc",
+            "etc/init.d/e5-boot-ok",
             "usr/libexec/nx-boot-compat/nx-next-boot",
             "usr/libexec/nx-boot-compat/nxboot.uc",
             "usr/libexec/rpcd/e5-cpu",
@@ -97,8 +96,8 @@ class SourceContractTests(unittest.TestCase):
 
     def test_boot_outputs_are_current_reviewed_sources_with_modes(self):
         expected = {
-            "etc/init.d/nx-boot-default": (
-                "92a10b9d0f7aa811489ac8bac5ed1b64c06ad286059e71835c8e3a0194d3cb12",
+            "etc/init.d/e5-boot-ok": (
+                "f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f",
                 0o755,
             ),
             "usr/libexec/nx-boot-compat/nx-next-boot": (
@@ -106,11 +105,7 @@ class SourceContractTests(unittest.TestCase):
                 0o755,
             ),
             "usr/libexec/nx-boot-compat/nxboot.uc": (
-                "a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a",
-                0o644,
-            ),
-            "usr/libexec/nx-boot-compat/boot-default.uc": (
-                "03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5",
+                "0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127",
                 0o644,
             ),
             "usr/libexec/rpcd/nxboot": (
@@ -314,13 +309,21 @@ class SourceContractTests(unittest.TestCase):
         entry = menu["admin/system/nxboot"]
         self.assertEqual(entry["action"], {"type": "view", "path": "nxboot/switch"})
         self.assertEqual(entry["depends"], {"acl": ["luci-app-nxboot"]})
-        service = self.outputs["etc/init.d/nx-boot-default"][0]
-        self.assertIn(b"boot-default.uc", service)
+        service = self.outputs["etc/init.d/e5-boot-ok"][0]
+        self.assertIn(b"/usr/libexec/unisoc-boot-default", service)
+        self.assertIn(b"/usr/share/ucode/unisoc/boot-default.uc", service)
+        self.assertIn(
+            b"/opt/e5/e5-next-boot /etc/e5linux/default-boot", service
+        )
+        self.assertIn(b"/opt/e5/e5-next-boot status --json", service)
         self.assertNotIn(b"--rearm", service)
+        self.assertNotIn(b"/usr/libexec/nx-boot-compat/boot-default.uc", service)
         self.assertIn(b"START=99", service)
         self.assertNotIn(b"reboot ", service.replace(b"reboot_scheduled", b""))
-        default_helper = self.outputs["usr/libexec/nx-boot-compat/boot-default.uc"][0]
-        self.assertNotIn(b"successful", default_helper.lower())
+        self.assertNotIn(
+            "usr/libexec/nx-boot-compat/boot-default.uc", self.outputs
+        )
+        self.assertNotIn("etc/init.d/nx-boot-default", self.outputs)
         page = self.outputs["www/luci-static/resources/view/nxboot/switch.js"][0]
         self.assertIn(b"Android B", page)
         self.assertIn(b"successful=0", page)
@@ -375,10 +378,10 @@ class RootStageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(directory)
             report = align.stage(root)
-            self.assertEqual(report["files"], 19)
+            self.assertEqual(report["files"], 18)
             self.assertEqual(report["symlinks"], 1)
-            self.assertEqual(report["entries"], 20)
-            self.assertEqual(len(report["changed"]), 20)
+            self.assertEqual(report["entries"], 19)
+            self.assertEqual(len(report["changed"]), 19)
             outputs, symlinks = align.build_outputs()
             for target, (data, _mode) in outputs.items():
                 self.assertEqual((root / target).read_bytes(), data, target)
@@ -405,7 +408,7 @@ class RootStageTests(unittest.TestCase):
             with self.assertRaisesRegex(align.StageError, "refusing to overwrite"):
                 align.stage(root)
             self.assertEqual(target.read_bytes(), b"site-specific unknown css\n")
-            self.assertFalse((root / "etc/init.d/nx-boot-default").exists())
+            self.assertFalse((root / "etc/init.d/e5-boot-ok").exists())
             self.assertFalse((root / "usr/libexec/rpcd/e5-cpu").exists())
 
     def test_known_upstream_unsafe_or_old_blobs_are_replaced(self):
@@ -454,6 +457,139 @@ class RootStageTests(unittest.TestCase):
             self.assertNotIn("usr/libexec/rpcd/e5-cpu", report["changed"])
             acl = json.loads((root / "usr/share/rpcd/acl.d/e5-nv.json").read_bytes())
             self.assertEqual(acl["e5-nv"]["write"], {})
+
+    def test_known_legacy_boot_files_are_removed_with_exact_link(self):
+        def historical(commit: str, relative: str) -> bytes:
+            return subprocess.check_output(
+                [
+                    "git",
+                    "-C",
+                    str(align.E5_ROOT),
+                    "show",
+                    commit + ":" + relative,
+                ]
+            ).replace(b"\r\n", b"\n")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(directory)
+
+            def put(relative: str, data: bytes) -> None:
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+
+            source_base = "devices/nx302j/boot-compat/root/"
+            put(
+                "etc/init.d/nx-boot-default",
+                historical(
+                    "7236fd1",
+                    source_base + "etc/init.d/nx-boot-default",
+                ),
+            )
+            put(
+                "usr/libexec/nx-boot-compat/boot-default.uc",
+                historical(
+                    "0243b72",
+                    source_base
+                    + "usr/libexec/nx-boot-compat/boot-default.uc",
+                ),
+            )
+            legacy_link = root / "etc/rc.d/S99nx-boot-default"
+            legacy_link.parent.mkdir(parents=True, exist_ok=True)
+            legacy_link.symlink_to("../init.d/nx-boot-default")
+
+            issues = align.check(root)["issues"]
+            self.assertIn(
+                "legacy:etc/init.d/nx-boot-default", issues
+            )
+            self.assertIn(
+                "legacy:usr/libexec/nx-boot-compat/boot-default.uc",
+                issues,
+            )
+            self.assertIn("legacy:etc/rc.d/S99nx-boot-default", issues)
+
+            report = align.stage(root)
+            self.assertFalse(os.path.lexists(root / "etc/init.d/nx-boot-default"))
+            self.assertFalse(
+                os.path.lexists(
+                    root / "usr/libexec/nx-boot-compat/boot-default.uc"
+                )
+            )
+            self.assertFalse(os.path.lexists(legacy_link))
+            self.assertTrue((root / "etc/init.d/e5-boot-ok").is_file())
+            new_link = root / "etc/rc.d/S99e5-boot-ok"
+            self.assertTrue(new_link.is_symlink())
+            self.assertEqual(
+                new_link.readlink().as_posix(), "../init.d/e5-boot-ok"
+            )
+            for removed in (
+                "etc/init.d/nx-boot-default",
+                "usr/libexec/nx-boot-compat/boot-default.uc",
+                "etc/rc.d/S99nx-boot-default",
+            ):
+                self.assertIn(removed, report["changed"])
+            self.assertEqual(align.check(root)["issues"], ())
+            self.assertEqual(align.stage(root)["changed"], ())
+
+    def test_unknown_legacy_boot_content_or_link_is_rejected_before_writes(self):
+        for relative in (
+            "etc/init.d/nx-boot-default",
+            "usr/libexec/nx-boot-compat/boot-default.uc",
+        ):
+            with self.subTest(relative=relative):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = make_root(directory)
+                    target = root / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(b"site-specific legacy content\n")
+                    with self.assertRaisesRegex(
+                        align.StageError, "Unknown existing legacy boot file"
+                    ):
+                        align.stage(root)
+                    self.assertEqual(
+                        target.read_bytes(), b"site-specific legacy content\n"
+                    )
+                    self.assertFalse((root / "etc/init.d/e5-boot-ok").exists())
+                    self.assertFalse(
+                        (root / "etc/rc.d/S99e5-boot-ok").is_symlink()
+                    )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(directory)
+            legacy_link = root / "etc/rc.d/S99nx-boot-default"
+            legacy_link.parent.mkdir(parents=True, exist_ok=True)
+            legacy_link.symlink_to("../init.d/something-else")
+            with self.assertRaisesRegex(
+                align.StageError, "Unexpected legacy boot symlink target"
+            ):
+                align.stage(root)
+            self.assertTrue(legacy_link.is_symlink())
+            self.assertFalse((root / "etc/init.d/e5-boot-ok").exists())
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(directory)
+            legacy_link = root / "etc/rc.d/S99nx-boot-default"
+            legacy_link.parent.mkdir(parents=True, exist_ok=True)
+            legacy_link.write_bytes(b"occupied\n")
+            with self.assertRaisesRegex(
+                align.StageError, "Legacy boot link path is occupied"
+            ):
+                align.stage(root)
+            self.assertEqual(legacy_link.read_bytes(), b"occupied\n")
+            self.assertFalse((root / "etc/init.d/e5-boot-ok").exists())
+
+    def test_duplicate_auto_default_service_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(directory)
+            duplicate = root / "etc/rc.d/S98e5-boot-ok"
+            duplicate.parent.mkdir(parents=True, exist_ok=True)
+            duplicate.symlink_to("../init.d/e5-boot-ok")
+            with self.assertRaisesRegex(
+                align.StageError, "Duplicate auto-default service link"
+            ):
+                align.stage(root)
+            self.assertTrue(duplicate.is_symlink())
+            self.assertFalse((root / "etc/init.d/e5-boot-ok").exists())
 
     def test_preserved_nx_extensions_pages_and_boot_owner_stay_untouched(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -517,10 +653,10 @@ class RootStageTests(unittest.TestCase):
             (root / "www").write_bytes(b"blocking file\n")
             with self.assertRaises(align.StageError):
                 align.stage(root)
-            self.assertFalse((root / "etc/init.d/nx-boot-default").exists())
+            self.assertFalse((root / "etc/init.d/e5-boot-ok").exists())
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(directory)
-            link = root / "etc/rc.d/S99nx-boot-default"
+            link = root / "etc/rc.d/S99e5-boot-ok"
             link.parent.mkdir(parents=True)
             link.symlink_to("../init.d/something-else")
             with self.assertRaisesRegex(align.StageError, "Unexpected symlink target"):
@@ -545,7 +681,7 @@ class ArchiveTests(unittest.TestCase):
             r2 = align.stage_archive(second)
             self.assertEqual(first.read_bytes(), second.read_bytes())
             self.assertEqual(r1["sha256"], r2["sha256"])
-            self.assertEqual(r1["files"], 19)
+            self.assertEqual(r1["files"], 18)
             self.assertEqual(r1["symlinks"], 1)
             raw = first.read_bytes()
             self.assertEqual(raw[4:8], b"\x00\x00\x00\x00")
@@ -554,7 +690,7 @@ class ArchiveTests(unittest.TestCase):
                 members = archive.getmembers()
                 names = [member.name for member in members]
                 self.assertEqual(names, sorted(names))
-                self.assertEqual(len(members), 20)
+                self.assertEqual(len(members), 19)
                 for member in members:
                     self.assertEqual(member.mtime, 0)
                     self.assertEqual(member.uid, 0)
@@ -562,12 +698,12 @@ class ArchiveTests(unittest.TestCase):
                     self.assertEqual(member.uname, "")
                     self.assertEqual(member.gname, "")
                 by_name = {member.name: member for member in members}
-                self.assertTrue(by_name["etc/rc.d/S99nx-boot-default"].issym())
+                self.assertTrue(by_name["etc/rc.d/S99e5-boot-ok"].issym())
                 self.assertEqual(
-                    by_name["etc/rc.d/S99nx-boot-default"].linkname,
-                    "../init.d/nx-boot-default",
+                    by_name["etc/rc.d/S99e5-boot-ok"].linkname,
+                    "../init.d/e5-boot-ok",
                 )
-                self.assertEqual(by_name["etc/init.d/nx-boot-default"].mode, 0o755)
+                self.assertEqual(by_name["etc/init.d/e5-boot-ok"].mode, 0o755)
                 self.assertEqual(by_name["usr/libexec/rpcd/e5-cpu"].mode, 0o755)
                 self.assertEqual(by_name["usr/libexec/rpcd/e5-nv"].mode, 0o755)
                 self.assertEqual(
@@ -590,7 +726,7 @@ class ArchiveTests(unittest.TestCase):
                     capture_output=True,
                     text=True,
                 )
-                self.assertIn("files=19 symlinks=1", completed.stdout)
+                self.assertIn("files=18 symlinks=1", completed.stdout)
             self.assertEqual(archives[0].read_bytes(), archives[1].read_bytes())
             root = make_root(str(base / "root"))
             staged = subprocess.run(
@@ -599,7 +735,7 @@ class ArchiveTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
-            self.assertIn("changed=20", staged.stdout)
+            self.assertIn("changed=19", staged.stdout)
             checked = subprocess.run(
                 [sys.executable, "-B", "-X", "utf8", str(STAGE_FILE), "--root", str(root), "--check"],
                 check=True,

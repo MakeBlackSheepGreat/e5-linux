@@ -16,18 +16,23 @@ import zlib
 
 
 HERE = Path(__file__).resolve().parent
+E5_ROOT = HERE.parents[2]
 HELPER = HERE / "root/usr/libexec/nx-boot-compat/nx-next-boot"
 RPC_UC = HERE / "root/usr/libexec/nx-boot-compat/nxboot.uc"
-AUTO_UC = HERE / "root/usr/libexec/nx-boot-compat/boot-default.uc"
+AUTO_UC = E5_ROOT / "openwrt/overlay/usr/libexec/unisoc-boot-default"
+AUTO_DELAY_UC = E5_ROOT / "openwrt/overlay/usr/share/ucode/unisoc/boot-default.uc"
+BOOT_TEMPORARY_UC = (
+    E5_ROOT
+    / "openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/boot-temporary.uc"
+)
 RPCD = HERE / "root/usr/libexec/rpcd/nxboot"
 MENU_JSON = HERE / "root/usr/share/luci/menu.d/luci-app-nxboot.json"
 ACL_JSON = HERE / "root/usr/share/rpcd/acl.d/luci-app-nxboot.json"
 LUCI_VIEW = HERE / "root/www/luci-static/resources/view/nxboot/switch.js"
 RPC_HARNESS = HERE / "ucode_rpc_harness.cjs"
-BOOT_DEFAULT_HARNESS = HERE / "ucode_boot_default_harness.cjs"
 WORKSPACE = HERE.parents[3]
 POLICY_PATH = WORKSPACE / "tools/nx-display/nxbootpolicy.py"
-SERVICE_FILE = HERE / "root/etc/init.d/nx-boot-default"
+SERVICE_FILE = HERE / "root/etc/init.d/e5-boot-ok"
 STAGE_PATH = HERE.parent / "stage.py"
 NODE = shutil.which("node")
 
@@ -353,7 +358,7 @@ def run_rpc(
         "code": helper_code,
         "popen_null": popen_null,
         "env": {
-            "NX_BOOT_HELPER": "/usr/libexec/nx-boot-compat/nx-next-boot",
+            "NX_BOOT_HELPER": "/opt/e5/e5-next-boot",
         },
     }
     result = subprocess.run(
@@ -411,66 +416,6 @@ def run_view_render(state: object) -> dict:
     }
     result = subprocess.run(
         [NODE, "-e", VIEW_RENDER_HARNESS],
-        input=json.dumps(scenario, ensure_ascii=False),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=15,
-    )
-    if result.returncode != 0:
-        raise AssertionError((result.returncode, result.stdout, result.stderr))
-    return json.loads(result.stdout)
-
-
-def run_boot_default(
-    *,
-    intent: str | None = "android",
-    uptime: str | None = "12.345 0\n",
-    cmdline: str = "console=ttyS0 normal boot\n",
-    profile: str | None = "nx302j",
-    charge_state: str | None = None,
-    extra_stats: list[str] | None = None,
-    process_codes: list[int] | None = None,
-) -> dict:
-    if NODE is None:
-        raise unittest.SkipTest("requires node for the boot-default ucode harness")
-    conf = "/virtual/etc/e5linux/default-boot"
-    uptime_path = "/virtual/proc/uptime"
-    cmdline_path = "/virtual/proc/cmdline"
-    failsafe = "/virtual/tmp/.failsafe"
-    manual = "/virtual/run/openwrt-boot-manual"
-    profile_path = "/virtual/etc/e5/device-profile"
-    charge_state_path = "/virtual/run/e5-charge.json"
-    files: dict[str, str] = {cmdline_path: cmdline}
-    if profile is not None:
-        files[profile_path] = profile + "\n"
-    if intent is not None:
-        files[conf] = intent + "\n"
-    if uptime is not None:
-        files[uptime_path] = uptime
-    if charge_state is not None:
-        files[charge_state_path] = charge_state
-    stats = list(files)
-    stats.extend(extra_stats or [])
-    scenario = {
-        "source": AUTO_UC.read_text(encoding="utf-8"),
-        "env": {
-            "NX_BOOT_HELPER": "/usr/libexec/nx-boot-compat/nx-next-boot",
-            "NX_BOOT_CONF": conf,
-            "NX_BOOT_CMDLINE": cmdline_path,
-            "NX_BOOT_UPTIME": uptime_path,
-            "NX_BOOT_PROFILE": profile_path,
-            "NX_BOOT_CHARGE_STATE": charge_state_path,
-            "NX_BOOT_MANUAL": manual,
-            "NX_BOOT_FAILSAFE": failsafe,
-        },
-        "files": files,
-        "stats": sorted(set(stats)),
-        "process_codes": process_codes or [0],
-    }
-    result = subprocess.run(
-        [NODE, str(BOOT_DEFAULT_HARNESS)],
         input=json.dumps(scenario, ensure_ascii=False),
         capture_output=True,
         text=True,
@@ -2446,7 +2391,7 @@ class RpcContractTests(unittest.TestCase):
         self.assertEqual(normal["response"], self.status)
         self.assertEqual(len(normal["commands"]), 1)
         self.assertTrue(normal["commands"][0].endswith(" status --json 2>&1"))
-        self.assertIn("nx-next-boot", normal["commands"][0])
+        self.assertIn("/opt/e5/e5-next-boot", normal["commands"][0])
 
         started = self.fixture.run("android-once")
         self.assertEqual(started.returncode, 0, started.stderr)
@@ -3015,91 +2960,6 @@ class RpcContractTests(unittest.TestCase):
                     self.assertIn("写入失败", problem)
 
 
-@unittest.skipIf(NODE is None, "requires node for the boot-default ucode harness")
-class BootDefaultUcodeTests(unittest.TestCase):
-    def test_gates_exit_without_timer_or_helper_call(self) -> None:
-        cases = {
-            "linux": {"intent": "linux"},
-            "openwrt": {"intent": "openwrt"},
-            "unknown": {"intent": "mystery"},
-            "wrong-profile": {"profile": "changxing60"},
-            "missing-profile": {"profile": None},
-            "trial": {"cmdline": "console=ttyS0 e5.openwrt=1\n"},
-            "failsafe": {"extra_stats": ["/virtual/tmp/.failsafe"]},
-            "manual": {"extra_stats": ["/virtual/run/openwrt-boot-manual"]},
-        }
-        for name, setup in cases.items():
-            with self.subTest(name=name):
-                result = run_boot_default(**setup)
-                self.assertEqual(result["exit_code"], 0, result)
-                self.assertIsNone(result["error"])
-                self.assertFalse(result["initialized"])
-                self.assertFalse(result["ended"])
-                self.assertEqual(result["timers"], [])
-                self.assertEqual(result["calls"], [])
-                self.assertEqual(result["warnings"], [])
-
-    def test_deadline_and_one_shot_helper_contract(self) -> None:
-        cases = [
-            ("android-uptime", {
-                "intent": "android",
-                "uptime": "12.345 0\n",
-            }, 47655),
-            ("missing-intent", {
-                "intent": None,
-                "uptime": None,
-            }, 60000),
-            ("charging", {
-                "intent": "android",
-                "uptime": "12.345 0\n",
-                "cmdline": "console=ttyS0 androidboot.mode=charger\n",
-            }, 60000),
-            ("e5-charge-online", {
-                "intent": "android",
-                "uptime": "12.345 0\n",
-                "charge_state": '{"online":true}\n',
-            }, 60000),
-            ("elapsed", {
-                "intent": "android",
-                "uptime": "70.500 0\n",
-            }, 0),
-            ("invalid-uptime", {
-                "intent": "android",
-                "uptime": "not-a-number 0\n",
-            }, 60000),
-        ]
-        for name, setup, expected_delay in cases:
-            with self.subTest(name=name):
-                result = run_boot_default(**setup)
-                self.assertEqual(result["exit_code"], 0, result)
-                self.assertIsNone(result["error"])
-                self.assertTrue(result["initialized"])
-                self.assertTrue(result["ended"])
-                self.assertEqual(result["timers"], [expected_delay])
-                self.assertEqual(result["warnings"], [])
-                self.assertEqual(result["calls"], [{
-                    "command": "/usr/libexec/nx-boot-compat/nx-next-boot",
-                    "args": ["--auto-default"],
-                    "env": None,
-                }])
-
-    def test_helper_failure_keeps_previous_choice_and_does_not_retry(self) -> None:
-        result = run_boot_default(
-            intent="android",
-            uptime="10.0 0\n",
-            process_codes=[7],
-        )
-        self.assertEqual(result["exit_code"], 0, result)
-        self.assertIsNone(result["error"])
-        self.assertTrue(result["initialized"])
-        self.assertTrue(result["ended"])
-        self.assertEqual(result["timers"], [50000])
-        self.assertEqual(len(result["calls"]), 1)
-        self.assertEqual(result["calls"][0]["args"], ["--auto-default"])
-        self.assertEqual(len(result["warnings"]), 1)
-        self.assertIn("previous choice retained", result["warnings"][0])
-
-
 class PolicyAndStaticContractTests(unittest.TestCase):
     def test_ucode_uses_length_builtin_for_array_bounds(self):
         source = (
@@ -3243,7 +3103,15 @@ class PolicyAndStaticContractTests(unittest.TestCase):
         )
 
     def test_runtime_sources_never_invoke_real_power_or_slot_commands(self) -> None:
-        sources = [HELPER, RPC_UC, AUTO_UC, RPCD, SERVICE_FILE]
+        sources = [
+            HELPER,
+            RPC_UC,
+            AUTO_UC,
+            AUTO_DELAY_UC,
+            BOOT_TEMPORARY_UC,
+            RPCD,
+            SERVICE_FILE,
+        ]
         forbidden_patterns = [
             "/dev/block",
             "/sbin/reboot",
@@ -3268,8 +3136,6 @@ class PolicyAndStaticContractTests(unittest.TestCase):
             )
             with self.subTest(source=source.name):
                 for value in forbidden_patterns:
-                    if value == "poweroff" and source == AUTO_UC:
-                        continue
                     self.assertNotIn(value, code)
                 for pattern in command_patterns:
                     self.assertIsNone(re.search(pattern, code), pattern)
@@ -3290,33 +3156,56 @@ class PolicyAndStaticContractTests(unittest.TestCase):
         self.assertIn("android once cleanup failed", text)
         self.assertNotIn("sprintf(command", text)
         self.assertNotIn("system(", text)
+        self.assertIn("'/opt/e5/e5-next-boot'", text)
+        self.assertNotIn("/usr/libexec/nx-boot-compat/nx-next-boot", text)
 
         rpc_text = RPCD.read_text(encoding="utf-8")
         self.assertIn("exec ucode /usr/libexec/nx-boot-compat/nxboot.uc", rpc_text)
 
-    def test_auto_default_keeps_upstream_delay_and_gates(self) -> None:
-        text = AUTO_UC.read_text(encoding="utf-8")
-        self.assertNotIn("export ", text)
-        self.assertIn("return 60000;", text)
-        self.assertIn("return max(0, 60000 - int(uptime * 1000));", text)
-        self.assertIn("after_charging", text)
-        for gate in (
-            "profile_path",
-            "command_line",
-            "e5\\.openwrt=",
-            "failsafe_path",
-            "manual_path",
-            "charge_state_path",
-            "charger_boot",
-            "external_power",
-            "/usr/libexec/nx-boot-compat/nx-next-boot",
-            "'--auto-default'",
-        ):
-            self.assertIn(gate, text)
-        self.assertNotIn("/run/mu300", text)
-        helper = HELPER.read_text(encoding="utf-8")
-        self.assertNotIn("/run/mu300", helper)
-        self.assertNotIn("MISC_FALLBACK", helper)
+    def test_upstream_boot_files_match_pinned_e12e6b0_blobs(self) -> None:
+        module = runpy.run_path(str(STAGE_PATH))
+        expected = {
+            "usr/libexec/unisoc-boot-default": (
+                "openwrt/overlay/usr/libexec/unisoc-boot-default",
+                "91cf875b5cd7f7cffb9a2e67b839bd6f0e9407fc0cfed8248328f947c63e03e8",
+                0o644,
+                AUTO_UC,
+            ),
+            "usr/share/ucode/unisoc/boot-default.uc": (
+                "openwrt/overlay/usr/share/ucode/unisoc/boot-default.uc",
+                "f35469b18bd9e60c05c3c66018177fca66b86f4d956903f8932c86b70461b339",
+                0o644,
+                AUTO_DELAY_UC,
+            ),
+            "usr/libexec/unisoc-modem/boot-temporary.uc": (
+                "openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/boot-temporary.uc",
+                "2a186dc683a0e164573c2590546062de60b901ac4044ff35166637eb9a16a6b0",
+                0o644,
+                BOOT_TEMPORARY_UC,
+            ),
+        }
+        for target, (source, digest, mode, path) in expected.items():
+            with self.subTest(target=target):
+                self.assertEqual(
+                    module["UPSTREAM_E5_FILES"][target],
+                    (source, mode, None),
+                )
+                source_data = path.read_bytes().replace(b"\r\n", b"\n")
+                self.assertEqual(hashlib.sha256(source_data).hexdigest(), digest)
+                with tempfile.TemporaryDirectory(prefix="nx-upstream-boot-") as tmp:
+                    root = Path(tmp)
+                    module["_stage_upstream_file"](root, target, source, mode)
+                    staged = (root / target).read_bytes()
+                    baseline = subprocess.check_output(
+                        [
+                            "git",
+                            "-C",
+                            str(E5_ROOT),
+                            "show",
+                            "e12e6b0:" + source,
+                        ]
+                    )
+                    self.assertEqual(staged, baseline)
 
     def test_luci_menu_and_acl_expose_only_nxboot_contract(self) -> None:
         menu = json.loads(MENU_JSON.read_text(encoding="utf-8"))
@@ -3427,7 +3316,15 @@ class BootServiceAndGuardContractTests(unittest.TestCase):
     def test_boot_compat_does_not_own_health_marker_or_reboot(self) -> None:
         import re
 
-        sources = [HELPER, RPC_UC, AUTO_UC, RPCD, SERVICE_FILE]
+        sources = [
+            HELPER,
+            RPC_UC,
+            AUTO_UC,
+            AUTO_DELAY_UC,
+            BOOT_TEMPORARY_UC,
+            RPCD,
+            SERVICE_FILE,
+        ]
         for source in sources:
             text = source.read_text(encoding="utf-8")
             code = "\n".join(
@@ -3451,7 +3348,7 @@ class StageIntegrationTests(unittest.TestCase):
     EXPECTED_FILES = {
         "usr/libexec/nx-boot-compat/nx-next-boot": 0o755,
         "usr/libexec/nx-boot-compat/nxboot.uc": 0o644,
-        "usr/libexec/nx-boot-compat/boot-default.uc": 0o644,
+        "etc/init.d/e5-boot-ok": 0o755,
         "usr/libexec/rpcd/nxboot": 0o755,
         "usr/share/luci/menu.d/luci-app-nxboot.json": 0o644,
         "usr/share/rpcd/acl.d/luci-app-nxboot.json": 0o644,
@@ -3479,11 +3376,6 @@ class StageIntegrationTests(unittest.TestCase):
 
     def test_stage_enables_safe_boot_integration(self) -> None:
         module = runpy.run_path(str(STAGE_PATH))
-        # stage.py is outside this task's write boundary. Exercise the real
-        # staging function with the current normalized hashes so its file,
-        # mode, directory and symlink logic is still verified here.
-        module["stage_boot_compat"].__globals__["BOOT_COMPAT_FILES"] = (
-            self.current_manifest(module))
         with tempfile.TemporaryDirectory(prefix="nx-boot-stage-") as tmp:
             root = Path(tmp)
             (root / "etc/e5").mkdir(parents=True)
@@ -3492,30 +3384,43 @@ class StageIntegrationTests(unittest.TestCase):
             result = module["stage_boot_compat"](root)
             self.assertEqual(result["status"], "integrated")
             self.assertTrue(result["enabled"])
-            self.assertEqual(
-                result["service_mode"], "auto_default_and_rearm")
+            self.assertEqual(result["service_mode"], "auto_default")
             self.assertEqual(result["misc_source"], "/run/e5linux/misc-dev")
             self.assertNotIn("misc_fallback", result)
-            link = root / "etc/rc.d/S99nx-boot-default"
+            link = root / "etc/rc.d/S99e5-boot-ok"
             self.assertTrue(link.is_symlink())
             self.assertEqual(
                 Path(os.readlink(link)).as_posix(),
-                "../init.d/nx-boot-default",
+                "../init.d/e5-boot-ok",
             )
-            service = (root / "etc/init.d/nx-boot-default").read_text(
+            service = (root / "etc/init.d/e5-boot-ok").read_text(
                 encoding="utf-8")
             self.assertIn("/usr/lib/e5/storage.sh", service)
             self.assertIn("e5_storage_part misc", service)
             self.assertNotIn("/run/mu300/misc-dev", service)
             self.assertIn('export NX_BOOT_MISC="$target"', service)
-            self.assertIn("status --json", service)
-            self.assertIn("/usr/libexec/nx-boot-compat/boot-default.uc", service)
-            self.assertNotIn("/usr/libexec/nx-boot-compat/nx-next-boot --rearm",
-                             service)
+            self.assertIn("/opt/e5/e5-next-boot status --json", service)
+            self.assertIn(
+                "/usr/bin/ucode /usr/libexec/unisoc-boot-default "
+                "/opt/e5/e5-next-boot /etc/e5linux/default-boot",
+                service,
+            )
+            self.assertIn(
+                "[ -r /usr/share/ucode/unisoc/boot-default.uc ]", service
+            )
+            self.assertNotIn("boot-default.uc", service.replace(
+                "/usr/share/ucode/unisoc/boot-default.uc", ""))
             self.assertIn("procd_open_instance auto-default", service)
             self.assertNotIn("--auto-default", service)
+            self.assertNotIn("--rearm", service)
             self.assertNotIn("successful=1", service)
             self.assertNotIn("reboot", service)
+            self.assertFalse(os.path.lexists(
+                root / "etc/rc.d/S99nx-boot-default"))
+            self.assertFalse(os.path.lexists(
+                root / "etc/init.d/nx-boot-default"))
+            self.assertFalse(os.path.lexists(
+                root / "usr/libexec/nx-boot-compat/boot-default.uc"))
             self.assertTrue(
                 (root / "usr/share/luci/menu.d/luci-app-nxboot.json").is_file())
             self.assertTrue(
@@ -3523,23 +3428,151 @@ class StageIntegrationTests(unittest.TestCase):
             self.assertTrue(
                 (root / "www/luci-static/resources/view/nxboot/switch.js").is_file())
 
-    def test_stage_generated_service_matches_boot_compat_source(self) -> None:
+    def test_retired_private_boot_sources_are_absent(self) -> None:
         module = runpy.run_path(str(STAGE_PATH))
-        generated = module["BOOT_DEFAULT_SERVICE"].replace("\r\n", "\n")
+        self.assertNotIn("BOOT_DEFAULT_SERVICE", module)
+        self.assertFalse((HERE / "root/etc/init.d/nx-boot-default").exists())
+        self.assertFalse(
+            (HERE / "root/usr/libexec/nx-boot-compat/boot-default.uc").exists()
+        )
+        self.assertFalse((HERE / "ucode_boot_default_harness.cjs").exists())
         source = SERVICE_FILE.read_text(encoding="utf-8").replace("\r\n", "\n")
-        self.assertEqual(source, generated)
         self.assertNotIn("--rearm", source)
         self.assertNotIn("/run/stay", source)
         self.assertNotIn(".trial-guard", source)
 
+    def test_stage_boot_compat_cleans_only_known_legacy_artifacts(self) -> None:
+        module = runpy.run_path(str(STAGE_PATH))
+        source_base = "devices/nx302j/boot-compat/root/"
+        old_service = subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(E5_ROOT),
+                "show",
+                "7236fd1:" + source_base + "etc/init.d/nx-boot-default",
+            ]
+        ).replace(b"\r\n", b"\n")
+        old_default = subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(E5_ROOT),
+                "show",
+                "0243b72:"
+                + source_base
+                + "usr/libexec/nx-boot-compat/boot-default.uc",
+            ]
+        ).replace(b"\r\n", b"\n")
+        with tempfile.TemporaryDirectory(prefix="nx-boot-legacy-") as tmp:
+            root = Path(tmp)
+            (root / "etc/e5").mkdir(parents=True)
+            (root / "etc/e5/device-profile").write_text(
+                "nx302j\n", encoding="ascii")
+            old_service_path = root / "etc/init.d/nx-boot-default"
+            old_service_path.parent.mkdir(parents=True, exist_ok=True)
+            old_service_path.write_bytes(old_service)
+            old_default_path = (
+                root / "usr/libexec/nx-boot-compat/boot-default.uc"
+            )
+            old_default_path.parent.mkdir(parents=True, exist_ok=True)
+            old_default_path.write_bytes(old_default)
+            old_link = root / "etc/rc.d/S99nx-boot-default"
+            old_link.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink("../init.d/nx-boot-default", old_link)
+
+            result = module["stage_boot_compat"](root)
+            self.assertEqual(
+                set(result["legacy_removed"]),
+                {
+                    "etc/init.d/nx-boot-default",
+                    "usr/libexec/nx-boot-compat/boot-default.uc",
+                    "etc/rc.d/S99nx-boot-default",
+                },
+            )
+            self.assertFalse(os.path.lexists(old_service_path))
+            self.assertFalse(os.path.lexists(old_default_path))
+            self.assertFalse(os.path.lexists(old_link))
+            self.assertTrue((root / "etc/init.d/e5-boot-ok").is_file())
+            self.assertTrue(
+                (root / "etc/rc.d/S99e5-boot-ok").is_symlink()
+            )
+            second = module["stage_boot_compat"](root)
+            self.assertEqual(second["changed"], [])
+
+    def test_stage_boot_compat_rejects_unknown_legacy_occupancy(self) -> None:
+        module = runpy.run_path(str(STAGE_PATH))
+        for relative in (
+            "etc/init.d/nx-boot-default",
+            "usr/libexec/nx-boot-compat/boot-default.uc",
+        ):
+            with self.subTest(relative=relative):
+                with tempfile.TemporaryDirectory(
+                    prefix="nx-boot-legacy-unknown-"
+                ) as tmp:
+                    root = Path(tmp)
+                    (root / "etc/e5").mkdir(parents=True)
+                    (root / "etc/e5/device-profile").write_text(
+                        "nx302j\n", encoding="ascii")
+                    target = root / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(b"site-specific-modified\n")
+                    with self.assertRaisesRegex(
+                        ValueError,
+                        "Unexpected NX302J legacy boot compatibility content",
+                    ):
+                        module["stage_boot_compat"](root)
+                    self.assertEqual(
+                        target.read_bytes(), b"site-specific-modified\n"
+                    )
+                    self.assertFalse(
+                        (root / "etc/init.d/e5-boot-ok").exists()
+                    )
+                    self.assertFalse(
+                        (root / "etc/rc.d/S99e5-boot-ok").is_symlink()
+                    )
+
+        with tempfile.TemporaryDirectory(
+            prefix="nx-boot-legacy-occupied-link-"
+        ) as tmp:
+            root = Path(tmp)
+            (root / "etc/e5").mkdir(parents=True)
+            (root / "etc/e5/device-profile").write_text(
+                "nx302j\n", encoding="ascii")
+            occupied = root / "etc/rc.d/S99nx-boot-default"
+            occupied.parent.mkdir(parents=True, exist_ok=True)
+            occupied.write_bytes(b"not-a-link\n")
+            with self.assertRaisesRegex(
+                ValueError, "legacy boot service link occupied"
+            ):
+                module["stage_boot_compat"](root)
+            self.assertEqual(occupied.read_bytes(), b"not-a-link\n")
+            self.assertFalse((root / "etc/init.d/e5-boot-ok").exists())
+
+    def test_stage_boot_compat_rejects_duplicate_auto_default_links(self) -> None:
+        module = runpy.run_path(str(STAGE_PATH))
+        with tempfile.TemporaryDirectory(prefix="nx-boot-duplicate-") as tmp:
+            root = Path(tmp)
+            (root / "etc/e5").mkdir(parents=True)
+            (root / "etc/e5/device-profile").write_text(
+                "nx302j\n", encoding="ascii")
+            duplicate = root / "etc/rc.d/S98e5-boot-ok"
+            duplicate.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink("../init.d/e5-boot-ok", duplicate)
+            with self.assertRaisesRegex(
+                ValueError, "Duplicate NX302J auto-default service"
+            ):
+                module["stage_boot_compat"](root)
+            self.assertTrue(duplicate.is_symlink())
+            self.assertFalse((root / "etc/init.d/e5-boot-ok").exists())
+
     def test_boot_service_fails_closed_without_storage_resolver(self) -> None:
         if SHELL is None:
             self.skipTest("requires a POSIX shell")
-        module = runpy.run_path(str(STAGE_PATH))
         with tempfile.TemporaryDirectory(prefix="nx-boot-service-") as tmp:
             root = Path(tmp)
             runtime = root / "run/e5linux"
-            service = module["BOOT_DEFAULT_SERVICE"]
+            service = SERVICE_FILE.read_text(encoding="utf-8")
             service = service.replace(
                 "/usr/lib/e5/storage.sh", shell_path(root / "missing-storage.sh"))
             service = service.replace(

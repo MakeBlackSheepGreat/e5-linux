@@ -47,8 +47,10 @@ NV_COMPAT_ROOT = NX_ROOT / "nv-compat"
 
 PROFILE = "nx302j"
 PROFILE_MARKER = "etc/e5/device-profile"
-RC_LINK = "etc/rc.d/S99nx-boot-default"
-RC_TARGET = "../init.d/nx-boot-default"
+RC_LINK = "etc/rc.d/S99e5-boot-ok"
+RC_TARGET = "../init.d/e5-boot-ok"
+LEGACY_RC_LINK = "etc/rc.d/S99nx-boot-default"
+LEGACY_RC_TARGET = "../init.d/nx-boot-default"
 MAX_FILE_BYTES = 256 * 1024
 
 
@@ -71,12 +73,12 @@ BOOT_FILES: dict[str, tuple[str, int]] = {
         0o755,
     ),
     "usr/libexec/nx-boot-compat/nxboot.uc": (
-        "a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a",
+        "0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127",
         0o644,
     ),
-    "usr/libexec/nx-boot-compat/boot-default.uc": (
-        "03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5",
-        0o644,
+    "etc/init.d/e5-boot-ok": (
+        "f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f",
+        0o755,
     ),
     "usr/libexec/rpcd/nxboot": (
         "c2990eef2c28449d404cba056bd0a489866d1a5f3ec9e59124a302f491007432",
@@ -94,10 +96,18 @@ BOOT_FILES: dict[str, tuple[str, int]] = {
         "7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353",
         0o644,
     ),
-    "etc/init.d/nx-boot-default": (
+}
+
+LEGACY_BOOT_FILES: dict[str, frozenset[str]] = {
+    "etc/init.d/nx-boot-default": frozenset({
         "92a10b9d0f7aa811489ac8bac5ed1b64c06ad286059e71835c8e3a0194d3cb12",
-        0o755,
-    ),
+        "635a43f4913e333ea36e409ef9570a193c2ef7fd5cfb00405bb6268805a0eef8",
+        "8b99a5e604db9cb35ba65bd51e49b5cd85de927cdc16c73fe3a90abe920da25d",
+    }),
+    "usr/libexec/nx-boot-compat/boot-default.uc": frozenset({
+        "03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5",
+        "d658f475a33b73f040322a0e8add293670ad566c5ec9ce1ea4fed129d7f2f33a",
+    }),
 }
 
 # Board-required read-only NV adapter reused from nv-compat after hash validation.
@@ -176,7 +186,6 @@ TARGETS = {
 # Values are checked in both raw and LF-normalised form.  Unknown content is
 # rejected rather than overwritten.
 ALLOWED_EXISTING: dict[str, set[str]] = {
-    "etc/init.d/nx-boot-default": set(),
     RC_LINK: set(),
 }
 for _target in BOOT_FILES:
@@ -474,6 +483,83 @@ def _validate_existing(root: Path, outputs: dict[str, tuple[bytes, int]], symlin
             raise StageError("Symlink path is occupied by a non-link at " + link_name)
 
 
+def _duplicate_boot_service(root: Path) -> str | None:
+    rc_dir = _check_components(root, "etc/rc.d", output=False)
+    if not os.path.lexists(rc_dir):
+        return None
+    if rc_dir.is_symlink() or not rc_dir.is_dir():
+        raise StageError("NX302J boot service directory is unsafe: etc/rc.d")
+    with os.scandir(rc_dir) as entries:
+        for entry in sorted(entries, key=lambda item: item.name):
+            suffix = "e5-boot-ok"
+            if entry.name.startswith("S") and entry.name.endswith(suffix):
+                digits = entry.name[1:-len(suffix)]
+                if digits.isdigit() and entry.name != "S99e5-boot-ok":
+                    return "etc/rc.d/" + entry.name
+    return None
+
+
+def _legacy_boot_cleanup_plan(root: Path) -> tuple[list[str], bool]:
+    files_to_remove: list[str] = []
+    for target, allowed in LEGACY_BOOT_FILES.items():
+        path = _check_components(root, target, output=False)
+        if not os.path.lexists(path):
+            continue
+        current = os.lstat(path)
+        if not stat.S_ISREG(current.st_mode):
+            raise StageError("Unsafe legacy boot file at " + target)
+        data = path.read_bytes()
+        if _sha256(data) not in allowed and _sha256(_lf(data)) not in allowed:
+            raise StageError(
+                "Unknown existing legacy boot file at "
+                + target
+                + "; refusing to remove (sha256 "
+                + _sha256(data)
+                + ")"
+            )
+        files_to_remove.append(target)
+
+    link = _check_components(
+        root, LEGACY_RC_LINK, output=False, allow_final_link=True
+    )
+    remove_link = False
+    if os.path.lexists(link):
+        if not link.is_symlink():
+            raise StageError(
+                "Legacy boot link path is occupied by a non-link at "
+                + LEGACY_RC_LINK
+            )
+        current = link.readlink()
+        if (current != Path(LEGACY_RC_TARGET)
+                and current.as_posix() != LEGACY_RC_TARGET):
+            raise StageError(
+                "Unexpected legacy boot symlink target at " + LEGACY_RC_LINK
+            )
+        remove_link = True
+
+    duplicate = _duplicate_boot_service(root)
+    if duplicate is not None:
+        raise StageError("Duplicate auto-default service link at " + duplicate)
+    return files_to_remove, remove_link
+
+
+def _legacy_boot_issues(root: Path) -> list[str]:
+    issues: list[str] = []
+    for target in (*LEGACY_BOOT_FILES, LEGACY_RC_LINK):
+        if os.path.lexists(root.joinpath(*target.split("/"))):
+            issues.append("legacy:" + target)
+    rc_dir = root / "etc/rc.d"
+    if rc_dir.is_dir() and not rc_dir.is_symlink():
+        with os.scandir(rc_dir) as entries:
+            for entry in sorted(entries, key=lambda item: item.name):
+                suffix = "e5-boot-ok"
+                if entry.name.startswith("S") and entry.name.endswith(suffix):
+                    digits = entry.name[1:-len(suffix)]
+                    if digits.isdigit() and entry.name != "S99e5-boot-ok":
+                        issues.append("duplicate:etc/rc.d/" + entry.name)
+    return issues
+
+
 def _ensure_parent(root: Path, name: str) -> Path:
     relative = _relative(name)
     current = root
@@ -519,6 +605,7 @@ def stage(root: Path | str) -> dict:
     resolved = _check_root(Path(root))
     outputs, symlinks = build_outputs()
     _validate_existing(resolved, outputs, symlinks)
+    legacy_files, legacy_link = _legacy_boot_cleanup_plan(resolved)
     changed: list[str] = []
     for target in sorted(outputs):
         data, mode = outputs[target]
@@ -532,6 +619,12 @@ def stage(root: Path | str) -> dict:
             link.parent.mkdir(parents=True, exist_ok=True)
             link.symlink_to(link_target)
             changed.append(link_name)
+    for target in legacy_files:
+        resolved.joinpath(*target.split("/")).unlink()
+        changed.append(target)
+    if legacy_link:
+        resolved.joinpath(*LEGACY_RC_LINK.split("/")).unlink()
+        changed.append(LEGACY_RC_LINK)
     return {
         "root": str(resolved),
         "files": len(outputs),
@@ -575,6 +668,7 @@ def check(root: Path | str) -> dict:
             current = link.readlink()
             if current != Path(link_target) and current.as_posix() != link_target:
                 issues.append("link-target:" + link_name)
+    issues.extend(_legacy_boot_issues(resolved))
     return {
         "root": str(resolved),
         "files": len(outputs),
@@ -696,7 +790,7 @@ def main(argv: list[str] | None = None) -> int:
 # Filled from the pinned outputs and enforced at build time.
 FORWARD_OUTPUT_SHA256 = "c17d47afc1e3dadc175d6e546ffe6f9f8807bceb7d4da40200adb3d9dc7ff2e9"
 NV_VIEW_SHA256 = "7145ce3efcd6749a016acfe233f0d2e841b16cd2016a4d39df3872564d4d67d4"
-EXPECTED_FILE_COUNT = 19
+EXPECTED_FILE_COUNT = 18
 
 # The 15 view/mu300 files present on the read-only device baseline.
 PRESERVED_NX_PAGES = (

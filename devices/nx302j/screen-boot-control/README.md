@@ -9,14 +9,14 @@
 | 默认启动系统 | `choice` | `{"id":"default_boot","value":"android"}` | `android-switch` |
 | 单次启动 Android | `action` | `{"id":"android_once"}` | `android-once` |
 
-所有设备状态变更继续由 `boot-compat/root/usr/libexec/nx-boot-compat/nx-next-boot` 完成。适配器只执行 `status --json` 与表中三个固定命令，不直接访问 `misc`，不选择启动槽，不调用关机、重启或 fastboot。Linux 固定为 A 槽，Android 固定为 B 槽，Linux A 的 `successful` 始终为 `false`。
+所有设备状态变更继续由 `boot-compat/root/usr/libexec/nx-boot-compat/nx-next-boot` 实现，适配器默认通过规范命令入口 `/opt/e5/e5-next-boot` 调用它。适配器只执行 `status --json` 与表中三个固定命令，不直接访问 `misc`，不选择启动槽，不调用关机、重启或 fastboot。Linux 固定为 A 槽，Android 固定为 B 槽，Linux A 的 `successful` 始终为 `false`。
 
 ## 读取合同
 
 `ScreenBootControl.read_view()` 调用：
 
 ```sh
-/usr/libexec/nx-boot-compat/nx-next-boot status --json
+/opt/e5/e5-next-boot status --json
 ```
 
 读取结果通过完整安全合同校验后，返回两个信息屏项：
@@ -118,7 +118,7 @@ $env:PYTHONDONTWRITEBYTECODE='1'
 python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/screen-boot-control -p "test_*.py" -v
 ```
 
-测试使用脚本化 runner，不执行设备命令。覆盖固定命令映射、额外字段拒绝、前置门控、写后回读、回读不一致、helper 非零退出、超时、非 JSON、缺字段、异常控制块、消费态、重复请求、恢复和单次 Android 的交接限制。
+测试使用脚本化 runner，不执行设备命令。覆盖规范默认 helper 入口、固定命令映射、额外字段拒绝、前置门控、写后回读、回读不一致、helper 非零退出、超时、非 JSON、缺字段、异常控制块、消费态、重复请求、恢复和单次 Android 的交接限制。
 
 ## 集成点
 

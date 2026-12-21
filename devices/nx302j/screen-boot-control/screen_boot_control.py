@@ -20,7 +20,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 HELPER_SCHEMA = "nx302j-boot-helper-v1"
 PROFILE = "nx302j"
-DEFAULT_HELPER = Path("/usr/libexec/nx-boot-compat/nx-next-boot")
+DEFAULT_HELPER = Path("/opt/e5/e5-next-boot")
 
 LINUX_HEX = "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
 LINUX_CONSUMED_HEX = "5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a"

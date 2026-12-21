@@ -10,8 +10,9 @@ Android B 保持原状。源码已收口到 `e5-linux@e12e6b0` 的公共实现�
 
 - 原厂 MyOS13.0.21_NX302J_UNI，UMS9620，UFS 4096。Android 保留 B 槽，OpenWrt 从
   `/dev/sda77` 的 `/` 运行。当前启动未出现 IRQ 54 unbalanced enable、hard lockup
-  或 NETDEV WATCHDOG；Linux A 仍不写成功位，由 `nx-boot-ready` 在屏幕健康或 SSH
-  管理通道成立后取消旧 c13 定时器并有界重新武装。
+  或 NETDEV WATCHDOG；Linux A 仍不写成功位。S99 `e5-boot-ok` 只启动 e12e6b0 上游
+  一次性 auto-default 实例，不在健康前重新武装；`nx-boot-ready` 在屏幕健康或 SSH
+  管理通道成立后才写入 `/run/stay`、取消旧 c13 定时器并有界重新武装。
 - 6.18 已实测 ModemManager 接管模组，5G NR 蜂窝 IPv4/IPv6 与 DNS 可用；SC27xx FGU
   与 BQ256xx 充电节点、70/80 限充和 RPC 回读可用；标准 UCI/wpad 热点默认
   `Xiaoniu-OpenWrt`、5 GHz 信道 149、VHT80；`e5-sms` 收件箱可读；Panfrost、

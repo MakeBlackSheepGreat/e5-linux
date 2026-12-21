@@ -470,6 +470,9 @@ class ScreenBootRestoreTests(unittest.TestCase):
 
 
 class ScreenBootStaticContractTests(unittest.TestCase):
+    def test_default_helper_uses_canonical_command_entry(self):
+        self.assertEqual(sbc.DEFAULT_HELPER, Path("/opt/e5/e5-next-boot"))
+
     def test_machine_contract_matches_fixture(self):
         self.assertEqual(sbc.machine_contract(), fixture("contract.json"))
 

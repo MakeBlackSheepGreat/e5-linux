@@ -70,13 +70,19 @@ UPSTREAM_E5_FILES = (
 BOOT_COMPAT_FILES = {
     'usr/libexec/nx-boot-compat/nx-next-boot': 0o755,
     'usr/libexec/nx-boot-compat/nxboot.uc': 0o644,
-    'usr/libexec/nx-boot-compat/boot-default.uc': 0o644,
+    'etc/init.d/e5-boot-ok': 0o755,
     'usr/libexec/rpcd/nxboot': 0o755,
     'usr/share/luci/menu.d/luci-app-nxboot.json': 0o644,
     'usr/share/rpcd/acl.d/luci-app-nxboot.json': 0o644,
     'www/luci-static/resources/view/nxboot/switch.js': 0o644,
-    'etc/init.d/nx-boot-default': 0o755,
 }
+BOOT_OK_RC_LINK = 'etc/rc.d/S99e5-boot-ok'
+BOOT_OK_RC_TARGET = '../init.d/e5-boot-ok'
+LEGACY_BOOT_PATHS = (
+    'etc/rc.d/S99nx-boot-default',
+    'etc/init.d/nx-boot-default',
+    'usr/libexec/nx-boot-compat/boot-default.uc',
+)
 
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
@@ -1202,6 +1208,10 @@ def _verify_root(root, package=None):
 
 def _verify_boot_compat_increment(root):
     """Verify a fully staged boot-control increment without installing it."""
+    for relative in LEGACY_BOOT_PATHS:
+        if os.path.lexists(root.joinpath(*relative.split('/'))):
+            raise ValueError('Legacy NX302J boot compatibility artifact remains: /'
+                             + relative)
     present = [relative for relative in BOOT_COMPAT_FILES
                if os.path.lexists(root.joinpath(*relative.split('/')))]
     if not present:
@@ -1218,11 +1228,31 @@ def _verify_boot_compat_increment(root):
         if os.name != 'nt' and stat.S_IMODE(current.st_mode) != expected_mode:
             raise ValueError('NX302J boot compatibility mode mismatch: /'
                              + relative)
-    service_link = root / 'etc/rc.d/S99nx-boot-default'
+    rc_dir = root / 'etc/rc.d'
+    if rc_dir.exists():
+        if os.path.islink(rc_dir) or not rc_dir.is_dir():
+            raise ValueError('Unsafe NX302J boot service directory')
+        with os.scandir(rc_dir) as entries:
+            for entry in entries:
+                if (re.fullmatch(r'S[0-9]+e5-boot-ok', entry.name)
+                        and entry.name != 'S99e5-boot-ok'):
+                    raise ValueError('Duplicate NX302J auto-default service: /'
+                                     + 'etc/rc.d/' + entry.name)
+    service_link = root.joinpath(*BOOT_OK_RC_LINK.split('/'))
+    enabled = False
+    if os.path.lexists(service_link):
+        if not os.path.islink(service_link):
+            raise ValueError('NX302J boot service link is not a symlink: /'
+                             + BOOT_OK_RC_LINK)
+        actual = os.readlink(service_link).replace('\\', '/')
+        if actual != BOOT_OK_RC_TARGET:
+            raise ValueError('Unexpected NX302J boot service link target: '
+                             + actual)
+        enabled = True
     return {
         'status': 'verified',
-        'enabled': service_link.exists() or service_link.is_symlink(),
-        'service_mode': 'auto_default_and_rearm',
+        'enabled': enabled,
+        'service_mode': 'auto_default',
     }
 
 

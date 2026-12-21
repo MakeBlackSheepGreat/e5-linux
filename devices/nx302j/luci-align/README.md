@@ -13,15 +13,14 @@
 
 ## 生成文件清单
 
-常规文件 19 个，符号链接 1 个，共 20 个归档条目。
+常规文件 18 个，符号链接 1 个，共 19 个归档条目。
 
 | 目标路径 | 模式 | 上游/来源哈希 | 输出 SHA-256 | 权限边界 |
 |---|---:|---|---|---|
-| `usr/libexec/nx-boot-compat/nx-next-boot` | 0755 | `boot-compat/root`，LF `851890c5...` | `851890c5abf6d30349075287aa24619b6a3aa8954c61c37f955d5260001ef3f5` | 保留 NX 有界启动 helper |
-| `usr/libexec/nx-boot-compat/nxboot.uc` | 0644 | `boot-compat/root`，LF `a7aacbc9...` | `a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a` | rpcd 仅 `status`/`act` |
-| `usr/libexec/nx-boot-compat/boot-default.uc` | 0644 | `boot-compat/root`，LF `d658f475...` | `d658f475a33b73f040322a0e8add293670ad566c5ec9ce1ea4fed129d7f2f33a` | 一次性默认值与重新武装，无 Linux 成功位 |
-| `etc/init.d/nx-boot-default` | 0755 | 当前 `boot-compat/root`，LF `8b99a5e6...` | `8b99a5e604db9cb35ba65bd51e49b5cd85de927cdc16c73fe3a90abe920da25d` | S99 启动一次性 helper |
-| `etc/rc.d/S99nx-boot-default` | 0777 链接 | `../init.d/nx-boot-default` | 符号链接 | 仅启动服务链接 |
+| `usr/libexec/nx-boot-compat/nx-next-boot` | 0755 | `boot-compat/root`，LF `cb53eb10...` | `cb53eb10cfe3191fda5d5c486847a2797c2e9e22ee7d5ec2c189ba2a98107e67` | 保留 NX 有界启动 helper |
+| `usr/libexec/nx-boot-compat/nxboot.uc` | 0644 | `boot-compat/root`，LF `0064eb43...` | `0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127` | rpcd 仅 `status`/`act`，默认走规范入口 |
+| `etc/init.d/e5-boot-ok` | 0755 | `boot-compat/root`，LF `f02ea34d...` | `f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f` | S99 仅启动上游一次性 auto-default，不提前 `--rearm` |
+| `etc/rc.d/S99e5-boot-ok` | 0777 链接 | `../init.d/e5-boot-ok` | 符号链接 | 唯一 auto-default 服务链接 |
 | `usr/libexec/rpcd/nxboot` | 0755 | `boot-compat/root`，LF `c2990eef...` | `c2990eef2c28449d404cba056bd0a489866d1a5f3ec9e59124a302f491007432` | 启动 RPC 入口 |
 | `usr/share/luci/menu.d/luci-app-nxboot.json` | 0644 | `boot-compat/root`，LF `28b588e4...` | `28b588e412498080816a6bb278cb792fe74798396626ffe7a7228697e653956e` | `admin/system/nxboot` |
 | `usr/share/rpcd/acl.d/luci-app-nxboot.json` | 0644 | `boot-compat/root`，LF `e6426a1a...` | `e6426a1abaf1e94b1d82fd4a106c1abd95247161168b895c7ec7fdd4693040a5` | 读 `nxboot.status`，写 `nxboot.act` |
@@ -99,7 +98,7 @@ python -B -X utf8 e5-linux/devices/nx302j/luci-align/stage.py --root D:\offline-
 python -B -X utf8 e5-linux/devices/nx302j/luci-align/stage.py --root D:\offline-root --check
 ```
 
-`--archive` 当前构建结果：19 个常规文件，1 个符号链接，20 个条目，gzip 头 mtime=0，tar 成员按路径排序且 mtime/uid/gid 全为 0，归档 SHA-256 为 `7a74af2aee86788f32561ab2fe94dd84dfa97ef9813b84b90082ea98c79dfd3d`。重复构建字节一致。
+`--archive` 当前构建结果：18 个常规文件，1 个符号链接，19 个条目，gzip 头 mtime=0，tar 成员按路径排序且 mtime/uid/gid 全为 0，归档 SHA-256 为 `f4082e779f482e2039aa2b61b62d0f9460bd45d96b46b83c20e0381d65ced9ef`。重复构建字节一致。
 
 ## 离线测试结果
 
@@ -109,14 +108,14 @@ python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/luci-align -p 
 
 环境为 Windows PowerShell、Python 3.11.4、Node v24.11.1。测试覆盖：
 
-- 固定提交和 Git blob 哈希、19 个输出路径与模式、CPU/NV/启动 ACL 最小权限。
+- 固定提交和 Git blob 哈希、18 个输出路径与模式、CPU/NV/启动 ACL 最小权限。
 - `battery.js`/`ttl.js` 不写回，音频、蓝牙、NX 扩展、`common.js`、`luci-app-mu300` ACL 和其他页面不被触碰。
 - NV 只读页只声明 `e5-nv.status`，无备份、同步、下载或设备接口；危险上游 ACL/helper 被安全版本替换。
-- 启动服务、S99 链接、Android B 页面和“不设置 Linux 成功位”合同。
-- 未知现有内容原子拒绝、已知上游旧内容升级、幂等、篡改检测、路径与符号链接拒绝。
+- 启动服务、S99e5-boot-ok 链接、Android B 页面和“不设置 Linux 成功位”合同；`e5-boot-ok` 只调用上游一次性 auto-default，不提前 `--rearm`。
+- 旧私有 auto-default 文件和旧 S99 链接只在精确路径、已知内容与精确目标下清理；未知旧占用、重复 auto-default 服务、未知现有内容均在写入前拒绝。
 - 归档可重复、gzip/tar 元数据固定、两次 CLI 输出相同，以及 4 个 staged JS 的 `node --check`。
 
-实测结果：**24 tests passed, OK**。`node --check` 通过 4 个文件：`cpu.js`、`forward.js`、`nv.js`、`nxboot/switch.js`。
+实测结果：**27 tests passed, OK**。`node --check` 通过 4 个文件：`cpu.js`、`forward.js`、`nv.js`、`nxboot/switch.js`。
 
 ## 未解决项与验收边界
 

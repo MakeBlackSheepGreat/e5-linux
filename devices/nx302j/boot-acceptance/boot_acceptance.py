@@ -77,11 +77,23 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     ),
     "/usr/libexec/nx-boot-compat/nxboot.uc": (
         "sha256",
-        "a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a",
+        "0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127",
     ),
-    "/usr/libexec/nx-boot-compat/boot-default.uc": (
+    "/usr/libexec/unisoc-boot-default": (
         "sha256",
-        "03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5",
+        "91cf875b5cd7f7cffb9a2e67b839bd6f0e9407fc0cfed8248328f947c63e03e8",
+    ),
+    "/usr/share/ucode/unisoc/boot-default.uc": (
+        "sha256",
+        "f35469b18bd9e60c05c3c66018177fca66b86f4d956903f8932c86b70461b339",
+    ),
+    "/usr/libexec/unisoc-modem/boot-temporary.uc": (
+        "sha256",
+        "2a186dc683a0e164573c2590546062de60b901ac4044ff35166637eb9a16a6b0",
+    ),
+    "/etc/init.d/e5-boot-ok": (
+        "sha256",
+        "f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f",
     ),
     "/usr/libexec/rpcd/nxboot": (
         "sha256",
@@ -99,11 +111,7 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
         "sha256",
         "7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353",
     ),
-    "/etc/init.d/nx-boot-default": (
-        "sha256",
-        "635a43f4913e333ea36e409ef9570a193c2ef7fd5cfb00405bb6268805a0eef8",
-    ),
-    "/etc/rc.d/S99nx-boot-default": ("link", "../init.d/nx-boot-default"),
+    "/etc/rc.d/S99e5-boot-ok": ("link", "../init.d/e5-boot-ok"),
 }
 
 RESCUE_EXPECTED = {
@@ -261,13 +269,15 @@ say boot_files
 for p in \
   /usr/libexec/nx-boot-compat/nx-next-boot \
   /usr/libexec/nx-boot-compat/nxboot.uc \
-  /usr/libexec/nx-boot-compat/boot-default.uc \
+  /usr/libexec/unisoc-boot-default \
+  /usr/share/ucode/unisoc/boot-default.uc \
+  /usr/libexec/unisoc-modem/boot-temporary.uc \
   /usr/libexec/rpcd/nxboot \
   /usr/share/luci/menu.d/luci-app-nxboot.json \
   /usr/share/rpcd/acl.d/luci-app-nxboot.json \
   /www/luci-static/resources/view/nxboot/switch.js \
-  /etc/init.d/nx-boot-default \
-  /etc/rc.d/S99nx-boot-default; do
+  /etc/init.d/e5-boot-ok \
+  /etc/rc.d/S99e5-boot-ok; do
   if [ -L "$p" ]; then
     printf 'LINK %s -> %s\n' "$p" "$(readlink "$p" 2>/dev/null)"
   elif [ -e "$p" ]; then
@@ -355,7 +365,7 @@ for p in /proc/[0-9]*; do
   [ "$pid" = "$$" ] && continue
   c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)
   case "$c" in
-    *.trial-guard/busybox*|*boot-default.uc*|*.trial-guard/run*)
+    *.trial-guard/busybox*|*unisoc-boot-default*|*.trial-guard/run*)
       printf '%s %s\n' "$pid" "$c"
       ;;
   esac

@@ -728,6 +728,12 @@ class StagingTests(unittest.TestCase):
             'www/luci-static/resources/view/nxboot/switch.js',
         }
         self.assertTrue(ui_files.issubset(stage_runtime.BOOT_COMPAT_FILES))
+        self.assertIn('etc/init.d/e5-boot-ok', stage_runtime.BOOT_COMPAT_FILES)
+        for retired in (
+            'etc/init.d/nx-boot-default',
+            'usr/libexec/nx-boot-compat/boot-default.uc',
+        ):
+            self.assertNotIn(retired, stage_runtime.BOOT_COMPAT_FILES)
         for relative, mode in stage_runtime.BOOT_COMPAT_FILES.items():
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -737,7 +743,34 @@ class StagingTests(unittest.TestCase):
         result = stage_runtime._verify_boot_compat_increment(root)
         self.assertEqual(result['status'], 'verified')
         self.assertFalse(result['enabled'])
-        self.assertEqual(result['service_mode'], 'auto_default_and_rearm')
+        self.assertEqual(result['service_mode'], 'auto_default')
+
+        if SYMLINKS_SUPPORTED:
+            rc_dir = root / 'etc/rc.d'
+            rc_dir.mkdir(parents=True, exist_ok=True)
+            service_link = rc_dir / 'S99e5-boot-ok'
+            os.symlink('../init.d/e5-boot-ok', service_link)
+            linked = stage_runtime._verify_boot_compat_increment(root)
+            self.assertTrue(linked['enabled'])
+
+            duplicate = rc_dir / 'S98e5-boot-ok'
+            os.symlink('../init.d/e5-boot-ok', duplicate)
+            with self.assertRaisesRegex(ValueError, 'Duplicate'):
+                stage_runtime._verify_boot_compat_increment(root)
+            duplicate.unlink()
+
+            service_link.unlink()
+            os.symlink('../init.d/other', service_link)
+            with self.assertRaisesRegex(ValueError, 'service link target'):
+                stage_runtime._verify_boot_compat_increment(root)
+            service_link.unlink()
+            os.symlink('../init.d/e5-boot-ok', service_link)
+
+        legacy = root / 'etc/init.d/nx-boot-default'
+        legacy.write_bytes(b'legacy\n')
+        with self.assertRaisesRegex(ValueError, 'Legacy NX302J boot'):
+            stage_runtime._verify_boot_compat_increment(root)
+        legacy.unlink()
 
         (root / 'usr/libexec/rpcd/nxboot').unlink()
         with self.assertRaisesRegex(ValueError, 'Incomplete'):

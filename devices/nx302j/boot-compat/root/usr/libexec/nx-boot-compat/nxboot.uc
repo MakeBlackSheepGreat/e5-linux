@@ -7,7 +7,7 @@
 
 import * as fs from 'fs';
 
-const helper = getenv('NX_BOOT_HELPER') || '/usr/libexec/nx-boot-compat/nx-next-boot';
+const helper = getenv('NX_BOOT_HELPER') || '/opt/e5/e5-next-boot';
 const ops = {
 	default_openwrt: 'default-openwrt',
 	android_once: 'android-once',

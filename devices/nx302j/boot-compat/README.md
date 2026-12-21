@@ -1,6 +1,6 @@
 # NX302J 启动兼容层
 
-本目录包含 NX302J 启动控制代码、rpcd/LuCI 适配和离线测试。当前 OpenWrt 运行根只安装了此前快照中的 helper、`boot-default.uc`、S99 服务及其启动链接；rpcd `nxboot`、LuCI 菜单、ACL 与视图尚未部署。本轮离线修复没有写入设备，也没有重启、切槽或提交。
+本目录包含 NX302J 启动控制代码、rpcd/LuCI 适配和离线测试。当前真机快照仍只有旧私有 auto-default 服务与 `/usr/libexec/nx-boot-compat/boot-default.uc`；当前源码已收敛为 `/etc/init.d/e5-boot-ok` 和 `e5-linux@e12e6b0` 的上游 `unisoc-boot-default`、`boot-default.uc`、`boot-temporary.uc`。本轮只修改仓库源码和离线测试，没有写入设备，也没有重启、部署、切槽或提交。
 
 ## 当前证据状态
 
@@ -32,7 +32,7 @@
 - 主会话将当时的 `nx-next-boot` 构建快照临时上传到 `/tmp`，以 `NX_BOOT_MISC=/dev/sda3` 执行 `status --json`。上传摘要与当时源码一致。真实结果为 `default=android`、`next_boot=android`，控制记录为 Android B `1e/9f`，`linux_successful=false`、`android_b_preserved=true`，没有警告。本轮已移除旧运行态回退，只读取上游 `/run/e5linux/misc-dev`。
 - 独立核对历史 `misc` 设备为 `/dev/sda3`，`/dev/block/by-name/misc` 也解析为 `/dev/sda3`。helper 读取当前页使用 `dd bs=4096 count=1`，没有执行写操作。
 - 历史 OpenWrt 会话运行于 Linux A，但后续普通重启目标仍是 Android B。此前报告的重启返回 Android 与这份实际控制记录一致。当前项目 helper 尚未安装到运行根。
-- helper 统一通过 `/run/e5linux/misc-dev`、`/etc/e5/device-profile` 和可选 `/etc/e5/linux-slot` 校验运行环境；`boot-default.uc` 在进入 60 秒窗口前核对 `nx302j` profile，并读取 `/run/e5-charge.json` 的在线状态或内核 charger 启动参数。
+- helper 统一通过 `/run/e5linux/misc-dev`、`/etc/e5/device-profile` 和可选 `/etc/e5/linux-slot` 校验运行环境。自动默认提升由上游 e12e6b0 的 `unisoc-boot-default` 与 `unisoc/boot-default.uc` 原样承担，NX302J 不再维护私有 `boot-default.uc`。
 - 本次没有切槽、改默认意图、写 `misc`、重启或重载网络。USB NCM SSH 及蜂窝 WAN、热点保持运行。
 
 ## 固定的 NX302J 槽位与模板
@@ -55,9 +55,10 @@ Linux A 的 `successful` 位始终保持为 0。历史 `9e/9f` 记录可以只�
 | `default-openwrt` | `rootfs/overlay/opt/e5/e5-next-boot` 的 `linux` | 保存默认启动意图，写入 Linux A 有界试启动记录，满 60 秒或明确选择后自动提升，Linux 不标成功 |
 | `android-switch` | `e5-next-boot` 的 `android`、LuCI `os android`、`boot-temporary.uc` | 保存 Android 默认意图并写入 Android B 回退记录。上游会安排重启，本层返回 `reboot_required: true` 并禁止自己调用重启 |
 | `android-once` | 信息屏 `android_once` 与 `e5-next-boot android` 的接口语义 | 写入 Android B 记录并保留 OpenWrt 默认意图。上游信息屏实际把 Android 持久设为默认，本层单独提供不改变默认意图的请求状态 |
-| `--rearm` | `e5-next-boot --rearm`、`e5-boot-ok` | 仅在默认意图为 OpenWrt 时重新写入 Linux A 记录 |
-| `S99nx-boot-default`、`--rearm` | `e5-boot-ok` | OpenWrt 到达 S99 后只重新武装 Linux A 的两次有界尝试，不设置成功位；`--rearm` 失败时 LK 仍可耗尽 A 并回到 Android B |
-| `--auto-default`、`boot-default.uc` | `unisoc-boot-default`、`boot-default.uc`、`BOOT-AUTO-DEFAULT-20261126.zh-CN.md` | 正常 OpenWrt 启动满 60 秒后提升为默认。手动选择、failsafe、充电启动和 `e5.openwrt=` 试运行镜像均阻止提升 |
+| `--rearm` | `e5-next-boot --rearm`、`nx-boot-ready` | 仅在默认意图为 OpenWrt 且 health-ok 或独立 SSH 管理通道成立后重新写入 Linux A 记录；不设置成功位 |
+| `S99e5-boot-ok` | 上游 `e5-boot-ok` | 仅解析 `misc`、校验 helper 状态并启动一次性 auto-default 实例；不在 S99 调用 `--rearm` |
+| `--auto-default` | 上游 `unisoc-boot-default`、`unisoc/boot-default.uc` | 原样复用 e12e6b0 的 60 秒截止定时器与提升逻辑，不使用 NX 私有实现 |
+| `S99nx-boot-ready` | `stage.py` 的 `BOOT_READY_PROGRAM` | 无 `/run/.trial-guard/run` 时也等待当前 boot_id 的 `health-ok` 或独立管理通道，成立后才写 `/run/stay`、终止旧守卫并调用 `/opt/e5/e5-next-boot --rearm` |
 | 事务、锁、备份与回读 | `e5-next-boot`、`boot/tests/boot-slot-roles.py`、上游启动合同测试 | 使用同一把 `flock` 锁，保存旧意图和旧页，目标目录内 `mktemp`、写入、`fsync`、原子 rename；同步失败不继续提交，失败时恢复旧页和旧意图 |
 | 只读策略交叉校验 | `tools/nx-display/nxbootpolicy.py` | `2f/1e` 通过 `trial_ready`，`1e/9f` 通过 `android_template_ready`，历史 `9e/9f` 产生 A 成功位警告 |
 
@@ -69,35 +70,33 @@ Linux A 的 `successful` 位始终保持为 0。历史 `9e/9f` 记录可以只�
 |---|---|
 | `root/usr/libexec/nx-boot-compat/nx-next-boot` | 事务型启动控制 helper。所有 `misc` 读写都使用 `dd bs=4096 count=1`；默认意图在目标目录内创建同文件系统临时文件，经 `fsync`/`sync`、内容校验和原子 rename 安装；HUP/INT/TERM 以非零状态退出并在删除临时文件前回滚未提交的页与意图；`e5.openwrt=` 试运行镜像上拒绝 `--rearm`，避免在上游试运行生命周期内补充 A 槽 tries |
 | `root/usr/libexec/nx-boot-compat/nxboot.uc` | rpcd 兼容 API 对象，只允许固定的三个操作并要求 `confirm: true`；逐字段校验 helper 返回，重复单次请求的错误文案指向“取消待执行请求”的实际入口 |
-| `root/usr/libexec/nx-boot-compat/boot-default.uc` | 上游 60 秒截止定时器的 NX302J 源码适配，由 S99 服务注册为一次性任务 |
+| `root/etc/init.d/e5-boot-ok` | S99 规范服务源文件，校验 `misc` 和 helper 状态后启动上游一次性 auto-default 实例；不在健康门禁前重新武装 |
 | `root/usr/libexec/rpcd/nxboot` | rpcd 入口 shim |
 | `root/usr/share/luci/menu.d/luci-app-nxboot.json` | LuCI 菜单入口 `admin/system/nxboot`，指向 `nxboot/switch` 视图 |
 | `root/usr/share/rpcd/acl.d/luci-app-nxboot.json` | LuCI ACL，仅允许读取 `nxboot.status` 和写入 `nxboot.act` |
 | `root/www/luci-static/resources/view/nxboot/switch.js` | 启动切换视图：显示默认意图、下次目标、Android B 保留、有界试启动与返回限制，确认后调用三种固定操作，不自动重启 |
-| `root/etc/init.d/nx-boot-default` | S99 服务源文件，与 `stage.py` 的 `BOOT_DEFAULT_SERVICE` 逐字节一致；校验状态后启动一次性 `boot-default.uc` 并调用 `--rearm` |
 | `test_boot_compat.py` | 在临时普通文件上的事务、信号/故障注入、状态机矩阵、RPC/LuCI 策略、ucode 执行和静态安全回归 |
 | `ucode_rpc_harness.cjs` | Node 夹具，执行 `nxboot.uc` 的 `list`、`status` 与 `act` 分支 |
-| `ucode_boot_default_harness.cjs` | Node 夹具，执行 `boot-default.uc` 的门禁、60 秒截止时间与一次性 helper 调用 |
 
-`root/usr/...`、`root/www/...` 与 `root/etc/...` 表示构建/部署输入布局。`devices/nx302j/stage.py` 的 `BOOT_COMPAT_FILES` 列出 7 个固定输入，S99 由 `BOOT_DEFAULT_SERVICE` 生成；旧入口 stub 不再属于构建、staging 或验收文件集合。`stage-runtime.py` 的 `BOOT_COMPAT_FILES` 已包含同一组 7 个输入与 `etc/init.d/nx-boot-default`。
+`root/usr/...`、`root/www/...` 与 `root/etc/...` 表示构建/部署输入布局。`devices/nx302j/stage.py` 和 `stage-runtime.py` 的 `BOOT_COMPAT_FILES` 均列出同一组 7 个固定输入，其中包含 `etc/init.d/e5-boot-ok`。`stage.py` 在离线 staging 中启用 `S99e5-boot-ok -> ../init.d/e5-boot-ok`，并且只按精确路径和已知内容清理已退役的 `S99nx-boot-default`、`etc/init.d/nx-boot-default` 与 `usr/libexec/nx-boot-compat/boot-default.uc`；未知占用直接拒绝。上游 `unisoc-boot-default`、`unisoc/boot-default.uc` 与 `unisoc-modem/boot-temporary.uc` 由 `UPSTREAM_E5_FILES` 原样进入根目录，统一为 LF 后与 e12e6b0 Git blob 字节一致。
 
 ## 开机生命周期
 
 1. `default-openwrt` 保存 `linux` 意图并写入 Linux A 的 `2f/1e` 有界模板。它不会重启，也不会设置 A 的成功位。
 2. S99 服务先通过 E5 存储解析器定位 `misc`，并把目标写入 `/run/e5linux/misc-dev` 后导出给 helper。缺少 `/usr/lib/e5/storage.sh` 或存储解析结果时服务失败关闭，不借用旧运行态路径。
 3. 服务先用 `status --json` 验证控制块。未知记录或角色冲突不会进入写入路径。
-4. 服务以 procd 一次性实例启动 `boot-default.uc`。正常 OpenWrt 满 60 秒后，`--auto-default` 可把显式的 Android 或空意图提升为 OpenWrt，并沿用同一事务。
-5. S99 同步执行 `--rearm`。只有持久意图已经是 OpenWrt 且当前不是 `e5.openwrt=` 试运行镜像时，才把本次启动消耗后的 A 记录恢复到 `2f/1e`。A 的 `successful` 仍为 0。
-6. `e5.openwrt=` 试运行镜像的 `--rearm` 返回 `changed:false, reason:"trial_image"`，不清除一次性标记，也不补充 A 槽 tries。
-   - e5 对齐后的 NX302J staging 不再注入旧 candidate13 的 180 秒 init 守卫。恢复边界由 Linux A 的 tries=2、`successful=0`、S99 有界重新武装和 e5 上游 init 的 `e5.openwrt=` 试运行语义共同承担。
-   - LK 随后按未成功的 A 槽 tries 回到 Android B。boot-compat 不创建、修改或删除 `/run/stay`、`/run/.trial-guard/*`，也不负责重启。
-7. 如果根没有到达 S99、状态校验失败或 `--rearm` 失败，A 不获得新的尝试次数。LK tries 回退、e5 上游 init 的试运行回退和 Android B 的 `9f` 成功位均保持原契约。
+4. `e5-boot-ok` 以 procd 一次性实例启动 `/usr/bin/ucode /usr/libexec/unisoc-boot-default /opt/e5/e5-next-boot /etc/e5linux/default-boot`。正常 OpenWrt 满上游 60 秒截止时间后，`--auto-default` 可把显式的 Android 或空意图提升为 OpenWrt，并沿用同一事务。
+5. `e5-boot-ok` 不在 S99 提前执行 `--rearm`。独立的 `nx-boot-ready`（`S99nx-boot-ready`）等待当前 boot_id 的 `/run/.trial-guard/health-ok`，或等待 `usb0` 与 `dropbear` 同时在线；即使不存在旧 `/run/.trial-guard/run` 也执行同一健康等待。条件成立后才创建 `/run/stay`、终止旧 c13 守卫并通过 `/opt/e5/e5-next-boot --rearm` 重新武装 Linux A。
+6. `--rearm` 只在持久意图为 OpenWrt 且当前不是 `e5.openwrt=` 试运行镜像时把本次消耗后的 A 记录恢复到 `2f/1e`。A 的 `successful` 仍为 0；失败时 LK 可耗尽 A 的 tries 并回到 Android B。
+   - `e5.openwrt=` 试运行镜像的 `--rearm` 返回 `changed:false, reason:"trial_image"`，不清除一次性标记，也不补充 A 槽 tries。
+   - boot-compat 自身不创建健康标记也不负责重启；`nx-boot-ready` 仅在健康成立后才写入 `/run/stay`，并在之后清理旧 180 秒守卫。
+7. 如果根没有到达 S99、状态校验失败、健康等待失败或 `--rearm` 失败，A 不获得新的尝试次数。LK tries 回退、e5 上游 init 的试运行回退和 Android B 的 `9f` 成功位均保持原契约。
 
 `/run/openwrt-boot-manual` 只覆盖当前启动。`default-openwrt`、`android-switch` 或 `android_once` 在当前系统创建它，同一启动上的自动提升因此被阻止；断电重启清空 `/run` 后，持久意图文件仍决定下一次行为。一次性 Android 标记位于 `/run/e5linux/android-once`，同样属于 tmpfs。若控制页仍为 Android，`--rearm` 返回 `android_once_pending` 并保留标记。真正重启进入 Android 会清空 `/run`，当前没有 Android 侧持久代理或反向交接，因此跨 Android 自动返回 OpenWrt 仍不成立。
 
 ## API 契约
 
-`nx-next-boot` 支持以下调用。写入操作都先取得 `/run/openwrt-default-boot.lock`，锁竞争时返回 `boot control busy`。`/opt/e5/e5-next-boot` 指向该 helper，`/usr/bin/e5-next-boot` 指向 `/opt/e5/e5-next-boot`，供上游 `action`、`boot-temporary.uc` 和看板 `boot-controls.js` 复用。
+`nx-next-boot` 支持以下调用。写入操作都先取得 `/run/openwrt-default-boot.lock`，锁竞争时返回 `boot control busy`。物理实现保留在 `/usr/libexec/nx-boot-compat/nx-next-boot` 供固定哈希与验收；规范命令入口 `/opt/e5/e5-next-boot` 指向该实现，`/usr/bin/e5-next-boot` 指向 `/opt/e5/e5-next-boot`。`e5-boot-ok`、`nx-boot-ready`、`nxboot.uc`、`screen_boot_control.py`、`nxoverview.py` 和原生屏幕设置都通过规范入口调用。上游 `action` 与 `boot-temporary.uc` 调用的 `e5-next-boot android` 映射为 NX 的 `android-switch` 持久切换；NX `android-once` 仅由 `nxboot` RPC 与信息屏启动控制使用，保持持久默认 OpenWrt。
 
 | 调用 | 持久默认意图 | `misc[0x800:0x820]` | 再启动 | 返回要点 |
 |---|---|---|---|---|
@@ -148,35 +147,37 @@ HUP、INT、TERM 由独立 trap 转为非零退出，再由 EXIT trap 在删除�
 python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/boot-compat -p "test_*.py" -v
 ```
 
-测试只操作系统临时目录中的普通文件。覆盖内容包括固定模板 CRC 和 SHA256、A/B 角色、页内其余字节保持、4096 字节 `dd` 审计、PATH 中 `od` 失效时回退完整 BusyBox、锁竞争、分区写失败、回读失败、默认意图临时文件位于目标目录、跨文件系统旧实现拒绝、`fsync`/`sync -f` 可用方案与严格失败传播、候选文件或父目录同步失败时保留旧意图和旧页、坏 CRC/截断/零长度控制文件、损坏或不可清理的一次性标记、损坏与非普通 intent、只读状态无目录副作用、失败保留原目标、rename 后校验失败原子恢复、页写入/意图 rename/一次性标记/提交后信号注入、成功后回读、一次性 Android 标记失败、失败后的恢复、`--rearm` 门控、60 秒自动默认门控、历史 A 成功位警告、rpcd 固定允许列表、LuCI 菜单/ACL/视图契约、禁止重启和真实分区路径，以及与 `nxbootpolicy.py` 的策略一致性。
+测试只操作系统临时目录中的普通文件。覆盖内容包括固定模板 CRC 和 SHA256、A/B 角色、页内其余字节保持、4096 字节 `dd` 审计、PATH 中 `od` 失效时回退完整 BusyBox、锁竞争、分区写失败、回读失败、默认意图临时文件位于目标目录、跨文件系统旧实现拒绝、`fsync`/`sync -f` 可用方案与严格失败传播、候选文件或父目录同步失败时保留旧意图和旧页、坏 CRC/截断/零长度控制文件、损坏或不可清理的一次性标记、损坏与非普通 intent、只读状态无目录副作用、失败保留原目标、rename 后校验失败原子恢复、页写入/意图 rename/一次性标记/提交后信号注入、成功后回读、一次性 Android 标记失败、失败后的恢复、`--rearm` 门控、历史 A 成功位警告、rpcd 固定允许列表、LuCI 菜单/ACL/视图契约、禁止重启和真实分区路径，以及与 `nxbootpolicy.py` 的策略一致性。上游三文件按 e12e6b0 Git blob 逐字节校验；服务静态测试核对 `e5-boot-ok` 不提前 `--rearm`、不包含成功位或重启调用，并核对旧私有路径只在精确内容与精确链接条件下清理。
 
-Node 夹具会执行 `nxboot.uc` 的 `list`、`status` 与 `act` 分支，模拟 `fs.popen`、布尔 JSON、混合 stderr、非零退出、缺失 helper、固定控制记录和越权字段；另一夹具执行 `boot-default.uc` 的实际门禁、截止时间计算、单次 `--auto-default` 调用和失败不重试。LuCI 夹具直接执行 `switch.js` 的 `statusProblem()`、`writeAllowed()`、`actionProblem()` 和初始渲染，验证加载态不误报合同异常、普通状态可操作、Android 单次待处理时仅禁用重复单次请求、合同异常时禁用全部写操作。
+Node 夹具会执行 `nxboot.uc` 的 `list`、`status` 与 `act` 分支，模拟 `fs.popen`、布尔 JSON、混合 stderr、非零退出、缺失 helper、固定控制记录和越权字段。LuCI 夹具直接执行 `switch.js` 的 `statusProblem()`、`writeAllowed()`、`actionProblem()` 和初始渲染，验证加载态不误报合同异常、普通状态可操作、Android 单次待处理时仅禁用重复单次请求、合同异常时禁用全部写操作。
 
-无重启状态机矩阵覆盖两种持久意图、五种允许的控制记录和一次性标记，逐项核对 `next_boot`、`pending_android_once`、`reboot_required`、`linux_successful=false`、`android_b_preserved=true`、`automatic_return=false` 与无写入副作用；另有固定五种控制记录的完整转换周期，依次验证 `--rearm`、`android-once`、`default-openwrt` 取消、`android-switch`、清理会话手动标记后的 `--auto-default` 和第 4 步均不设置 Linux 成功位。RPC 测试把真实 helper 的三个操作回复和后续状态交给 `nxboot.uc` 合同校验，并拒绝单次请求指向 Linux A 页或 Android 默认意图的矛盾状态。S99 测试验证服务与 `stage.py` 生成文本一致，确认 boot-compat 不创建健康标记、不调用重启，也不抢占上游 init 的试运行回退职责。
+无重启状态机矩阵覆盖两种持久意图、五种允许的控制记录和一次性标记，逐项核对 `next_boot`、`pending_android_once`、`reboot_required`、`linux_successful=false`、`android_b_preserved=true`、`automatic_return=false` 与无写入副作用；另有固定五种控制记录的完整转换周期，依次验证 `--rearm`、`android-once`、`default-openwrt` 取消、`android-switch`、清理会话手动标记后的 `--auto-default` 和第 4 步均不设置 Linux 成功位。RPC 测试把真实 helper 的三个操作回复和后续状态交给 `nxboot.uc` 合同校验，并拒绝单次请求指向 Linux A 页或 Android 默认意图的矛盾状态。staging 测试验证 `e5-boot-ok` 与固定哈希一致、只启用 `S99e5-boot-ok`、不存在重复 auto-default 服务、旧私有文件按条件清理，确认 boot-compat 不创建健康标记、不调用重启，也不抢占上游 init 的试运行回退职责。
 
 Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。Linux 和 OpenWrt 目标环境使用系统 `sh`。本机没有真实 `ucode`，Node 夹具不能证明 libucode 解析、rpcd stdin 协议、ubus ACL 或 LuCI 浏览器渲染。这些离线结果也不能代替手机启动、回滚或跨重启验收。
 
 ## staging 状态与离线部署清单
 
-`stage-runtime.py` 已列出同一组固定输入；主 `stage.py` 会同步 `BOOT_COMPAT_FILES` 中的固定哈希并生成 `etc/init.d/nx-boot-default`。本轮已把更新后的 helper、`nxboot` RPC 与 LuCI 页面部署到真机并通过 `ubus call nxboot` 完成 `default_openwrt`、`android_once`、取消恢复与回读；整机镜像仍待下一次完整候选构建。
+`stage-runtime.py` 与主 `stage.py` 的 `BOOT_COMPAT_FILES` 均列出同一组 7 个固定输入，其中直接包含 `etc/init.d/e5-boot-ok`，不再生成旧服务。`stage.py` 还通过 `UPSTREAM_E5_FILES` 安装 e12e6b0 的三个上游启动文件，并启用 `S99e5-boot-ok`。之前部署到真机的旧 helper、RPC 与 LuCI 页面早于本轮规范路径收敛，不能作为新 `nxboot.uc`、`e5-boot-ok` 或上游启动文件的部署证据；本轮没有写入设备。
 
 `nx-next-boot` 的十六进制读取优先调用 PATH 中的 `od`，缺失或执行失败时回退到 `NX_BOOT_BUSYBOX`（默认 `/opt/e5/bin/busybox`）、`/bin/busybox` 与 `/usr/bin/busybox` 的 `od` applet。该回退用于兼容旧根退役 `/opt/mu300` 后遗留的 `/usr/bin/od` 断链；完整 E5 根仍由 `stage.py` 修复 applet 链接到 `/opt/e5/bin/busybox`。
 
-部署前必须在主机侧核对以下 LF 归一化 SHA256 和模式。`S99nx-boot-default` 是相对符号链接，旧拒绝 stub 不再部署。
+部署前必须在主机侧核对以下 LF 归一化 SHA256 和模式。`S99e5-boot-ok` 是相对符号链接；旧私有服务、旧 auto-default 状态机与旧链接由离线 staging 按已知内容和精确路径清理，未知占用必须拒绝。
 
 | 目标路径 | 模式 | SHA256 / 链接目标 |
 |---|---:|---|
 | `usr/libexec/nx-boot-compat/nx-next-boot` | `0755` | `cb53eb10cfe3191fda5d5c486847a2797c2e9e22ee7d5ec2c189ba2a98107e67` |
-| `usr/libexec/nx-boot-compat/nxboot.uc` | `0644` | `a7aacbc9dc6684a3ab0d4fc7b61921fee0849a50f74503d9a7b651a494c6961a` |
-| `usr/libexec/nx-boot-compat/boot-default.uc` | `0644` | `03a4312390c434fd255c2a19f1ea4a1494b2dce20fa5e26ae711f69a64f8bfc5` |
+| `usr/libexec/nx-boot-compat/nxboot.uc` | `0644` | `0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127` |
+| `etc/init.d/e5-boot-ok` | `0755` | `f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f` |
+| `usr/libexec/unisoc-boot-default` | `0644` | `91cf875b5cd7f7cffb9a2e67b839bd6f0e9407fc0cfed8248328f947c63e03e8` |
+| `usr/share/ucode/unisoc/boot-default.uc` | `0644` | `f35469b18bd9e60c05c3c66018177fca66b86f4d956903f8932c86b70461b339` |
+| `usr/libexec/unisoc-modem/boot-temporary.uc` | `0644` | `2a186dc683a0e164573c2590546062de60b901ac4044ff35166637eb9a16a6b0` |
 | `usr/libexec/rpcd/nxboot` | `0755` | `c2990eef2c28449d404cba056bd0a489866d1a5f3ec9e59124a302f491007432` |
 | `usr/share/luci/menu.d/luci-app-nxboot.json` | `0644` | `28b588e412498080816a6bb278cb792fe74798396626ffe7a7228697e653956e` |
 | `usr/share/rpcd/acl.d/luci-app-nxboot.json` | `0644` | `e6426a1abaf1e94b1d82fd4a106c1abd95247161168b895c7ec7fdd4693040a5` |
 | `www/luci-static/resources/view/nxboot/switch.js` | `0644` | `7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353` |
-| `etc/init.d/nx-boot-default` | `0755` | `92a10b9d0f7aa811489ac8bac5ed1b64c06ad286059e71835c8e3a0194d3cb12` |
-| `etc/rc.d/S99nx-boot-default` | 相对链接 | `../init.d/nx-boot-default` |
+| `etc/rc.d/S99e5-boot-ok` | 相对链接 | `../init.d/e5-boot-ok` |
 
-`nx-boot-default` 只负责自动默认提升；单独安装的 `nx-boot-ready`（`S99nx-boot-ready`）负责在屏幕健康或独立 SSH 管理通道成立后写入 `/run/stay`、取消旧 c13 180 秒定时器并调用 `nx-next-boot --rearm`。两者都不标记 Linux A 成功，也不自动重启。
+`e5-boot-ok` 只负责启动上游一次性自动默认提升，不在 S99 提前重新武装；单独的 `nx-boot-ready`（`S99nx-boot-ready`）在屏幕健康或独立 SSH 管理通道成立后才写入 `/run/stay`、取消旧 c13 180 秒定时器并调用规范入口 `/opt/e5/e5-next-boot --rearm`。两者都不标记 Linux A 成功，也不自动重启。
 
 离线部署步骤需要单独授权后执行。先备份将被替换的现有文件并记录设备侧 SHA256，再只读确认 GPT、`misc` 首 4096 字节页、默认控制块、Android B 和当前 boot ID。文件核对通过后安装上表条目，重载 rpcd，并让 LuCI/uhttpd 重新读取菜单、ACL 和静态视图。部署过程不得修改 `/run/stay`、`/run/.trial-guard/*`、`boot_b`、Linux A 成功位或槽位属性，也不得自动重启。
 
@@ -184,7 +185,7 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 
 本轮已在当前 OpenWrt 会话完成默认目标设置，没有安排重启。项目启动链仍保留 Android B 回退。下列行为都尚无实机证据，每一步都需要单独授权。
 
-1. 授权部署后，核对上表九个入口，重载 rpcd/LuCI，并确认保存文件没有触发重启。
+1. 授权部署后，核对上表十一个入口，重载 rpcd/LuCI，并确认保存文件没有触发重启。
 2. 授权一次受控重启，只验证 Linux A 启动、USB SSH、S99 执行和 `--rearm`。必须确认 A 控制模板恢复为 `2f/1e`，A/B 的 `successful` 仍为 0，helper 报 `linux_successful=false`、`android_b_preserved=true`、`reboot_scheduled=false`。
 3. 单独授权验证 `default_openwrt`、`android_once` 和 `android_switch`。每次操作只接受允许的控制记录，RPC 只返回 `reboot_required`，不能自行重启或永久切 A。
 4. 单独授权验证 WebUI 的 rpcd stdin、ubus ACL、LuCI 菜单和浏览器渲染。离线 Node/DOM 夹具不能替代这项验收。
