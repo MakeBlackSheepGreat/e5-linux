@@ -876,10 +876,8 @@ class DeploymentVerificationTests(unittest.TestCase):
             assets["opt/nx-e5/nx-charge.uc"],
             (CANDIDATE / "root/opt/nx-e5/nx-charge.uc").read_bytes(),
         )
-        self.assertEqual(
-            assets["opt/nx-e5/nx-voltage.uc"],
-            (NATIVE_DIR / "nx-voltage.uc").read_bytes(),
-        )
+        self.assertNotIn("opt/nx-e5/nx-voltage.uc", assets)
+        self.assertNotIn("etc/init.d/nx-voltage", assets)
         init = assets["etc/init.d/nx-charge-mode"].decode("utf-8")
         self.assertIn("/etc/e5/device-profile", init)
         self.assertIn("e5-charge.main.nx_gate", init)

@@ -27,7 +27,7 @@ MODULE_PATH = HERE / 'stage-runtime.py'
 ARTIFACT_ROOT = HERE.parents[2]
 DEFAULT_ARCHIVE = ARTIFACT_ROOT / 'artifacts/nx-display/native/native-ui.tgz'
 EXPECTED_MANIFEST_SHA256 = (
-    'fdc19d6f69eda3bb11d9736c3522d327023afab5294c3c0fcf7a010eb2919046'
+    '76ab8dde50978115180571dd550a2ebc3174a247d8de9656fb2a0992a492e770'
 )
 
 ROOT_LIBRARIES = (
@@ -313,9 +313,13 @@ class ArchiveValidationTests(unittest.TestCase):
     def test_repository_artifact_is_valid_and_pinned(self):
         self.assertTrue(DEFAULT_ARCHIVE.is_file(), str(DEFAULT_ARCHIVE))
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)
-        self.assertEqual(len(package.files), 78)
+        self.assertEqual(len(package.files), 76)
         self.assertEqual(package.manifest_sha256, EXPECTED_MANIFEST_SHA256)
         self.assertEqual(package.archive, DEFAULT_ARCHIVE.resolve())
+        self.assertEqual(
+            package.retired,
+            ('etc/init.d/nx-voltage', 'opt/nx-e5/nx-voltage.uc'),
+        )
         self.assertEqual(
             {item.mode for item in package.files}, {0o644, 0o755})
         expected_paths = {
@@ -323,7 +327,6 @@ class ArchiveValidationTests(unittest.TestCase):
             'etc/init.d/nx-charge',
             'etc/init.d/nx-e5',
             'etc/init.d/nx-keys',
-            'etc/init.d/nx-voltage',
             'opt/nx-e5/e5-voice-native',
             'opt/nx-e5/http/usr/lib/uhttpd_ucode.so',
             'opt/nx-e5/http/usr/sbin/uhttpd',
@@ -338,6 +341,9 @@ class ArchiveValidationTests(unittest.TestCase):
         }
         self.assertTrue(
             expected_paths.issubset({item.path for item in package.files}))
+        paths = {item.path for item in package.files}
+        self.assertNotIn('etc/init.d/nx-voltage', paths)
+        self.assertNotIn('opt/nx-e5/nx-voltage.uc', paths)
         self.assertEqual(
             hashlib.sha256(package.manifest).hexdigest(),
             EXPECTED_MANIFEST_SHA256,
@@ -641,7 +647,6 @@ class ArchiveValidationTests(unittest.TestCase):
             'opt/nx-e5/nx-keys',
             'opt/nx-e5/sml-voltage-check',
             'opt/nx-e5/e5-voice-native',
-            'etc/init.d/nx-voltage',
             'etc/e5-infoscreen/plugins/esim/manifest.json',
             'etc/rc.button/power',
             'usr/libexec/t551m-screen-power',
@@ -655,6 +660,11 @@ class ArchiveValidationTests(unittest.TestCase):
         for rel in allowed:
             with self.subTest(rel=rel):
                 stage_runtime._validate_owned_path(rel)
+
+        for rel in stage_runtime.RETIRED_CPU_VOLTAGE_PATHS:
+            with self.subTest(retired=rel):
+                with self.assertRaisesRegex(ValueError, 'Retired NX CPU'):
+                    stage_runtime._validate_owned_path(rel)
 
     def test_rejects_invalid_gzip_and_bad_archive_elf(self):
         bad_gzip = self.temp_path / 'not-gzip.tgz'
@@ -808,26 +818,29 @@ class StagingTests(unittest.TestCase):
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)
         first = stage_runtime.stage(root, DEFAULT_ARCHIVE)
 
-        self.assertEqual(first['payload_count'], 78)
+        self.assertEqual(first['payload_count'], 76)
         self.assertEqual(first['manifest_sha256'], EXPECTED_MANIFEST_SHA256)
         self.assertEqual(len(first['written']), first['payload_count'] + 2)
         self.assertEqual(first['unchanged'], [])
         self.assertIsNone(first['legacy_share_backup'])
+        self.assertEqual(first['legacy_cpu_voltage_removed'], [])
+        self.assertEqual(
+            first['retired_archive_paths'],
+            ['etc/init.d/nx-voltage', 'opt/nx-e5/nx-voltage.uc'],
+        )
         expected_links = sorted([
             'etc/rc.d/S08nx-charge-mode',
             'etc/rc.d/K09nx-e5',
             'etc/rc.d/K10nx-charge',
             'etc/rc.d/K10nx-keys',
-            'etc/rc.d/K89nx-voltage',
             'etc/rc.d/S98nx-charge',
             'etc/rc.d/S98nx-keys',
-            'etc/rc.d/S99nx-voltage',
             'opt/nx-e5/upstream/www/plugins/esim',
             'opt/nx-e5/upstream/www/plugins/own',
             'opt/nx-e5/upstream/www/plugins/phone',
         ])
         self.assertEqual(first['links_created'], expected_links)
-        self.assertEqual(first['verified']['files'], 78)
+        self.assertEqual(first['verified']['files'], 76)
         self.assertEqual(
             first['boot_compat'],
             {'status': 'not_integrated', 'enabled': False},
@@ -874,14 +887,16 @@ class StagingTests(unittest.TestCase):
             ('K10nx-charge', '../init.d/nx-charge'),
             ('S98nx-keys', '../init.d/nx-keys'),
             ('K10nx-keys', '../init.d/nx-keys'),
-            ('S99nx-voltage', '../init.d/nx-voltage'),
-            ('K89nx-voltage', '../init.d/nx-voltage'),
         ):
             self.assertEqual(
                 os.readlink(root / 'etc/rc.d' / link_name), target)
+        self.assertFalse((root / 'etc/init.d/nx-voltage').exists())
+        self.assertFalse((root / 'opt/nx-e5/nx-voltage.uc').exists())
+        self.assertFalse((root / 'etc/rc.d/S99nx-voltage').exists())
+        self.assertFalse((root / 'etc/rc.d/K89nx-voltage').exists())
 
         verified = stage_runtime.verify(root, DEFAULT_ARCHIVE)
-        self.assertEqual(verified['files'], 78)
+        self.assertEqual(verified['files'], 76)
         self.assertEqual(verified['manifest_sha256'], EXPECTED_MANIFEST_SHA256)
         self.assertEqual(
             stage_runtime.verify(root)['manifest_sha256'],
@@ -897,12 +912,108 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(second['written'], [])
         self.assertEqual(len(second['unchanged']), second['payload_count'] + 2)
         self.assertEqual(second['links_created'], [])
-        self.assertEqual(len(second['links_kept']), 11)
+        self.assertEqual(len(second['links_kept']), 9)
         self.assertIsNone(second['legacy_share_backup'])
         for rel, before in staged_stats.items():
             current = os.lstat(root.joinpath(*rel.split('/')))
             self.assertEqual(
                 (current.st_ino, current.st_mtime_ns), before, rel)
+
+    def test_stage_removes_legacy_cpu_voltage_and_preserves_upstream_services(self):
+        root = make_nx302j_root(self.root_path('cpu-voltage-cleanup'))
+        legacy_files = (
+            'etc/init.d/nx-voltage',
+            'opt/nx-e5/nx-voltage.uc',
+            'etc/init.d/unisoc-cpu',
+        )
+        for rel in legacy_files:
+            put(
+                root,
+                rel,
+                b'legacy\n',
+                0o755 if rel.startswith('etc/init.d/') else 0o644,
+            )
+        for rel in (
+            'etc/init.d/unisoc-cpu-cores',
+            'etc/init.d/unisoc-cpu-idle',
+        ):
+            put(root, rel, b'upstream\n', 0o755)
+        legacy_links = (
+            ('K89nx-voltage', '../init.d/nx-voltage'),
+            ('S99nx-voltage', '../init.d/nx-voltage'),
+            ('K89unisoc-cpu', '../init.d/unisoc-cpu'),
+            ('S99unisoc-cpu', '../init.d/unisoc-cpu'),
+        )
+        if SYMLINKS_SUPPORTED:
+            rc_dir = root / 'etc/rc.d'
+            rc_dir.mkdir(parents=True, exist_ok=True)
+            for name, target in legacy_links:
+                os.symlink(target, rc_dir / name)
+            os.symlink(
+                '../init.d/e5-cpu', rc_dir / 'S13e5-cpu'
+            )
+            os.symlink(
+                '../init.d/unisoc-cpu-cores',
+                rc_dir / 'S99unisoc-cpu-cores',
+            )
+            os.symlink(
+                '../init.d/unisoc-cpu-idle',
+                rc_dir / 'S99unisoc-cpu-idle',
+            )
+        archive = write_archive(
+            self.archive_path('cpu-voltage-cleanup'),
+            [('opt/nx-e5/upstream/a.txt', b'a')],
+        )
+        result = stage_runtime.stage(root, archive)
+        expected_removed = sorted(
+            list(legacy_files)
+            + ['etc/rc.d/' + name for name, _target in legacy_links]
+        )
+        self.assertEqual(
+            result['legacy_cpu_voltage_removed'], expected_removed
+        )
+        for rel in expected_removed:
+            self.assertFalse(
+                os.path.lexists(root.joinpath(*rel.split('/'))), rel
+            )
+        for rel in (
+            'etc/init.d/e5-cpu',
+            'etc/init.d/unisoc-cpu-cores',
+            'etc/init.d/unisoc-cpu-idle',
+        ):
+            self.assertTrue(
+                root.joinpath(*rel.split('/')).is_file(), rel
+            )
+        if SYMLINKS_SUPPORTED:
+            self.assertEqual(
+                os.readlink(root / 'etc/rc.d/S13e5-cpu'),
+                '../init.d/e5-cpu',
+            )
+            self.assertEqual(
+                os.readlink(root / 'etc/rc.d/S99unisoc-cpu-cores'),
+                '../init.d/unisoc-cpu-cores',
+            )
+            self.assertEqual(
+                os.readlink(root / 'etc/rc.d/S99unisoc-cpu-idle'),
+                '../init.d/unisoc-cpu-idle',
+            )
+        stage_runtime.verify(root, archive)
+        second = stage_runtime.stage(root, archive)
+        self.assertEqual(second['legacy_cpu_voltage_removed'], [])
+
+    @unittest.skipUnless(SYMLINKS_SUPPORTED, 'requires symlink support')
+    def test_stage_rejects_wrong_legacy_cpu_voltage_link_target(self):
+        root = make_nx302j_root(self.root_path('cpu-voltage-bad-link'))
+        rc_dir = root / 'etc/rc.d'
+        rc_dir.mkdir(parents=True, exist_ok=True)
+        os.symlink('../init.d/other', rc_dir / 'S99nx-voltage')
+        archive = write_archive(
+            self.archive_path('cpu-voltage-bad-link'),
+            [('opt/nx-e5/upstream/a.txt', b'a')],
+        )
+        self.assert_rejected_without_changes(
+            root, archive, 'Unexpected legacy NX CPU service link target'
+        )
 
     @unittest.skipUnless(DEFAULT_ARCHIVE.is_file(), 'workspace artifact absent')
     def test_two_roots_staged_from_same_artifact_are_identical(self):

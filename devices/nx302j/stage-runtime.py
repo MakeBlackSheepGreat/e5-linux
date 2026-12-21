@@ -83,6 +83,11 @@ LEGACY_BOOT_PATHS = (
     'etc/init.d/nx-boot-default',
     'usr/libexec/nx-boot-compat/boot-default.uc',
 )
+RETIRED_CPU_VOLTAGE_PATHS = (
+    'etc/init.d/nx-voltage',
+    'opt/nx-e5/nx-voltage.uc',
+    'etc/init.d/unisoc-cpu',
+)
 
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
@@ -139,10 +144,6 @@ SERVICE_LINKS = {
         ('S98nx-keys', '../init.d/nx-keys'),
         ('K10nx-keys', '../init.d/nx-keys'),
     ),
-    'etc/init.d/nx-voltage': (
-        ('S99nx-voltage', '../init.d/nx-voltage'),
-        ('K89nx-voltage', '../init.d/nx-voltage'),
-    ),
     'etc/init.d/nx-screen-sync': (
         ('S98nx-screen-sync', '../init.d/nx-screen-sync'),
         ('K10nx-screen-sync', '../init.d/nx-screen-sync'),
@@ -177,6 +178,7 @@ class ArchivePackage:
     files: tuple[ArchiveFile, ...]
     manifest: bytes
     manifest_sha256: str
+    retired: tuple[str, ...] = ()
 
 
 def _validate_member_path(name):
@@ -210,6 +212,10 @@ def _validate_owned_path(name):
     """Allow only runtime-owned destinations; never user config or state."""
     if name == MANIFEST_NAME:
         return
+    if name in RETIRED_CPU_VOLTAGE_PATHS:
+        raise ValueError(
+            'Retired NX CPU voltage compatibility path is forbidden: ' + name
+        )
     if name.startswith('opt/nx-e5/upstream/'):
         if (
             name == 'opt/nx-e5/upstream/www/plugins'
@@ -320,7 +326,7 @@ def _read_member(archive, member):
     return b''.join(chunks)
 
 
-def _parse_manifest(raw):
+def _parse_manifest(raw, *, allow_retired=False):
     if not raw:
         raise ValueError('native.sha256 is empty')
     if len(raw) > MAX_MANIFEST_BYTES:
@@ -344,7 +350,14 @@ def _parse_manifest(raw):
         name = _validate_member_path(name)
         if name == MANIFEST_NAME:
             raise ValueError('native.sha256 must not list itself')
-        _validate_owned_path(name)
+        if name in RETIRED_CPU_VOLTAGE_PATHS:
+            if not allow_retired:
+                raise ValueError(
+                    'Retired NX CPU voltage compatibility path in manifest: '
+                    + name
+                )
+        else:
+            _validate_owned_path(name)
         if name in entries:
             raise ValueError('Duplicate native.sha256 entry: ' + name)
         entries[name] = digest
@@ -466,6 +479,7 @@ def validate_archive(archive=DEFAULT_ARCHIVE):
         raise ValueError('Archive compressed size is outside allowed bounds: ' + str(source))
 
     payloads = {}
+    retired_payloads = {}
     seen = set()
     manifest_raw = None
     manifest_mode = None
@@ -500,6 +514,11 @@ def validate_archive(archive=DEFAULT_ARCHIVE):
                         manifest_raw = data
                         manifest_mode = mode
                         continue
+                    if name in RETIRED_CPU_VOLTAGE_PATHS:
+                        retired_payloads[name] = ArchiveFile(
+                            name, data, mode, digest
+                        )
+                        continue
                     _validate_owned_path(name)
                     if data.startswith(b'\x7fELF'):
                         _parse_elf(data, name)
@@ -514,8 +533,8 @@ def validate_archive(archive=DEFAULT_ARCHIVE):
     if manifest_mode != 0o644:
         raise ValueError('native.sha256 must be a non-executable regular file')
     _check_path_conflicts(seen)
-    expected = _parse_manifest(manifest_raw)
-    actual_names = set(payloads)
+    expected = _parse_manifest(manifest_raw, allow_retired=True)
+    actual_names = set(payloads) | set(retired_payloads)
     missing = sorted(actual_names - set(expected))
     extra = sorted(set(expected) - actual_names)
     if missing:
@@ -524,15 +543,26 @@ def validate_archive(archive=DEFAULT_ARCHIVE):
         raise ValueError('native.sha256 lists absent payload: ' + extra[0])
     if not payloads:
         raise ValueError('Archive contains no payload files')
-    for name in sorted(payloads):
-        if payloads[name].sha256 != expected[name]:
+    for name in sorted(actual_names):
+        item = payloads.get(name) or retired_payloads[name]
+        if item.sha256 != expected[name]:
             raise ValueError('SHA-256 mismatch for archive member: ' + name)
+    kept_manifest_lines = []
+    for line in manifest_raw[:-1].split(b'\n'):
+        name = line[66:].decode('ascii')
+        if name in RETIRED_CPU_VOLTAGE_PATHS:
+            continue
+        kept_manifest_lines.append(line)
+    if not kept_manifest_lines:
+        raise ValueError('Archive contains no active payload files')
+    kept_manifest = b'\n'.join(kept_manifest_lines) + b'\n'
     files = tuple(payloads[name] for name in sorted(payloads))
     return ArchivePackage(
         archive=source.resolve(),
         files=files,
-        manifest=manifest_raw,
-        manifest_sha256=hashlib.sha256(manifest_raw).hexdigest(),
+        manifest=kept_manifest,
+        manifest_sha256=hashlib.sha256(kept_manifest).hexdigest(),
+        retired=tuple(sorted(retired_payloads)),
     )
 
 
@@ -1102,6 +1132,53 @@ def _legacy_graphics_link_to_remove(root):
     return path
 
 
+def _legacy_cpu_voltage_paths_to_remove(root):
+    """Return retired NX CPU voltage files and exact service links."""
+    removals = []
+    for rel in RETIRED_CPU_VOLTAGE_PATHS:
+        _check_parent_dirs(root, rel, set())
+        path = root.joinpath(*rel.split('/'))
+        if not os.path.lexists(path):
+            continue
+        current = os.lstat(path)
+        if stat.S_ISDIR(current.st_mode):
+            raise ValueError(
+                'Legacy NX CPU voltage path is a directory: /' + rel
+            )
+        removals.append(rel)
+    rc_dir = root / 'etc/rc.d'
+    if os.path.lexists(rc_dir):
+        rc_stat = os.lstat(rc_dir)
+        if stat.S_ISLNK(rc_stat.st_mode) or not stat.S_ISDIR(rc_stat.st_mode):
+            raise ValueError('Unsafe rc.d directory in staged root')
+        pattern = re.compile(
+            r'[SK][0-9]+(nx-voltage|unisoc-cpu)', re.ASCII
+        )
+        with os.scandir(rc_dir) as entries:
+            for entry in sorted(entries, key=lambda item: item.name):
+                match = pattern.fullmatch(entry.name)
+                if match is None:
+                    continue
+                path = Path(entry.path)
+                if not path.is_symlink():
+                    raise ValueError(
+                        'Legacy NX CPU service link is occupied: '
+                        '/etc/rc.d/' + entry.name
+                    )
+                service = match.group(1)
+                target = os.readlink(path).replace('\\', '/')
+                if target not in (
+                    '../init.d/' + service,
+                    '/etc/init.d/' + service,
+                ):
+                    raise ValueError(
+                        'Unexpected legacy NX CPU service link target: '
+                        '/etc/rc.d/' + entry.name + ' -> ' + target
+                    )
+                removals.append('etc/rc.d/' + entry.name)
+    return sorted(set(removals))
+
+
 def _verify_root(root, package=None):
     _require_profile(root)
     manifest_path = root.joinpath(*ROOT_MANIFEST.split('/'))
@@ -1167,6 +1244,12 @@ def _verify_root(root, package=None):
     if os.path.lexists(root.joinpath(*LEGACY_GRAPHICS_LINK.split('/'))):
         raise ValueError('Legacy graphics autostart remains: /'
                          + LEGACY_GRAPHICS_LINK)
+    legacy_cpu_voltage = _legacy_cpu_voltage_paths_to_remove(root)
+    if legacy_cpu_voltage:
+        raise ValueError(
+            'Legacy NX CPU voltage artifact remains: /'
+            + legacy_cpu_voltage[0]
+        )
     upstream = _existing_dir_without_symlinks(root, UPSTREAM_PATH)
     if upstream is None:
         raise ValueError('Missing /opt/nx-e5/upstream directory')
@@ -1276,6 +1359,7 @@ def stage(root, archive=DEFAULT_ARCHIVE):
     writes = []
     unchanged = []
     legacy_graphics_link = _legacy_graphics_link_to_remove(root_path)
+    legacy_cpu_voltage = _legacy_cpu_voltage_paths_to_remove(root_path)
 
     def plan_file(rel, data, mode):
         target, existing, existing_mode = _inspect_regular_target(
@@ -1358,6 +1442,8 @@ def stage(root, archive=DEFAULT_ARCHIVE):
                 root_path.joinpath(*rel.split('/')), target, is_directory)
         if legacy_graphics_link is not None:
             transaction.remove_file(legacy_graphics_link)
+        for rel in legacy_cpu_voltage:
+            transaction.remove_file(root_path.joinpath(*rel.split('/')))
         verified = _verify_root(root_path, package)
     except BaseException:
         transaction.rollback()
@@ -1376,6 +1462,8 @@ def stage(root, archive=DEFAULT_ARCHIVE):
             sorted([LEGACY_GRAPHICS_LINK])
             if legacy_graphics_link is not None else []
         ),
+        'legacy_cpu_voltage_removed': sorted(legacy_cpu_voltage),
+        'retired_archive_paths': sorted(package.retired),
         'legacy_share_backup': legacy_backup,
         'verified': verified,
         'boot_compat': _verify_boot_compat_increment(root_path),

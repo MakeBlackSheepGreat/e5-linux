@@ -72,6 +72,26 @@ LEGACY_MU300_PROFILE_FILES = (
     'usr/share/rpcd/acl.d/luci-app-nx-charge.json',
     'usr/share/rpcd/acl.d/luci-app-nx-wifi-sleep.json',
 )
+LEGACY_CPU_VOLTAGE_FILES = (
+    'etc/init.d/nx-voltage',
+    'opt/nx-e5/nx-voltage.uc',
+    'etc/init.d/unisoc-cpu',
+)
+LEGACY_CPU_VOLTAGE_LINKS = re.compile(
+    r'[SK][0-9]+(nx-voltage|unisoc-cpu)', re.ASCII
+)
+CPU_VOLTAGE_GUARD_MARKER = b'NX302J CPU voltage offsets are disabled'
+CPU_VOLTAGE_GUARD_ANCHOR = (
+    b"        compatibles = read(self.root/'sys/firmware/devicetree/base/compatible').split('\\0')\n"
+)
+CPU_VOLTAGE_GUARD_CODE = (
+    b"        if read(self.root / 'etc/e5/device-profile') == 'nx302j':\n"
+    b"            self.voltage_unavailable_reason = (\n"
+    b"                'NX302J CPU voltage offsets are disabled: nonzero offsets '\n"
+    b"                'reproducibly hard-lock the display and PHY path'\n"
+    b"            )\n"
+    b"            return False\n"
+)
 
 # Source paths are relative to e5-linux/.  The third item is an optional
 # marker that protects an already staged M8/NV-safe variant from replacement.
@@ -1364,6 +1384,75 @@ def cleanup_legacy_mu300_runtime(root):
     return tuple(changed)
 
 
+def cleanup_legacy_cpu_voltage(root):
+    """Remove retired NX CPU voltage services and exact rc.d links."""
+    root = Path(root).resolve()
+    pending = []
+    for relative in LEGACY_CPU_VOLTAGE_FILES:
+        path = _safe_target(root, relative, output=False)
+        if not os.path.lexists(path):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            raise ValueError(
+                'Retired NX CPU voltage path is a directory: ' + relative
+            )
+        pending.append((relative, path))
+    rc_dir = root / 'etc/rc.d'
+    if os.path.lexists(rc_dir):
+        if rc_dir.is_symlink() or not rc_dir.is_dir():
+            raise ValueError('Unsafe rc.d directory: ' + str(rc_dir))
+        with os.scandir(rc_dir) as entries:
+            for entry in sorted(entries, key=lambda item: item.name):
+                match = LEGACY_CPU_VOLTAGE_LINKS.fullmatch(entry.name)
+                if match is None:
+                    continue
+                link = Path(entry.path)
+                if not link.is_symlink():
+                    raise ValueError(
+                        'Retired NX CPU voltage link is occupied: '
+                        'etc/rc.d/' + entry.name
+                    )
+                service = match.group(1)
+                target = os.readlink(link).replace('\\', '/')
+                if target not in (
+                    '../init.d/' + service,
+                    '/etc/init.d/' + service,
+                ):
+                    raise ValueError(
+                        'Unexpected retired NX CPU voltage link target: '
+                        'etc/rc.d/' + entry.name + ' -> ' + target
+                    )
+                pending.append(('etc/rc.d/' + entry.name, link))
+    changed = []
+    for relative, path in pending:
+        path.unlink()
+        changed.append(relative)
+    return tuple(sorted(set(changed)))
+
+
+def stage_cpu_voltage_guard(root):
+    """Keep upstream CPU control but fail closed for NX302J voltage offsets."""
+    root = Path(root).resolve()
+    relative = 'usr/libexec/unisoc-modem/cpu-control'
+    path = _safe_target(root, relative, output=False)
+    if not path.is_file() or path.is_symlink():
+        raise ValueError('Missing upstream CPU control backend: ' + relative)
+    data = path.read_bytes().replace(b'\r\n', b'\n')
+    if CPU_VOLTAGE_GUARD_MARKER in data:
+        return ()
+    if data.count(CPU_VOLTAGE_GUARD_ANCHOR) != 1:
+        raise ValueError('Unexpected upstream CPU voltage capability anchor')
+    patched = data.replace(
+        CPU_VOLTAGE_GUARD_ANCHOR,
+        CPU_VOLTAGE_GUARD_CODE + CPU_VOLTAGE_GUARD_ANCHOR,
+        1,
+    )
+    compile(patched, relative, 'exec')
+    if not _write_planned_file(root, relative, patched, 0o755):
+        return ()
+    return (relative,)
+
+
 def cleanup_unsafe_upstream_defaults(root):
     """Remove only exact upstream defaults that conflict with NX302J ownership."""
     root = Path(root).resolve()
@@ -1710,6 +1799,7 @@ def stage_upstream_services(root):
 
     changed = []
     changed.extend(cleanup_legacy_mu300_runtime(root))
+    changed.extend(cleanup_legacy_cpu_voltage(root))
     changed.extend(cleanup_unsafe_upstream_defaults(root))
     changed.extend(stage_busybox_applets(root))
     for target, (source, mode, preserve_marker) in UPSTREAM_E5_FILES.items():
@@ -1717,6 +1807,7 @@ def stage_upstream_services(root):
             root, target, source, mode, preserve_marker=preserve_marker
         ):
             changed.append(target)
+    changed.extend(stage_cpu_voltage_guard(root))
     changed.extend(stage_shared_nv_runtime(root))
     # NX302J-specific runtime behavior stays in the board overlay only where
     # the shared upstream implementation cannot be used unchanged.
