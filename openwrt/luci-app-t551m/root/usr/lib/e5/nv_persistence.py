@@ -32,8 +32,9 @@ import time
 PAIRS = (('nr_fixnv1_a', 'nr_fixnv2_a'), ('nr_fixnv1_b', 'nr_fixnv2_b'),
          ('nr_runtimenv1', 'nr_runtimenv2'))
 
-PROFILES = {'e5', 't551m', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60', 'nx302j'}
-READ_ONLY_PROFILES = frozenset({'nx302j'})
+PROFILES = {'e5', 't551m', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60'}
+READ_ONLY_PROFILES = frozenset()
+PROFILE_NAME = re.compile(r'^[a-z0-9_]+$')
 NAMES = ('nr_fixnv1_a', 'nr_fixnv2_a', 'nr_fixnv1_b', 'nr_fixnv2_b',
          'nr_runtimenv1', 'nr_runtimenv2', 'nr_deltanv_a', 'nr_deltanv_b', 'calinv')
 METHODS = {'status': {}, 'preview': {'direction': ''},
@@ -45,6 +46,28 @@ METHODS = {'status': {}, 'preview': {'direction': ''},
 
 class NVError(RuntimeError):
     pass
+
+
+def profile_read_only(root):
+    root = Path(root)
+    if (root / 'etc/e5/nv-read-only').is_file():
+        return True
+    try:
+        profile = (root / 'etc/e5/device-profile').read_text().strip()
+    except OSError:
+        return False
+    return profile in READ_ONLY_PROFILES
+
+
+def profile_allowed(root, profile):
+    if profile in PROFILES:
+        return True
+    root = Path(root)
+    return (
+        (root / 'etc/e5/nv-read-only').is_file()
+        and isinstance(profile, str)
+        and bool(PROFILE_NAME.fullmatch(profile))
+    )
 
 
 def digest(path):
@@ -297,7 +320,7 @@ def factory_archive(root, output, devices=None):
     root = Path(root)
     if (root/'opt/e5/nv-import.json').exists() or (root/'etc/e5-nv/writeback.json').exists():
         raise NVError('nv_recovery_pending')
-    if (root/'etc/e5/device-profile').read_text().strip() in READ_ONLY_PROFILES:
+    if profile_read_only(root):
         raise NVError('nv_read_only')
     manager = Manager(root, devices)
     profile, slot = manager.identity()
@@ -349,7 +372,7 @@ def archive_quiet(root, output):
     if (root/'opt/e5/nv-import.json').exists() or (root/'etc/e5-nv/writeback.json').exists():
         raise NVError('nv_recovery_pending')
     profile = (root/'etc/e5/device-profile').read_text().strip()
-    if profile not in PROFILES: raise NVError('nv_profile_unknown')
+    if not profile_allowed(root, profile): raise NVError('nv_profile_unknown')
     store = root/'opt/e5/nv'
     if store.is_symlink(): raise NVError('nv_unsafe_path')
     if not store.exists(): return False
@@ -451,11 +474,7 @@ class Manager:
         self.devices = devices
 
     def _read_only(self):
-        path = self.root/'etc/e5/device-profile'
-        try:
-            return path.read_text().strip() in READ_ONLY_PROFILES
-        except OSError:
-            return False
+        return profile_read_only(self.root)
 
     def map(self):
         if self.devices is not None:
@@ -489,7 +508,7 @@ class Manager:
 
     def identity(self):
         profile = (self.root/'etc/e5/device-profile').read_text().strip()
-        if profile not in PROFILES: raise NVError('nv_profile_unknown')
+        if not profile_allowed(self.root, profile): raise NVError('nv_profile_unknown')
         policy_path = self.root/'etc/e5/modem-slot'
         policy = policy_path.read_text().strip() if policy_path.exists() else None
         if policy is not None and policy not in ('a', 'b', 'current'):

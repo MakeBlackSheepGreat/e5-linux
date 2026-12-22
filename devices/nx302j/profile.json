@@ -1,5 +1,6 @@
 {
   "profile": "nx302j",
+  "hostname": "Xiaoniu",
   "bringup": true,
   "release_ready": false,
   "android_models": [

@@ -347,7 +347,7 @@ class SafeStatusTests(unittest.TestCase):
 
 
 class StagingTests(unittest.TestCase):
-    def test_stage_installs_only_rpc_and_acl_with_modes(self):
+    def test_stage_installs_rpc_acl_and_read_only_policy_with_modes(self):
         with tempfile.TemporaryDirectory() as folder:
             root = make_root(Path(folder))
             before = snapshot(root)
@@ -359,7 +359,7 @@ class StagingTests(unittest.TestCase):
             }
             self.assertEqual(
                 changed,
-                {STAGE.RPC_PATH, STAGE.ACL_PATH},
+                {STAGE.RPC_PATH, STAGE.ACL_PATH, STAGE.READ_ONLY_MARKER},
             )
             self.assertEqual(set(report['changed']), changed)
             rpc = root / STAGE.RPC_PATH
@@ -375,6 +375,10 @@ class StagingTests(unittest.TestCase):
             if os.name != 'nt':
                 self.assertEqual(stat.S_IMODE(rpc.stat().st_mode), 0o755)
                 self.assertEqual(stat.S_IMODE(acl.stat().st_mode), 0o644)
+                self.assertEqual(
+                    stat.S_IMODE((root / STAGE.READ_ONLY_MARKER).stat().st_mode),
+                    0o644,
+                )
             self.assertEqual(STAGE.check(root)['issues'], ())
             self.assertFalse((root / 'etc/e5-nv/writeback.json').exists())
 

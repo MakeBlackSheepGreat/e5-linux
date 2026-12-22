@@ -12,6 +12,11 @@ import urllib.request
 
 TOP = Path(__file__).resolve().parents[2]
 source_bytes = runpy.run_path(str(TOP / 'devices/staging.py'))['source_bytes']
+SUPPORTED_PROFILES = tuple(sorted(
+    path.name
+    for path in (TOP / 'devices').iterdir()
+    if path.is_dir() and (path / 'stage.py').is_file()
+))
 PACKAGES = {
     'luci-theme-aurora-1.4.0-r20260920.apk':
         ('luci-theme-aurora', '1.4.0', '05f9015e0a4e2859f6a153f69e472f2984481490d4ce6db19b8a41bba7264f1e'),
@@ -25,7 +30,7 @@ PACKAGES = {
 
 
 def stage(root, profile='t551m'):
-    if profile not in ('t551m', 'e5', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60', 'nx302j'):
+    if profile not in SUPPORTED_PROFILES:
         raise ValueError('Unknown device profile: ' + profile)
     root = Path(root)
     # Also stage into archive-only roots; the defaults hook patches package
@@ -60,7 +65,7 @@ def stage(root, profile='t551m'):
             if profile == 'e5' and src.relative_to(plugin / srcdir).as_posix() == 'etc/config/unisoc_modem':
                 # B38 omission belongs to the T551M firmware, not the shared UI.
                 target.write_bytes(target.read_bytes().replace(b"'1,3,5,8,34,39,40,41'", b"'1,3,5,8,34,38,39,40,41'"))
-            if profile in ('m8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60', 'nx302j') and src.relative_to(plugin / srcdir).as_posix() == 'etc/config/unisoc_modem':
+            if profile not in ('e5', 't551m') and src.relative_to(plugin / srcdir).as_posix() == 'etc/config/unisoc_modem':
                 # Discover this modem's capabilities; no donor band allowlist.
                 target.write_bytes(b''.join(line for line in target.read_bytes().splitlines(keepends=True)
                                            if b'option lte_supported_bands ' not in line))
@@ -174,7 +179,7 @@ if __name__ == '__main__':
     group.add_argument('--root', type=Path)
     group.add_argument('--archive', type=Path)
     ap.add_argument('--profile', default='t551m',
-                    choices=('e5','t551m','m8','t512n','yuanhang41s','k1','lym10k','changxing60','y60','nx302j'))
+                    choices=SUPPORTED_PROFILES)
     args = ap.parse_args()
     if args.root:
         stage(args.root, profile=args.profile)

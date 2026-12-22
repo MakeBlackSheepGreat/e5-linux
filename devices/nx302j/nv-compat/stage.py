@@ -23,6 +23,7 @@ PROFILE = 'nx302j'
 PROFILE_MARKER = 'etc/e5/device-profile'
 RPC_PATH = 'usr/libexec/rpcd/e5-nv'
 ACL_PATH = 'usr/share/rpcd/acl.d/e5-nv.json'
+READ_ONLY_MARKER = 'etc/e5/nv-read-only'
 
 MAX_HELPER_BYTES = 128 * 1024
 MAX_ACL_BYTES = 32 * 1024
@@ -272,6 +273,7 @@ def _outputs() -> dict[str, tuple[bytes, int]]:
     return {
         RPC_PATH: (_safe_rpc_bytes(), 0o755),
         ACL_PATH: (_safe_acl_bytes(), 0o644),
+        READ_ONLY_MARKER: (b'read-only\n', 0o644),
     }
 
 

@@ -58,6 +58,27 @@ class AddressRecovery(unittest.TestCase):
             self.assertFalse(bt.prepare(root))
             self.assertEqual(result, firmware.read_bytes())
 
+    def test_preserve_policy_validates_rf_and_never_rewrites_pskey(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile = root / 'etc/e5/device-profile'
+            firmware = root / 'lib/firmware/sprd/marlin3lite_pskey.bin'
+            rf = firmware.with_name('marlin3lite_rf.bin')
+            policy = root / 'etc/e5/bluetooth-address-policy'
+            for path in (profile, firmware, rf, policy):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            profile.write_text('customboard\n')
+            policy.write_text('preserve\n')
+            original = bytes(range(20)) + bytes.fromhex('010000000002') + bytes(range(150))
+            firmware.write_bytes(original)
+            rf.write_bytes(bytes(252))
+            self.assertFalse(bt.prepare(root))
+            self.assertEqual(firmware.read_bytes(), original)
+            rf.write_bytes(bytes(251))
+            with self.assertRaisesRegex(ValueError, 'preserved RF layout'):
+                bt.prepare(root)
+            self.assertEqual(firmware.read_bytes(), original)
+
     def test_placeholder_and_multicast_addresses_rejected(self):
         for value in ('', '00:00:00:00:00:00', 'ff:ff:ff:ff:ff:ff',
                       '41:45:da:12:34:56', '40:45:da:12:34:zz'):

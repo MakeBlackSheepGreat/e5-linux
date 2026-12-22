@@ -132,7 +132,12 @@ class BuildRegistration(unittest.TestCase):
         source = (TOP / "devices/m8/prepare-root.py").read_text(
             encoding="utf-8",
         )
-        self.assertIn("stage(root, panfrost=True)", source)
+        self.assertIn("stage_prepared_root", source)
+        stage_source = (HERE / "stage.py").read_text(encoding="utf-8")
+        self.assertIn("def stage_prepared_root(root):", stage_source)
+        self.assertIn("return stage(root, panfrost=True)", stage_source)
+        prepare = runpy.run_path(str(TOP / "devices/m8/prepare-root.py"))
+        self.assertEqual(prepare["profile_hostname"]("nx302j"), "Xiaoniu")
 
     def test_nx302j_partition_update_accepts_existing_mu300root_name(self):
         stage = (TOP / "openwrt/device-stage-part-update.sh").read_text(encoding="utf-8")
@@ -211,12 +216,13 @@ class BuildRegistration(unittest.TestCase):
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
         self.addCleanup(sys.modules.pop, spec.name, None)
-        self.assertIn("nx302j", module.PROFILES)
+        self.assertNotIn("nx302j", module.PROFILES)
         with tempfile.TemporaryDirectory(prefix="nx302j-nv-readonly-") as temporary:
             root = Path(temporary)
             marker = root / "etc/e5/device-profile"
             marker.parent.mkdir(parents=True)
             marker.write_text("nx302j\n")
+            (root / "etc/e5/nv-read-only").write_text("read-only\n")
             manager = module.Manager(root)
             for action in (
                 lambda: manager.preview("from-original"),

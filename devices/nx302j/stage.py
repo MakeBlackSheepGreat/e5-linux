@@ -768,6 +768,12 @@ def stage_identity(root):
 
     _write_if_changed(root / 'etc/e5/device-model', IDENTITY_MODEL + '\n', 0o644)
     _write_if_changed(root / 'etc/e5/device-hostname', IDENTITY_HOSTNAME + '\n', 0o644)
+    _write_if_changed(root / 'etc/e5/e5-at-scoped', '1\n', 0o644)
+    _write_if_changed(
+        root / 'etc/e5/bluetooth-address-policy',
+        'preserve\n',
+        0o644,
+    )
     _write_if_changed(root / 'etc/e5linux/default-boot', 'linux\n', 0o644)
     _write_if_changed(root / 'etc/e5/part-root', 'mu300root /dev/sda\n', 0o644)
     _write_if_changed(root / 'etc/e5/part-autoboot', b'', 0o644)
@@ -3064,6 +3070,11 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
     }
     report = _rewrite_report_paths(report, planned_root, real_root)
     return _filter_report_changes(report, plan['changed'])
+
+
+def stage_prepared_root(root):
+    """Board hook used by the shared clean-root preparation pipeline."""
+    return stage(root, panfrost=True)
 
 
 if __name__ == '__main__':

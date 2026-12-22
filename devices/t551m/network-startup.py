@@ -361,7 +361,7 @@ def patch_vendor_startup(root):
 
 
 def patch_root(root, profile='t551m'):
-    if profile not in ('t551m', 'e5', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60', 'nx302j'):
+    if not isinstance(profile, str) or not re.fullmatch(r'[a-z0-9_]+', profile):
         raise ValueError('Unknown device profile: ' + profile)
     patch_vendor_startup(root)
     # Also install through the on-device update hook, after package defaults.
@@ -583,8 +583,13 @@ def patch_root(root, profile='t551m'):
 
 
 if __name__ == '__main__':
+    def profile_name(value):
+        if not re.fullmatch(r'[a-z0-9_]+', value):
+            raise argparse.ArgumentTypeError('invalid device profile: ' + value)
+        return value
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--profile', choices=('t551m', 'e5', 'm8', 't512n', 'yuanhang41s', 'k1', 'lym10k', 'changxing60', 'y60', 'nx302j'), default='t551m')
+    parser.add_argument('--profile', type=profile_name, default='t551m')
     args = parser.parse_args()
     patch_root(args.root, args.profile)

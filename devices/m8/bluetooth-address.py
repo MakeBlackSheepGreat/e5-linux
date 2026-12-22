@@ -17,7 +17,7 @@ def parse_address(value):
 
 def prepare(root=Path('/')):
     profile = (root / 'etc/e5/device-profile').read_text().strip()
-    if profile not in ('m8', 'k1', 'changxing60', 'y60', 'nx302j'):
+    if not re.fullmatch(r'[a-z0-9_]+', profile):
         raise ValueError('M8-family profile required')
     path = root / 'lib/firmware/sprd/marlin3lite_pskey.bin'
     data = bytearray(path.read_bytes())
@@ -25,10 +25,12 @@ def prepare(root=Path('/')):
         raise ValueError('Unexpected Marlin3Lite PSKEY layout')
     # The existing collector writes device_addr (six HCI-order bytes) at 20.
     current = ':'.join(f'{v:02x}' for v in reversed(data[20:26]))
-    if profile == 'nx302j':
+    policy_path = root / 'etc/e5/bluetooth-address-policy'
+    policy = policy_path.read_text().strip() if policy_path.is_file() else ''
+    if policy == 'preserve':
         rf = path.with_name('marlin3lite_rf.bin')
         if rf.is_symlink() or not rf.is_file() or rf.stat().st_size != 252:
-            raise ValueError('Unexpected NX302J RF layout')
+            raise ValueError('Unexpected preserved RF layout')
         parse_address(current)
         return False
     try:
