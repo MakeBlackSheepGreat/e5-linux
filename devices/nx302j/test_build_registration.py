@@ -121,6 +121,14 @@ class BuildRegistration(unittest.TestCase):
         self.assertIn("--no-scripts", add)
         self.assertEqual(add[-2:], ["add", "pkg"])
 
+    def test_nx302j_partition_update_accepts_existing_mu300root_name(self):
+        stage = (TOP / "openwrt/device-stage-part-update.sh").read_text(encoding="utf-8")
+        self.assertIn('PARTNAME=mu300root', stage)
+        self.assertIn('[ "$source_profile" = nx302j ]', stage)
+        offline = (TOP / "boot/part-update.sh").read_text(encoding="utf-8")
+        self.assertIn('PARTNAME=mu300root', offline)
+        self.assertIn('[ "$PROFILE" = nx302j ]', offline)
+
     def test_device_overlay_stages_required_files_and_rejects_unsafe_links(self):
         stage = runpy.run_path(str(HERE / "stage.py"))
         with tempfile.TemporaryDirectory(prefix="nx302j-device-") as temporary:

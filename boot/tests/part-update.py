@@ -25,7 +25,9 @@ def archive(path, files):
 
 
 class OfflineUpdate(unittest.TestCase):
-    def exercise(self, fault='ok', kind='part', raw_card=False, nv_present=False, original=False, ram_after_nv=None):
+    def exercise(self, fault='ok', kind='part', raw_card=False, nv_present=False,
+                 original=False, ram_after_nv=None, profile='t551m',
+                 partname='e5root', expect_part_reject=False):
         with tempfile.TemporaryDirectory(prefix='e5-offline-update-') as folder:
             root = Path(folder)
             old = root / 'old'; new = root / 'new'; ram = root / 'run'
@@ -33,7 +35,7 @@ class OfflineUpdate(unittest.TestCase):
             pending = old / '.e5-update'; pending.mkdir(parents=True)
             (old / 'etc/e5').mkdir(parents=True)
             (old / 'etc/e5/part-root').write_text('e5root /dev/mmcblk0\n')
-            (old / 'etc/e5/device-profile').write_text('t551m\n')
+            (old / 'etc/e5/device-profile').write_text(profile + '\n')
             nv_source = TOP/'openwrt/luci-app-t551m/root/usr/lib/e5/nv_persistence.py'
             nv = runpy.run_path(str(nv_source))
             if nv_present:
@@ -64,7 +66,7 @@ class OfflineUpdate(unittest.TestCase):
             (esim/'esim.css').write_text('new wallpaper-aware CSS')
             (esim/'esim.js').write_text('new theme-aware JS')
             (base/'etc/e5/release.json').write_text(json.dumps({'image_version':'new release'}))
-            (base / 'etc/e5/device-profile').write_text('t551m\n')
+            (base / 'etc/e5/device-profile').write_text(profile + '\n')
             (base / 'etc/e5/image-version').write_text('new release\n')
             (base / 'sbin').mkdir(); (base / 'sbin/init').write_text('#!/bin/sh\n'); (base / 'sbin/init').chmod(0o755)
             image = root / 'image'
@@ -76,7 +78,7 @@ class OfflineUpdate(unittest.TestCase):
             wireless="config wifi-iface user_ap\n option ssid '自己的热点'\n option encryption 'psk2+ccmp'\n option key 'user-new-password!'\n"
             archive(pending / 'settings.tar', {'etc/config/wireless':wireless.encode(),
                 **({'etc/e5/sd-root':b'e5-openwrt-sd\n', 'etc/e5/sd-gen':b'7\n'} if kind == 'sd' else {}),
-                'etc/e5/image-version':b'OLD release', 'etc/e5/device-profile':b't551m\n',
+                'etc/e5/image-version':b'OLD release', 'etc/e5/device-profile':(profile+'\n').encode(),
                 'etc/e5-infoscreen/plugins/phone/phone.js':b'old phone code',
                 'etc/e5-infoscreen/plugins/esim/manifest.json':b'{"id":"esim","version":"old"}',
                 'etc/e5-infoscreen/plugins/esim/esim.css':b'old opaque CSS',
@@ -92,7 +94,7 @@ class OfflineUpdate(unittest.TestCase):
                 for n in ('openwrt.ext4.gz','firmware.tar','settings.tar','ext4-tools.tar'))
             (pending / 'SHA256SUMS').write_text(hashes)
             cid = 'b'*32
-            (pending / 'request').write_text(f'VERSION=1\n'+('KIND=sd\n' if kind == 'sd' else '')+f'CID={cid}\nROOT_BYTES={96<<20}\nRAW_BYTES={len(raw)}\nRAW_SHA256={hashlib.sha256(raw).hexdigest()}\nPROFILE=t551m\n')
+            (pending / 'request').write_text(f'VERSION=1\n'+('KIND=sd\n' if kind == 'sd' else '')+f'CID={cid}\nROOT_BYTES={96<<20}\nRAW_BYTES={len(raw)}\nRAW_SHA256={hashlib.sha256(raw).hexdigest()}\nPROFILE={profile}\n')
             if original:
                 with (pending/'request').open('a') as request:request.write('NV_POLICY=original\n')
             name = ('mmcblk1' if raw_card else 'mmcblk1p1') if kind == 'sd' else 'mmcblk0p71'
@@ -100,7 +102,7 @@ class OfflineUpdate(unittest.TestCase):
             device = root / 'dev' / name; device.parent.mkdir()
             with device.open('wb') as stream: stream.truncate(96<<20)
             for path, content in (
-                (f'sys/class/block/{name}/uevent','PARTNAME=old-card\n' if kind == 'sd' else 'PARTNAME=e5root\n'),
+                (f'sys/class/block/{name}/uevent','PARTNAME=old-card\n' if kind == 'sd' else f'PARTNAME={partname}\n'),
                 (f'sys/class/block/{name}/dev','179:71\n'),
                 (f'sys/class/block/{disk}/device/cid',cid+'\n'),
                 (f'sys/class/block/{disk}/device/type', 'SD\n' if kind == 'sd' and fault != 'emmc' else 'MMC\n'),
@@ -149,7 +151,7 @@ reboot() {{ echo REBOOT >> "{root}/calls"; }}
 '''+code+'\npart_update_pending\n'
             result = subprocess.run(['busybox','ash'],input=harness,text=True,capture_output=True,timeout=30)
             calls = (root/'calls').read_text() if (root/'calls').exists() else ''
-            if fault == 'ok':
+            if fault == 'ok' and not expect_part_reject:
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                 self.assertLess(calls.index('unmount '+str(mountpoint)),calls.index('WRITE'))
                 self.assertIn('REBOOT',calls)
@@ -185,6 +187,10 @@ reboot() {{ echo REBOOT >> "{root}/calls"; }}
 
     def test_update_preserves_capacity_settings_firmware_and_new_phone_code(self): self.exercise()
     def test_internal_update_preserves_complete_nv_and_origin(self): self.exercise(nv_present=True)
+    def test_nx302j_internal_update_accepts_mu300root_partition(self):
+        self.exercise(profile='nx302j', partname='mu300root')
+    def test_non_nx_profile_still_rejects_mu300root_partition(self):
+        self.exercise(profile='t551m', partname='mu300root', expect_part_reject=True)
     def test_allocated_nv_archive_is_not_counted_against_remaining_ram(self): self.exercise(nv_present=True,ram_after_nv=550000)
     def test_tf_update_preserves_complete_nv_and_origin(self): self.exercise(kind='sd',nv_present=True)
     def test_invalid_nv_stops_before_overwriting_old_root(self): self.exercise('nv-corrupt',nv_present=True)

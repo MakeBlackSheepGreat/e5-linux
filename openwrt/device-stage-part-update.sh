@@ -24,16 +24,19 @@ flock -n 9 || { echo 'another partition update is running' >&2; exit 1; }
 [ ! -L /.e5-update ] || { echo 'unsafe update staging directory' >&2; exit 1; }
 kind=part
 [ ! -f /etc/e5/sd-root ] || kind=sd
+source_profile=${E5_UPDATE_SOURCE_PROFILE:-${E5_UPDATE_PROFILE:?}}
 dev=$(cat "/run/e5linux/$kind-root-dev")
 node=${dev##*/}; disk=$(e5_storage_root_disk "$node")
 [ -b "$dev" ]
 if [ "$kind" = part ]; then
-    grep -qx PARTNAME=e5root "/sys/class/block/$node/uevent"
+    if ! grep -qx PARTNAME=e5root "/sys/class/block/$node/uevent"; then
+        [ "$source_profile" = nx302j ] &&
+            grep -qx PARTNAME=mu300root "/sys/class/block/$node/uevent"
+    fi
 else
     [ "$(cat /sys/class/block/$disk/device/type)" = SD ]
 fi
 [ "$(awk '$2=="/" {print $1}' /proc/mounts | tail -1)" = "$dev" ]
-source_profile=${E5_UPDATE_SOURCE_PROFILE:-${E5_UPDATE_PROFILE:?}}
 case "$source_profile:${E5_UPDATE_PROFILE:?}" in *[!a-z0-9:-]*|:*|*:) exit 1 ;; esac
 [ "$(cat /etc/e5/device-profile)" = "$source_profile" ]
 bytes=$(( $(cat "/sys/class/block/$node/size") * 512 ))

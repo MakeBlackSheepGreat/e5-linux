@@ -33,7 +33,13 @@ part_update_pending() {
         esac
     done
     case "$KIND" in
-        part) grep -qx PARTNAME=e5root "/sys/class/block/$node/uevent" || { umount "$mp"; return 1; } ;;
+        part)
+            if ! grep -qx PARTNAME=e5root "/sys/class/block/$node/uevent"; then
+                [ "$PROFILE" = nx302j ] &&
+                    grep -qx PARTNAME=mu300root "/sys/class/block/$node/uevent" ||
+                    { umount "$mp"; return 1; }
+            fi
+            ;;
         sd) [ "$(cat /sys/class/block/$disk/device/type)" = SD ] || { umount "$mp"; return 1; } ;;
         *) umount "$mp"; return 1 ;;
     esac
