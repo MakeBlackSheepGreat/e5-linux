@@ -28,7 +28,7 @@ def shell_command():
 
 
 class Discovery(unittest.TestCase):
-    def test_firmware_is_ready_before_touch_probe_even_without_early_wcn(self):
+    def test_firmware_is_ready_before_touch_probe_and_always_probed(self):
         loop = INIT[INIT.index('\nloaded=0\n') + 1:INIT.index('\nmdev -s\nlog "stage=modules-done')]
         with tempfile.TemporaryDirectory(prefix='e5-module-firmware-') as directory:
             root = Path(directory)
@@ -60,8 +60,7 @@ log() { echo "$*"; }
                     result = subprocess.run(shell_command(), input=script,
                                             text=True, capture_output=True, check=True)
                     self.assertIn('failed=0', result.stdout)
-                    self.assertEqual(result.stdout.count('firmware\n'),
-                                     sum(m in ('st7123.ko', 'chipone_tddi.ko', 'wcn_bsp.ko') for m in modules))
+                    self.assertEqual(result.stdout.count('firmware\n'), 1)
                     if 'st7123.ko' in modules:
                         self.assertLess(result.stdout.index('firmware\n'), result.stdout.index('module st7123.ko'))
 

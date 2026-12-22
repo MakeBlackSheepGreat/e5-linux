@@ -414,6 +414,7 @@ early_wcn_ready() {
 
 loaded=0
 failed=0
+early_firmware_done=0
 if [ -f /etc/module-order ]; then
     while read module; do
         [ -n "$module" ] || continue
@@ -421,7 +422,12 @@ if [ -f /etc/module-order ]; then
         # It precedes WCN (and some profiles load WCN only after switch_root),
         # so waiting for wcn_bsp leaves touch permanently unbound with ENOENT.
         case "$module" in
-            st7123.ko|chipone_tddi.ko|axs15205.ko|wcn_bsp.ko) early_device_firmware ;;
+            st7123.ko|chipone_tddi.ko|axs15205.ko|wcn_bsp.ko)
+                if [ "$early_firmware_done" = 0 ]; then
+                    early_device_firmware
+                    early_firmware_done=1
+                fi
+                ;;
         esac
         if insmod "/linux-modules/$module" 2>/run/insmod.err; then
             loaded=$((loaded + 1))
@@ -430,6 +436,12 @@ if [ -f /etc/module-order ]; then
             log "insmod-fail $module $(cat /run/insmod.err)"
         fi
     done < /etc/module-order
+fi
+# Profiles may have no WCN or touch driver in the initramfs module cohort.
+# Firmware discovery also arms a pending internal-root update, so it must
+# still run once after module loading rather than being skipped entirely.
+if [ "$early_firmware_done" = 0 ]; then
+    early_device_firmware
 fi
 mdev -s
 log "stage=modules-done loaded=$loaded failed=$failed"
