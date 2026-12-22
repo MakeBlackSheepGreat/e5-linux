@@ -201,6 +201,27 @@ class UpstreamRecognition(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unknown e5 dash.uc source sha256'):
             stage.restore_e5_dash(dash + b'\n')
 
+    def test_nx_board_staged_api_is_accepted_by_hotspot_stage(self):
+        common = runpy.run_path(
+            str(E5_ROOT / 'devices/common/infoscreen/stage.py')
+        )
+        sources = common['sources']()
+        nx_stage = runpy.run_path(str(E5_ROOT / 'devices/nx302j/stage.py'))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative, data in (
+                ('usr/share/e5-infoscreen/api.uc', sources['api.uc']),
+                ('usr/share/e5-infoscreen/settings.uc', sources['settings.uc']),
+            ):
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(data, encoding='utf-8')
+            nx_stage['stage_screen_power_paths'](root)
+            staged = (root / stage.COMMON_API).read_bytes()
+            restored, changed = stage.restore_common_api(staged)
+            self.assertFalse(changed)
+            self.assertEqual(restored, staged)
+
     def test_board_module_contains_nx_extensions_and_upstream_contract(self):
         source = stage._template_bytes().decode('utf8')
         self.assertIn(
