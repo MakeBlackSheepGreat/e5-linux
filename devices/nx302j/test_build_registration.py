@@ -113,6 +113,14 @@ class BuildRegistration(unittest.TestCase):
             source.index("stage_ufi_plugin"),
         )
 
+    def test_host_apk_update_does_not_receive_add_only_flag(self):
+        builder = runpy.run_path(str(TOP / "openwrt/build-profile-tf.py"))
+        update = builder["host_apk_command"]("/bin/apk", "/root", "update")
+        self.assertNotIn("--no-scripts", update)
+        add = builder["host_apk_command"]("/bin/apk", "/root", "add", "pkg")
+        self.assertIn("--no-scripts", add)
+        self.assertEqual(add[-2:], ["add", "pkg"])
+
     def test_device_overlay_stages_required_files_and_rejects_unsafe_links(self):
         stage = runpy.run_path(str(HERE / "stage.py"))
         with tempfile.TemporaryDirectory(prefix="nx302j-device-") as temporary:

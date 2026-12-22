@@ -60,10 +60,14 @@ def installed_packages(root):
 
 
 def host_apk_command(apk, root, *args):
-    return [
+    command = [
         str(apk), '--root', str(root), '--arch', 'aarch64_generic',
-        '--allow-untrusted', '--no-progress', '--no-scripts', *args,
+        '--allow-untrusted', '--no-progress',
     ]
+    if not args or args[0] != 'update':
+        command.append('--no-scripts')
+    command.extend(args)
+    return command
 
 
 def write_host_wrappers(work, root, apk, qemu):
