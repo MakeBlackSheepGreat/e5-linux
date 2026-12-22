@@ -116,6 +116,7 @@ class DisplayLtsTests(unittest.TestCase):
                 [
                     mod.KCONFIG,
                     mod.DPHY_API,
+                    mod.DPHY,
                     mod.DPU,
                     mod.CRTC,
                     mod.DSI,
@@ -187,6 +188,16 @@ class DisplayLtsTests(unittest.TestCase):
         self.assertEqual(dphy.count(mod.DPHY_SKIP_PREAMBLE.old), 0)
         self.assertIn("\tdphy_hal_test_clr(dphy, 0);", dphy)
         self.assertIn("\tdphy_hal_rstz(dphy, 1);", dphy)
+
+        dphy_ctrl = (self.root / mod.DPHY).read_text(encoding="utf-8")
+        self.assertIn("#include <linux/delay.h>", dphy_ctrl)
+        self.assertIn("static int sprd_dphy_init_retry", dphy_ctrl)
+        self.assertIn("ret = sprd_dphy_init_retry(dphy);", dphy_ctrl)
+        self.assertIn("usleep_range(1000, 2000);", dphy_ctrl)
+        self.assertEqual(
+            dphy_ctrl.count("sprd_dphy_init_retry(dphy);"),
+            1,
+        )
 
         panel = (self.root / mod.PANEL).read_text(encoding="utf-8")
         self.assertLess(

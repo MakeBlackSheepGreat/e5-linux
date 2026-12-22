@@ -100,6 +100,10 @@ DISPLAY_GATE_ROOT = '/'
 DISPLAY_GATE_LOG_WINDOW = 120.0
 DISPLAY_GATE_LOG_LIMIT = 2 * 1024 * 1024
 DISPLAY_GATE_MAX_RECORDS = 8192
+TRANSIENT_DISPLAY_FAULT_CATEGORIES = frozenset((
+    'dphy', 'te', 'esd', 'underflow', 'dsi_fifo',
+))
+ESD_RECOVERY_END_MARKER = 'esd recovery end'
 DMESG_TIME = re.compile(r'^(?:<\d+>)?\[\s*(\d+(?:\.\d+)?)\]\s*(.*)$')
 KMSG_RECORD = re.compile(r'^(\d+),(\d+),(\d+),[-+A-Za-z0-9]*;(.*)$')
 
@@ -216,9 +220,9 @@ def _gate_categories(line):
     if (re.search(r'\bte\b', lowered) and
             any(marker in lowered for marker in ('timeout', 'fail', 'error'))):
         categories.append('te')
-    if 'esd' in lowered and any(
+    if ('esd' in lowered and ESD_RECOVERY_END_MARKER not in lowered and any(
             marker in lowered for marker in (
-                'timeout', 'fail', 'error', 'recovery', 'detect', 'trigger')):
+                'timeout', 'fail', 'error', 'recovery', 'detect', 'trigger'))):
         categories.append('esd')
     if 'underflow' in lowered:
         categories.append('underflow')
@@ -258,18 +262,35 @@ def inspect_display_gate_log(root, window=DISPLAY_GATE_LOG_WINDOW):
             'detail': error,
         }
     threshold = None if uptime is None else uptime - window
-    recent_count = 0
-    categories = set()
+    recent_entries = []
     for raw_line in text.splitlines():
         timestamp, message = _gate_parse_record(raw_line)
+        if (ESD_RECOVERY_END_MARKER in message.casefold() and
+                timestamp is not None):
+            recent_entries = [
+                entry for entry in recent_entries
+                if not (
+                    entry[0] is not None
+                    and entry[0] <= timestamp
+                    and set(entry[1]).issubset(
+                        TRANSIENT_DISPLAY_FAULT_CATEGORIES
+                    )
+                )
+            ]
+            continue
         found = _gate_categories(message)
         if not found:
             continue
         if (timestamp is not None and threshold is not None and
                 timestamp < threshold):
             continue
-        recent_count += 1
-        categories.update(found)
+        recent_entries.append((timestamp, found))
+    recent_count = len(recent_entries)
+    categories = {
+        category
+        for _, found in recent_entries
+        for category in found
+    }
     return {
         'ok': recent_count == 0,
         'available': True,

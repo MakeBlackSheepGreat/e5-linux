@@ -75,6 +75,10 @@ DEFAULT_QUERY_RETRY = 2.0
 DEFAULT_LOG_WINDOW = 120.0
 KERNEL_LOG_MAX_BYTES = 2 * 1024 * 1024
 KERNEL_LOG_MAX_RECORDS = 8192
+TRANSIENT_DISPLAY_FAULT_CATEGORIES = frozenset((
+    "dphy", "te", "esd", "underflow", "dsi_fifo",
+))
+ESD_RECOVERY_END_MARKER = "esd recovery end"
 MAX_COMMAND_OUTPUT = 2048
 DMESG_TIME = re.compile(r"^(?:<\d+>)?\[\s*(\d+(?:\.\d+)?)\]\s*(.*)$")
 KMSG_RECORD = re.compile(r"^(\d+),(\d+),(\d+),[-+A-Za-z0-9]*;(.*)$")
@@ -555,15 +559,20 @@ def classify_kernel_line(line: str) -> tuple[str, ...]:
         marker in lowered for marker in ("timeout", "fail", "error")
     ):
         categories.append("te")
-    if "esd" in lowered and "esd_enable parse failed" not in lowered and any(
-        marker in lowered
-        for marker in (
-            "timeout",
-            "fail",
-            "error",
-            "recovery",
-            "detect",
-            "trigger",
+    if (
+        "esd" in lowered
+        and "esd_enable parse failed" not in lowered
+        and ESD_RECOVERY_END_MARKER not in lowered
+        and any(
+            marker in lowered
+            for marker in (
+                "timeout",
+                "fail",
+                "error",
+                "recovery",
+                "detect",
+                "trigger",
+            )
         )
     ):
         categories.append("esd")
@@ -664,9 +673,21 @@ def inspect_kernel_log(config: RecoveryConfig) -> dict:
 
     threshold = None if uptime is None else uptime - window
     recent = []
-    recent_count = 0
     for raw_line in text.splitlines():
         timestamp, message = parse_kernel_record(raw_line)
+        if (ESD_RECOVERY_END_MARKER in message.casefold()
+                and timestamp is not None):
+            recent = [
+                entry for entry in recent
+                if not (
+                    entry["timestamp"] is not None
+                    and entry["timestamp"] <= timestamp
+                    and set(entry["categories"]).issubset(
+                        TRANSIENT_DISPLAY_FAULT_CATEGORIES
+                    )
+                )
+            ]
+            continue
         categories = classify_kernel_line(message)
         if not categories:
             continue
@@ -677,7 +698,6 @@ def inspect_kernel_log(config: RecoveryConfig) -> dict:
         )
         if not is_recent:
             continue
-        recent_count += 1
         entry = {
             "timestamp": timestamp,
             "age_seconds": (
@@ -689,8 +709,9 @@ def inspect_kernel_log(config: RecoveryConfig) -> dict:
             "message": message[:240],
         }
         recent.append(entry)
-        if len(recent) > 20:
-            recent.pop(0)
+    if len(recent) > 20:
+        recent = recent[-20:]
+    recent_count = len(recent)
     return {
         "ok": recent_count == 0,
         "available": True,

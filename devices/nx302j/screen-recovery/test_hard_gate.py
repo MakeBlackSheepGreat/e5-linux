@@ -332,6 +332,51 @@ class HardGateTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "success")
         self.assertTrue(result["health"]["log_ok"])
 
+    def test_completed_esd_recovery_clears_recovered_display_faults(self):
+        self.prepare_healthy()
+        set_log(
+            self.root,
+            "<4>[  950.000000] [drm] Warning: dpu underflow!\n"
+            "<3>[  951.000000] [drm:sprd_panel_te_check] "
+            "*ERROR* TE esd timeout.\n"
+            "<6>[  952.000000] [drm] ====== esd recovery start ========\n"
+            "<3>[  953.000000] [drm][dphy_wait_pll_locked] "
+            "error: dphy pll can not be locked\n"
+            "<3>[  954.000000] [drm:sprd_dphy_enable [sprd_drm]] "
+            "*ERROR* sprd dphy init failed, power-cycle retry 1\n"
+            "<6>[  955.000000] [drm] ====== esd recovery end =========\n",
+        )
+        recent = runtime.inspect_kernel_log(self.config)
+        self.assertTrue(recent["ok"], recent)
+        self.assertEqual(recent["recent_count"], 0)
+        result = self.run_with_handler()
+        self.assertEqual(result["outcome"], "success")
+        self.assertTrue(result["health"]["log_ok"])
+
+        set_log(
+            self.root,
+            "<4>[  950.000000] [drm] Warning: dpu underflow!\n"
+            "<6>[  952.000000] [drm] ====== esd recovery end =========\n"
+            "<3>[  953.000000] [drm][dphy_wait_pll_locked] "
+            "error: dphy pll can not be locked\n",
+        )
+        after = runtime.inspect_kernel_log(self.config)
+        self.assertFalse(after["ok"])
+        self.assertEqual(after["recent_count"], 1)
+        self.assertIn("dphy", after["recent"][0]["categories"])
+
+        set_log(
+            self.root,
+            "<4>[  950.000000] [drm] Warning: dpu underflow!\n"
+            "<6>[  952.000000] [drm] ====== esd recovery end =========\n"
+            "<0>[  953.000000] watchdog: CPU5: Watchdog detected "
+            "hard LOCKUP on cpu 6\n",
+        )
+        lockup = runtime.inspect_kernel_log(self.config)
+        self.assertFalse(lockup["ok"])
+        self.assertEqual(lockup["recent_count"], 1)
+        self.assertIn("hard_lockup", lockup["recent"][0]["categories"])
+
     def test_missing_kernel_log_fails_closed(self):
         self.prepare_healthy()
         (self.root / "dev/kmsg").unlink()

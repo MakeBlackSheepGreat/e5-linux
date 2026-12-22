@@ -375,6 +375,84 @@ DPHY_SKIP_PREAMBLE = TextPatch(
 """,
 )
 
+DPHY_DELAY_INCLUDE = TextPatch(
+    DPHY,
+    r"""#include <linux/err.h>
+#include <linux/io.h>
+""",
+    r"""#include <linux/delay.h>
+#include <linux/err.h>
+#include <linux/io.h>
+""",
+    "#include <linux/delay.h>",
+)
+
+DPHY_PLL_RETRY = TextPatch(
+    DPHY,
+    r"""int sprd_dphy_enable(struct sprd_dphy *dphy)
+{
+	int ret;
+
+	mutex_lock(&dphy->ctx.lock);
+	if (dphy->glb->power)
+		dphy->glb->power(&dphy->ctx, true);
+	if (dphy->glb->enable)
+		dphy->glb->enable(&dphy->ctx);
+
+	ret = sprd_dphy_init(dphy);
+	if (ret) {
+		mutex_unlock(&dphy->ctx.lock);
+		DRM_ERROR("sprd dphy init failed\n");
+		return -EINVAL;
+	}
+
+	if (dphy->slave) {
+""",
+    r"""static int sprd_dphy_init_retry(struct sprd_dphy *dphy)
+{
+	int attempt;
+	int ret;
+
+	for (attempt = 0; attempt < 3; attempt++) {
+		if (dphy->glb->power)
+			dphy->glb->power(&dphy->ctx, true);
+		if (dphy->glb->enable)
+			dphy->glb->enable(&dphy->ctx);
+
+		ret = sprd_dphy_init(dphy);
+		if (!ret)
+			return 0;
+		if (attempt >= 2)
+			break;
+		DRM_ERROR("sprd dphy init failed, power-cycle retry %d\n",
+			  attempt + 1);
+		if (dphy->glb->disable)
+			dphy->glb->disable(&dphy->ctx);
+		if (dphy->glb->power) {
+			dphy->glb->power(&dphy->ctx, false);
+			usleep_range(1000, 2000);
+		}
+	}
+	return ret;
+}
+
+int sprd_dphy_enable(struct sprd_dphy *dphy)
+{
+	int ret;
+
+	mutex_lock(&dphy->ctx.lock);
+	ret = sprd_dphy_init_retry(dphy);
+	if (ret) {
+		mutex_unlock(&dphy->ctx.lock);
+		DRM_ERROR("sprd dphy init failed\n");
+		return -EINVAL;
+	}
+
+	if (dphy->slave) {
+""",
+    "sprd_dphy_init_retry",
+)
+
 PANEL_PHY_PREFLIGHT_FUNC = TextPatch(
     PANEL,
     r"""static int sprd_panel_probe(struct mipi_dsi_device *slave)
@@ -636,6 +714,13 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
         "Keep the live DPHY AHB port accessible during enable",
         DPHY_API,
         (DPHY_SKIP_PREAMBLE,),
+    ),
+    CheckSpec(
+        "td4160.dphy.pll_retry",
+        "td4160",
+        "Retry DPHY init after a power-domain cycle when PLL lock times out",
+        DPHY,
+        (DPHY_DELAY_INCLUDE, DPHY_PLL_RETRY),
     ),
     CheckSpec(
         "td4160.panel.defer_until_phy",
@@ -943,6 +1028,7 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
         DSI,
         CRTC,
         DPU,
+        DPHY,
         PANEL,
         DPHY_API,
         KCONFIG,
@@ -989,6 +1075,7 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
     )
     apply_parts(CRTC, (CRTC_GUARD_DECL, CRTC_GUARD_COND, CRTC_GUARD_SET))
     apply_parts(DPU, (DPU_IRQ_TRANSITION,))
+    apply_parts(DPHY, (DPHY_DELAY_INCLUDE, DPHY_PLL_RETRY))
     apply_parts(DPHY_API, (DPHY_SKIP_PREAMBLE,))
     apply_parts(
         PANEL,

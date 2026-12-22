@@ -78,6 +78,7 @@ python -B .\e5-linux\devices\nx302j\screen-recovery\generate.py --check <OFFLINE
 - 日志来源为 `/dev/kmsg`，以非阻塞、有界读取方式采集，不消费或清空内核日志；文件缺失、权限不足或读取错误按失败关闭处理。
 - 时间基准为 `/proc/uptime`，默认窗口 120 秒。带时间戳且早于 `uptime - window` 的故障记录允许通过；无时间戳或无法计算时间的故障记录按近期处理。
 - 阻断类别包括 `Unbalanced enable for IRQ 54`、DPHY 错误/PLL 未锁定、TE 超时/错误、ESD 恢复/错误、DPU underflow、hard lockup、DSI FIFO 非空/错误。`dphy driver probe success`、`esd check ok` 等正常记录不触发阻断。
+- 驱动输出完整的 `esd recovery end` 且带有时间戳时，会清除同一时间点之前的 DPHY、TE、ESD、DPU underflow 和 DSI FIFO 瞬时故障记录，因为内核已经完成本次 ESD 恢复；恢复结束后再次出现的故障，以及 IRQ 54、hard lockup 等非显示瞬时故障仍保持阻断。缺少时间戳的恢复结束记录不会清除故障，继续按失败关闭处理。
 - `nx-launch-session` 在调用 `wait_display_prereqs` 前等待 USB NCM+SSH，随后等待完整显示门禁；每次 `launch_lts_web`/`launch_web`（包括 GPU 加速失败后的回退重拉）重新检查门禁，失败返回 2，阻止旧 `e5-session.py` 回退绕过。
 - `gpu-lts.py` 生成的可执行入口在 GPU 探测前检查门禁，并在每次 exec `session.upstream` 前复检；GPU 检查失败或环境设置异常时仍先通过门禁才允许回退。
 

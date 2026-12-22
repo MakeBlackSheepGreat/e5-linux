@@ -221,6 +221,53 @@ class GpuDisplayGateTests(unittest.TestCase):
         )
         self.assertTrue(ok, detail)
 
+    def test_completed_esd_recovery_clears_only_recovered_display_faults(self):
+        write_text(
+            self.gate_root / "dev/kmsg",
+            "<4>[  950.000000] [drm] Warning: dpu underflow!\n"
+            "<3>[  951.000000] [drm:sprd_panel_te_check] "
+            "*ERROR* TE esd timeout.\n"
+            "<6>[  952.000000] [drm] ====== esd recovery start ========\n"
+            "<3>[  953.000000] [drm][dphy_wait_pll_locked] "
+            "error: dphy pll can not be locked\n"
+            "<3>[  954.000000] [drm:sprd_dphy_enable [sprd_drm]] "
+            "*ERROR* sprd dphy init failed, power-cycle retry 1\n"
+            "<6>[  955.000000] [drm] ====== esd recovery end =========\n",
+        )
+        ok, detail = self.launcher["check_display_gate"](
+            root=self.gate_root,
+            window=120,
+        )
+        self.assertTrue(ok, detail)
+
+        write_text(
+            self.gate_root / "dev/kmsg",
+            "<4>[  950.000000] [drm] Warning: dpu underflow!\n"
+            "<6>[  952.000000] [drm] ====== esd recovery end =========\n"
+            "<0>[  953.000000] watchdog: CPU5: Watchdog detected "
+            "hard LOCKUP on cpu 6\n",
+        )
+        ok, detail = self.launcher["check_display_gate"](
+            root=self.gate_root,
+            window=120,
+        )
+        self.assertFalse(ok)
+        self.assertIn("hard_lockup", detail)
+
+        write_text(
+            self.gate_root / "dev/kmsg",
+            "<4>[  950.000000] [drm] Warning: dpu underflow!\n"
+            "<6>[  952.000000] [drm] ====== esd recovery end =========\n"
+            "<3>[  953.000000] [drm][dphy_wait_pll_locked] "
+            "error: dphy pll can not be locked\n",
+        )
+        ok, detail = self.launcher["check_display_gate"](
+            root=self.gate_root,
+            window=120,
+        )
+        self.assertFalse(ok)
+        self.assertIn("dphy", detail)
+
     def test_raw_kmsg_and_missing_log_are_handled(self):
         write_text(
             self.gate_root / "dev/kmsg",
