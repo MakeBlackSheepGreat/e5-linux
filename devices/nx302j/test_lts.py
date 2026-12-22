@@ -15,7 +15,7 @@ class TestLTS(unittest.TestCase):
         self.assertEqual(board['verified_kernel_release'], board['kernel_release'])
         self.assertTrue(board['target_kernel_boot_verified'])
         self.assertRegex(board['trial']['boot_head48_sha256'], r'^[0-9a-f]{64}$')
-        self.assertFalse(board['trial']['timed_reboot_verified'])
+        self.assertTrue(board['trial']['timed_reboot_verified'])
         self.assertFalse(board['release_ready'])
         self.assertIn('CONFIG_LOCALVERSION="' + board['kernel_release'].removeprefix('6.18.54') + '"',
                       (HERE/'kernel.config').read_text().splitlines())

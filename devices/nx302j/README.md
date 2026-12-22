@@ -1,17 +1,18 @@
 # 努比亚小牛 NX302J · P720S15
 
 2026-12-23 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
-当前真机运行完整干净候选 `nx302j-r20261222.210158-g8ba827f8-s97b3c95e`
-（源码 `e5-linux@8ba827f8`）。本轮完成 NX302J BQ2560xx 原厂充电参数的板级适配：
-`charge-recovery-lts.py` 把每次 probe 的 `info` 私有副本默认值设为原厂 Android
-实际编程的 `3.0 A / 4.4 V`（REG02=0xb2 的 fcc 3000 mA；DTB 电池规格 3.4 A/4.4 V），
-保留公共 SDP/CDP/DCP 检测和 JEITA，移除 NX 早期 500 mA 输入硬上限，由 `e5-charge`
-在限充时写 100 mA、恢复时写回 500 mA。`boot_a` 前 48 MiB SHA256 为
-`49905cb0779fb3c3db3ea691cb0b8bb665c43bdbd5cf7f1f5b8b97e0478b22e9`；
+当前真机运行完整干净候选 `nx302j-r20261222.230649-gc598f274-s54aed0d2`
+（源码 `e5-linux@c598f274`）。本轮在 NX302J 板级适配中修复 BQ256xx 健康状态解码：
+固定基线 `bq256xx_charger.c` 的 `POWER_SUPPLY_PROP_HEALTH` 分支用 `state.chrg_stat`（REG08 充电阶段）
+匹配 `CHRG_FAULT` 常量，已计算的 `state.chrg_fault`（REG09 bits 5:4）从未被读取；Fast 充电阶段 0x10
+会误命中输入故障，随后 NTC 表的 `default` 又把所有充电故障覆盖成 GOOD。`charge-recovery-lts.py`
+现改用 `state.chrg_fault`，保持 watchdog、电池过压和充电故障优先于 NTC。真机 Fast 回环期间
+`health=Good`、REG08=0x34、REG09=0x00，恢复 40/80 上限后回到 `N/A`/100 mA 并持续放电。
+`boot_a` 前 48 MiB SHA256 为 `0192103225cc38663102385e4e63503df76744a308455f4735f588ddb3c958ff`；
 Android B 保持原状，Linux A 不写成功位，`release_ready=false`。本轮真机部署、驱动回读、
-写回环、GPU 活动窗口与截图证据在父仓库
-`artifacts/acceptance/20261223-charge-8ba827f/`，前一轮偏压与屏幕联动证据仍在
-`artifacts/acceptance/20261223-bias-2145ba1/`。
+写回环、GPU 频率采样与截图证据在父仓库 `artifacts/acceptance/20261223-charge-c598f27/`。
+Panfrost `profiling=1` 采样连续三个 2 秒窗口 cycles/ns 折算均为约 384 MHz，对应上游 glue
+写死的 `SPRD_DVFS_INDEX_DEFAULT=3`，而设备树 `sprd,dvfs-default=0` 表明原厂默认档位不同，列为未处理差距。
 
 ## 设备验证范围
 
