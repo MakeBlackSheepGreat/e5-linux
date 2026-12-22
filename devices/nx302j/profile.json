@@ -42,7 +42,7 @@
     "battery_charging": true
   },
   "trial": {
-    "candidate": "nx302j-r20261222.143408-gf192cac4-sb21cadb2",
+    "candidate": "nx302j-r20261222.154210-g261d52df-s6094116f",
     "boot_head48_sha256": "a07cbe2f52eae1f3a54f83b9c9a716eeaab16816204a2de9571cd51b2aa7bd8a",
     "root": "sda77:/",
     "android_control_restored": true,
@@ -77,6 +77,7 @@
     "battery_charging": true
   },
   "notes": [
+    "2026-12-22 真机部署最终候选 261d52df。NX302J 显示启动适配层将 Cage/Cog/WPE 调度到 CPU 4-7；触摸释放到扫描输出 P50 156.5→119.0 ms、P95 186.65→125.55 ms，KMS 帧间隔 P95 69.8→39.0 ms，/api/status P95 85.86→72.96 ms。6 轮冷启动核心检查全部通过，3 轮出现 bootloader previous_boot_abnormal 标记且启动变慢但无内核故障。真实 Wi-Fi 客户端接入热点并测得 73.59 Mbps，测试后已恢复实验室 Wi-Fi。full_once 与限充恢复回环通过，蓝牙扫描发现 4 台真实外设但未完成 owned peripheral 配对。",
     "2026-12-22 真机部署完整干净候选 f192cac4，设备页 LAN 改为读取 UCI 实际地址 192.168.77.1，信息屏 9 个主页面与 LuCI 27/27 路由通过。当前候选触摸到扫描输出 P50 158 ms、P95 168.25 ms；KMS 帧间隔 P50 17 ms，转场尾部仍有 50-79 ms 长间隔。Cage、Cog、WPE 持有 Panfrost renderD128，GPU 引擎活动计数仍不可读。官方更新后限充放电继续生效，e5-charge 保持 40/80、input_current_limit=100000 与 iindpm_restore=500000。",
     "2026-12-22 真机从 73a0890 构建并部署干净候选 nx302j-r20261222.134407-g73a08908-s9eb0e77c，boot_a 前 48 MiB 保持 82066931...，Android B 保留、Linux A 未标记成功。标准 netifd 热点设备名改按运行时接口解析，BSSID/owner 已恢复；移除 /opt/nx-e5/nx-charge.uc 兼容入口，充电门控迁至 /usr/libexec/nx302j/nx-charge-mode.py。e5-charge 停充时把 BQ256xx input_current_limit 降到 100 mA，使带电源路径的电池按 stop→start 滞回真实放电，恢复/禁用/退出时还原原限流。真机完成 UFI 热点开关与配置恢复、充电 RPC、Android B 单次启动自动返回，返回后首启稳定超过 224 秒且未出现 DPU/TE/DPHY/IRQ54/watchdog 故障。",
     "2026-12-22 真机已通过官方安装器部署干净候选 27c41793，根文件系统卷标 e5-openwrt，boot_a 前 48 MiB 为 82066931...，默认启动 OpenWrt，Android B 保留，Linux A 不标记成功。",
