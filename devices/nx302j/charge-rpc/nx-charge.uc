@@ -22,6 +22,8 @@ export function controller(root, config) {
         (root ? root + '/sys/class/typec' : '/sys/class/typec');
     const BAT = SYS + '/sc27xx-fgu';
     const CHG = SYS + '/bq256xx-charger';
+    const DISCHARGE_IINDPM = 100000;
+    const DEFAULT_IINDPM = 500000;
     let saved = false;
 
     function read(path) { return trim(fs.readfile(path) || ''); }
@@ -122,6 +124,54 @@ export function controller(root, config) {
         return source;
     }
 
+    function input_limit_number(value) {
+        if (type(value) == 'int')
+            return value >= 100000 && value <= 3200000 ? value : null;
+        let text = trim(value == null ? '' : '' + value);
+        if (!whole(text, /^[0-9]{6,7}$/))
+            return null;
+        let number = int(text);
+        return number >= 100000 && number <= 3200000 ? number : null;
+    }
+
+    function saved_restore_limit(old) {
+        let value = input_limit_number(old?.iindpm_restore);
+        return value != null && value > DISCHARGE_IINDPM ? value : null;
+    }
+
+    function write_input_limit(value) {
+        let path = CHG + '/input_current_limit';
+        let text = '' + value + '\n';
+        if (fs.writefile(path, text) != length(text))
+            die('charge_apply_failed');
+        if (input_limit_number(read(path)) != value)
+            die('charge_apply_failed');
+    }
+
+    // BQ256xx keeps VBUS feeding VSYS after stop. Limit input current while
+    // stopped so the battery supplies the system load and drops toward start,
+    // matching upstream's HiZ discharge behavior on no-power-path chargers.
+    function sync_input_limit(old, stopped, source) {
+        let path = CHG + '/input_current_limit';
+        if (!(fs.stat(path)?.mode & 128))
+            return null;
+        let current = input_limit_number(read(path));
+        let saved = saved_restore_limit(old);
+        if (stopped && !source) {
+            let restore = current != null && current > DISCHARGE_IINDPM
+                ? current : (saved != null ? saved : DEFAULT_IINDPM);
+            if (current != DISCHARGE_IINDPM)
+                write_input_limit(DISCHARGE_IINDPM);
+            return restore;
+        }
+        if (current == null || current <= DISCHARGE_IINDPM) {
+            let restore = saved != null ? saved : DEFAULT_IINDPM;
+            if (restore != null)
+                write_input_limit(restore);
+        }
+        return null;
+    }
+
     // The BQ256xx reports the hardware charge phase, not the last command.
     // Enabling may read back as Trickle (or N/A without VBUS).
     function applyCharge(c) {
@@ -153,7 +203,9 @@ export function controller(root, config) {
         // Hold a new charging request until a sink returns, even without a
         // previous stop. Dropping pending would make the next tick a no-op.
         if (!stopped && source && (owned || old.stopped)) {
-            remember({owned: true, stopped: true, reason: old.reason || '', pending: true});
+            sync_input_limit(old, false, source);
+            remember({owned: true, stopped: true, reason: old.reason || '',
+                pending: true, iindpm_restore: null});
             return snapshot(c);
         }
         // Default-disabled policy does not take ownership of the charger.
@@ -162,7 +214,8 @@ export function controller(root, config) {
                 old.stopped !== stopped || !old.owned || old.pending) {
                 let text = stopped ? 'N/A' : 'Fast';
                 if (!stopped && source) {
-                    remember({owned, stopped: false, reason: '', pending: false});
+                    remember({owned, stopped: false, reason: '', pending: false,
+                        iindpm_restore: null});
                     return snapshot(c);
                 }
                 if (fs.writefile(CHG + '/charge_type', text) != length(text))
@@ -172,7 +225,9 @@ export function controller(root, config) {
                     die('charge_apply_failed');
             }
         }
-        remember({owned, stopped, reason, pending: false, since, last: now});
+        let iindpm_restore = sync_input_limit(old, stopped, source);
+        remember({owned, stopped, reason, pending: false, since, last: now,
+            iindpm_restore: stopped ? iindpm_restore : null});
         return snapshot(c);
     }
 
@@ -280,17 +335,20 @@ export function controller(root, config) {
 
     function stop() {
         let old = previous();
-        if (!available()) return;
         let source = otg_source();
+        sync_input_limit(old, false, source);
+        if (!available()) return;
         if (!source && read(CHG + '/charge_type') != 'Fast') {
             let text = 'Fast';
             if (fs.writefile(CHG + '/charge_type', text) != length(text))
                 die('charge_apply_failed');
         }
         if (source)
-            remember({owned: true, stopped: true, reason: old.reason || '', pending: true});
+            remember({owned: true, stopped: true, reason: old.reason || '',
+                pending: true, iindpm_restore: null});
         else
-            remember({owned: false, stopped: false, reason: '', pending: false});
+            remember({owned: false, stopped: false, reason: '', pending: false,
+                iindpm_restore: null});
     }
 
     return {

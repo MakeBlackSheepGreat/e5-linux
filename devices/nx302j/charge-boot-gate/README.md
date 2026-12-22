@@ -62,7 +62,7 @@ NX302J 保留上游的模式识别、充电在线检测、`KEY_POWER` 识别和 
 | 目标路径 | 类型/模式 | SHA256 |
 |---|---|---|
 | `usr/libexec/nx302j/nx-charge-mode.py` | `0755` | `951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0` |
-| `usr/libexec/e5-charge-core.uc` | `0644` | `52d02fd657f4febca90749a0ff0f0196b1fc04b06e382b65bc07e7531624efdc` |
+| `usr/libexec/e5-charge-core.uc` | `0644` | `c1ce5f5e885aa2d72fb2a047b648447397c032ef4a068a88228394bfb0ae3a1e` |
 | `etc/init.d/nx-charge-mode` | `0755` | `1790e680428fcab4079095c931d72f0f295ef88c90633168cd8c20be79e7846d` |
 | `etc/rc.d/S08nx-charge-mode` | 链接到 `../init.d/nx-charge-mode` | 链接 |
 

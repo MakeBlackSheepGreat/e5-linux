@@ -303,6 +303,8 @@ class UpstreamContractTests(unittest.TestCase):
         self.assertIn('export function controller(', policy)
         self.assertNotIn('MU300_CHARGE_', policy)
         self.assertNotIn('/run/mu300/', policy)
+        self.assertIn('input_current_limit', policy)
+        self.assertIn('DISCHARGE_IINDPM', policy)
         cli = ITEMS['usr/libexec/e5-charge-cli.uc'][0].decode('utf-8')
         self.assertIn(
             "import { controller } from '/usr/libexec/e5-charge-core.uc';",

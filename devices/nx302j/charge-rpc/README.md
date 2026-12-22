@@ -52,6 +52,10 @@ NX302J 的 BQ256xx/SC27xx 板级策略：
 
 - 使用 `sc27xx-fgu` 与 `bq256xx-charger`
 - 达到 `stop` 写 `N/A`，回落到 `start` 恢复 `Fast`
+- BQ256xx 带电源路径，单纯停充时 USB 仍给整机供电、电池长期停在 100%。
+  停充期间将 `input_current_limit` 临时限到 100 mA，让电池承担系统负载并向
+  `start` 放电；恢复正常充电时还原原限流。该板级行为对应上游
+  `aw322xx_charger/high_impedance_enable` 在无电源路径充电器上的放电效果。
 - 手动 `paused` 与恢复
 - `full_once` 在 100% 充电持续 120 秒或状态为 `Full` 后恢复原上限
 - OTG/ACA 或 Type-C `source` 角色下不启动充电，并记录 `pending`
