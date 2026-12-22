@@ -550,6 +550,12 @@ class Identity(unittest.TestCase):
                 Path(os.readlink(recovery_link)).as_posix(),
                 '../init.d/nx-screen-recovery',
             )
+            upstream_link = root / 'etc/rc.d/S95e5-infoscreen'
+            self.assertTrue(upstream_link.is_symlink())
+            self.assertEqual(
+                Path(os.readlink(upstream_link)).as_posix(),
+                '../init.d/e5-infoscreen',
+            )
             self.assertTrue(
                 (root / 'usr/libexec/nx302j/screen-recovery').is_file())
             self.assertTrue((root / 'etc/init.d/nx-screen-recovery').is_file())
@@ -582,7 +588,7 @@ class Identity(unittest.TestCase):
             )
             self.assertEqual(
                 graphics_autostarts,
-                ['S99nx-screen-recovery'],
+                ['S95e5-infoscreen', 'S99nx-screen-recovery'],
             )
             self.assertTrue((root / 'etc/init.d/e5-boot-ok').is_file())
             boot_link = root / 'etc/rc.d/S99e5-boot-ok'
@@ -774,6 +780,7 @@ class Identity(unittest.TestCase):
                 set(first['changed']),
                 {
                     'etc/rc.d/S99nx-e5',
+                    'etc/rc.d/S95e5-infoscreen',
                     'etc/rc.d/S99nx-screen-recovery',
                     'etc/init.d/nx-screen-recovery',
                     'usr/libexec/nx302j/screen-recovery',
@@ -1556,23 +1563,6 @@ class Identity(unittest.TestCase):
 
             module['stage_rc_links'](root)
             self.assertTrue(link.is_symlink())
-
-    def test_infoscreen_rc_links_for_nx_leaves_screen_recovery_as_sole_owner(self):
-        if os.name == 'nt':
-            self.skipTest('symlinks unavailable')
-        module = runpy.run_path(
-            str(TOP / 'devices/common/infoscreen/stage.py'))
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            rc = root / 'etc/rc.d'
-            rc.mkdir(parents=True)
-            (rc / 'S99cage').symlink_to('../init.d/cage')
-            (rc / 'S95e5-infoscreen').symlink_to('../init.d/e5-infoscreen')
-
-            module['stage_rc_links'](root, enable_e5_infoscreen=False)
-
-            self.assertFalse((rc / 'S99cage').exists())
-            self.assertFalse((rc / 'S95e5-infoscreen').exists())
 
     def test_screen_power_paths_use_nx_driver_names_without_touching_upstream(self):
         module = load_stage()

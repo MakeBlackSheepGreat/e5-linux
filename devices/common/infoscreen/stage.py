@@ -442,7 +442,7 @@ def stage(root, profile=None):
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text('/etc/e5-infoscreen/wallpapers/\n/etc/config/e5-infoscreen\n', encoding='utf-8')
     if __import__('os').name != 'nt':
-        stage_rc_links(root, enable_e5_infoscreen=(profile != 'nx302j'))
+        stage_rc_links(root)
         for name in ('S98e5-hfp', 'K08e5-hfp'):
             link = root / 'etc/rc.d' / name
             link.parent.mkdir(parents=True, exist_ok=True)
@@ -460,8 +460,8 @@ def stage(root, profile=None):
             link.symlink_to('../init.d/t551m-screen-power')
 
 
-def stage_rc_links(root, *, enable_e5_infoscreen=True):
-    """Remove package cage kiosk; only non-NX roots start e5-infoscreen directly."""
+def stage_rc_links(root):
+    """Remove package cage kiosk and start the shared e5-infoscreen service."""
     root = Path(root)
     rc = root / 'etc/rc.d'
     if rc.is_symlink():
@@ -480,14 +480,6 @@ def stage_rc_links(root, *, enable_e5_infoscreen=True):
         entry.unlink()
     link = rc / 'S95e5-infoscreen'
     target = Path('../init.d/e5-infoscreen')
-    if not enable_e5_infoscreen:
-        if link.is_symlink():
-            if link.readlink() != target:
-                raise ValueError('unexpected e5-infoscreen autostart link')
-            link.unlink()
-        elif link.exists():
-            raise ValueError('e5-infoscreen autostart link path is occupied')
-        return
     if link.is_symlink():
         if link.readlink() != target:
             raise ValueError('unexpected e5-infoscreen autostart link')

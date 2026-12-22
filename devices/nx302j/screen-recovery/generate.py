@@ -6,6 +6,7 @@ graphics autostart symlink:
 
 * ``usr/libexec/nx302j/screen-recovery``
 * ``etc/init.d/nx-screen-recovery``
+* ``etc/rc.d/S95e5-infoscreen -> ../init.d/e5-infoscreen``
 * ``etc/rc.d/S99nx-screen-recovery -> ../init.d/nx-screen-recovery``
 
 It validates the NX302J board profile, rejects symlink targets, writes regular
@@ -33,8 +34,10 @@ RUNTIME_TARGET = Path("usr/libexec/nx302j/screen-recovery")
 INIT_TARGET = Path("etc/init.d/nx-screen-recovery")
 AUTOSTART_LINK = Path("etc/rc.d/S99nx-screen-recovery")
 AUTOSTART_TARGET = "../init.d/nx-screen-recovery"
+UPSTREAM_AUTOSTART_LINK = Path("etc/rc.d/S95e5-infoscreen")
+UPSTREAM_AUTOSTART_TARGET = "../init.d/e5-infoscreen"
 COMPETING_GRAPHICS_AUTOSTART = frozenset(
-    ("nx-e5", "e5-infoscreen", "nx-session", "nx-display")
+    ("nx-e5", "nx-session", "nx-display")
 )
 AUTOSTART_NAME = re.compile(r"^S([0-9]+)(.+)$", re.ASCII)
 MANAGED_FILES = (RUNTIME_TARGET, INIT_TARGET)
@@ -140,6 +143,10 @@ def _check_autostart_conflicts(root: Path) -> None:
         if match is None:
             continue
         service = match.group(2)
+        if service == "e5-infoscreen" and entry.name != UPSTREAM_AUTOSTART_LINK.name:
+            raise GenerationError(
+                "conflicting graphics autostart link: etc/rc.d/" + entry.name
+            )
         if service in COMPETING_GRAPHICS_AUTOSTART:
             raise GenerationError(
                 "conflicting graphics autostart link: etc/rc.d/" + entry.name
@@ -173,6 +180,25 @@ def _check_autostart_link(root: Path) -> bool:
     return True
 
 
+def _check_upstream_autostart_link(root: Path) -> bool:
+    destination = _check_target(
+        root, UPSTREAM_AUTOSTART_LINK, allow_final_symlink=True
+    )
+    if not os.path.lexists(destination):
+        return False
+    info = os.lstat(destination)
+    if not stat.S_ISLNK(info.st_mode):
+        raise GenerationError(
+            "upstream e5-infoscreen autostart path is not a symlink"
+        )
+    target = _normalized_symlink_target(os.readlink(destination))
+    if target != UPSTREAM_AUTOSTART_TARGET:
+        raise GenerationError(
+            "unexpected upstream e5-infoscreen autostart target: " + target
+        )
+    return True
+
+
 def _ensure_autostart_link(root: Path) -> bool:
     destination = _check_target(
         root, AUTOSTART_LINK, allow_final_symlink=True
@@ -198,6 +224,36 @@ def _ensure_autostart_link(root: Path) -> bool:
     except OSError as error:
         raise GenerationError(
             f"cannot create screen recovery autostart link: {error}"
+        ) from error
+    return True
+
+
+def _ensure_upstream_autostart_link(root: Path) -> bool:
+    destination = _check_target(
+        root, UPSTREAM_AUTOSTART_LINK, allow_final_symlink=True
+    )
+    if _check_upstream_autostart_link(root):
+        return False
+    current = root
+    for part in UPSTREAM_AUTOSTART_LINK.parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise GenerationError(
+                "autostart path contains a symlink: "
+                + str(UPSTREAM_AUTOSTART_LINK)
+            )
+        if current.exists():
+            if not current.is_dir():
+                raise GenerationError(
+                    "autostart parent is not a directory: " + str(current)
+                )
+            continue
+        current.mkdir()
+    try:
+        os.symlink(UPSTREAM_AUTOSTART_TARGET, destination)
+    except OSError as error:
+        raise GenerationError(
+            f"cannot create upstream e5-infoscreen autostart link: {error}"
         ) from error
     return True
 
@@ -245,6 +301,7 @@ def stage(root: Path) -> tuple[str, ...]:
     files = generated_files()
     _check_autostart_conflicts(root)
     _check_autostart_link(root)
+    _check_upstream_autostart_link(root)
     destinations = {
         relative: _check_target(root, relative) for relative in MANAGED_FILES
     }
@@ -252,6 +309,8 @@ def stage(root: Path) -> tuple[str, ...]:
     for relative in MANAGED_FILES:
         if _write_atomic(destinations[relative], files[relative]):
             changed.append(relative.as_posix())
+    if _ensure_upstream_autostart_link(root):
+        changed.append(UPSTREAM_AUTOSTART_LINK.as_posix())
     if _ensure_autostart_link(root):
         changed.append(AUTOSTART_LINK.as_posix())
     return tuple(changed)
@@ -262,6 +321,7 @@ def check(root: Path) -> tuple[str, ...]:
     files = generated_files()
     _check_autostart_conflicts(root)
     link_present = _check_autostart_link(root)
+    upstream_present = _check_upstream_autostart_link(root)
     changed = []
     for relative in MANAGED_FILES:
         destination = _check_target(root, relative)
@@ -274,6 +334,8 @@ def check(root: Path) -> tuple[str, ...]:
         )
         if destination.read_bytes() != files[relative] or mode_mismatch:
             changed.append(relative.as_posix())
+    if not upstream_present:
+        changed.append(UPSTREAM_AUTOSTART_LINK.as_posix())
     if not link_present:
         changed.append(AUTOSTART_LINK.as_posix())
     return tuple(changed)
@@ -285,11 +347,14 @@ def stage_empty(root: Path) -> tuple[str, ...]:
     files = generated_files()
     _check_autostart_conflicts(root)
     _check_autostart_link(root)
+    _check_upstream_autostart_link(root)
     changed = []
     for relative in MANAGED_FILES:
         destination = _check_target(root, relative)
         if _write_atomic(destination, files[relative]):
             changed.append(relative.as_posix())
+    if _ensure_upstream_autostart_link(root):
+        changed.append(UPSTREAM_AUTOSTART_LINK.as_posix())
     if _ensure_autostart_link(root):
         changed.append(AUTOSTART_LINK.as_posix())
     return tuple(changed)

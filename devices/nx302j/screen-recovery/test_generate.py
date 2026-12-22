@@ -19,6 +19,8 @@ RUNTIME_TARGET = "usr/libexec/nx302j/screen-recovery"
 INIT_TARGET = "etc/init.d/nx-screen-recovery"
 AUTOSTART_LINK = "etc/rc.d/S99nx-screen-recovery"
 AUTOSTART_TARGET = "../init.d/nx-screen-recovery"
+UPSTREAM_AUTOSTART_LINK = "etc/rc.d/S95e5-infoscreen"
+UPSTREAM_AUTOSTART_TARGET = "../init.d/e5-infoscreen"
 
 
 def load_module():
@@ -44,7 +46,7 @@ def snapshot(root: Path) -> dict[str, tuple[str, bytes]]:
 
 
 class GeneratorTests(unittest.TestCase):
-    def test_stage_empty_writes_payload_and_single_autostart_entry(self):
+    def test_stage_empty_writes_payload_with_upstream_and_recovery_entries(self):
         module = load_module()
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "payload"
@@ -52,7 +54,12 @@ class GeneratorTests(unittest.TestCase):
 
             self.assertEqual(
                 changed,
-                (RUNTIME_TARGET, INIT_TARGET, AUTOSTART_LINK),
+                (
+                    RUNTIME_TARGET,
+                    INIT_TARGET,
+                    UPSTREAM_AUTOSTART_LINK,
+                    AUTOSTART_LINK,
+                ),
             )
             self.assertEqual(
                 sorted(
@@ -67,6 +74,12 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(
                 os.readlink(link).replace("\\", "/"),
                 AUTOSTART_TARGET,
+            )
+            upstream = root / UPSTREAM_AUTOSTART_LINK
+            self.assertTrue(upstream.is_symlink())
+            self.assertEqual(
+                os.readlink(upstream).replace("\\", "/"),
+                UPSTREAM_AUTOSTART_TARGET,
             )
             self.assertEqual(
                 (root / RUNTIME_TARGET).read_bytes(),
@@ -91,7 +104,12 @@ class GeneratorTests(unittest.TestCase):
 
             self.assertEqual(
                 changed,
-                (RUNTIME_TARGET, INIT_TARGET, AUTOSTART_LINK),
+                (
+                    RUNTIME_TARGET,
+                    INIT_TARGET,
+                    UPSTREAM_AUTOSTART_LINK,
+                    AUTOSTART_LINK,
+                ),
             )
             after = snapshot(root)
             added = set(after) - set(before)
@@ -117,7 +135,12 @@ class GeneratorTests(unittest.TestCase):
 
             self.assertEqual(
                 module["check"](root),
-                (RUNTIME_TARGET, INIT_TARGET, AUTOSTART_LINK),
+                (
+                    RUNTIME_TARGET,
+                    INIT_TARGET,
+                    UPSTREAM_AUTOSTART_LINK,
+                    AUTOSTART_LINK,
+                ),
             )
             self.assertEqual(snapshot(root), before)
 
@@ -165,6 +188,26 @@ class GeneratorTests(unittest.TestCase):
                         module["stage"](root)
                     self.assertEqual(snapshot(root), before)
                     self.assertFalse((root / AUTOSTART_LINK).exists())
+
+    def test_existing_upstream_infoscreen_link_is_preserved(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "root"
+            write_text(root / "etc/e5/device-profile", "nx302j\n")
+            write_text(root / "etc/init.d/e5-infoscreen", "#!/bin/sh\n")
+            rc_dir = root / "etc/rc.d"
+            rc_dir.mkdir(parents=True, exist_ok=True)
+            os.symlink(
+                UPSTREAM_AUTOSTART_TARGET,
+                rc_dir / "S95e5-infoscreen",
+            )
+            changed = module["stage"](root)
+            self.assertNotIn(UPSTREAM_AUTOSTART_LINK, changed)
+            self.assertIn(AUTOSTART_LINK, changed)
+            self.assertEqual(
+                os.readlink(rc_dir / "S95e5-infoscreen").replace("\\", "/"),
+                UPSTREAM_AUTOSTART_TARGET,
+            )
 
     def test_stop_only_k_link_is_preserved(self):
         module = load_module()

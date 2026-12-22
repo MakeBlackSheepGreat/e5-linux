@@ -2041,7 +2041,7 @@ def run_recovery(
 
         def rejoin_late_touch(snapshot: dict) -> None:
             nonlocal late_touch_rejoined
-            if late_touch_rejoined or not touch_was_absent:
+            if late_touch_rejoined:
                 return
             late_touch_rejoined = True
             recorder.event(
@@ -2079,7 +2079,7 @@ def run_recovery(
             probe,
             selected_service,
             health_deadline,
-            on_late_touch=rejoin_late_touch if touch_was_absent else None,
+            on_late_touch=rejoin_late_touch,
         )
         health["confirmations"] = confirmations
         recorder.update(
