@@ -129,6 +129,7 @@ def sources():
 				if (nextLang !== lang) {
 					lang = nextLang;
 					applyLang();
+					if (page === P.settings) stRender();
 				}
 				const nextBrightness = +st.screen.brightness;
 				if (Number.isFinite(nextBrightness) && nextBrightness >= 1 &&
