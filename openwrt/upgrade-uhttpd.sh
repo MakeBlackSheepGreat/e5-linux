@@ -20,6 +20,15 @@ packages='uhttpd uhttpd-mod-ubus'
 for package in uhttpd-mod-ucode uhttpd-mod-lua; do
     [ -z "$(version "$package")" ] || packages="$packages $package"
 done
+apk_retry() {
+    attempt=1
+    while ! apk "$@"; do
+        [ "$attempt" -lt 3 ] || return 1
+        attempt=$((attempt + 1))
+        echo "Retrying apk download (attempt $attempt/3)" >&2
+        sleep 3
+    done
+}
 needs_update=0
 server=$(version uhttpd)
 for package in $packages; do
@@ -36,8 +45,8 @@ if [ "$needs_update" = 1 ]; then
     # service starts, changes to HTTP configuration, or kernel package changes.
     feeds="$root/etc/apk/repositories.d/distfeeds.list"
     [ -s "$feeds" ] || { echo 'Missing distribution feeds for uhttpd update' >&2; exit 1; }
-    apk --root "$root" --repositories-file "$feeds" update
-    apk --root "$root" --repositories-file "$feeds" --scripts=no --commit-hooks=no \
+    apk_retry --root "$root" --repositories-file "$feeds" update
+    apk_retry --root "$root" --repositories-file "$feeds" --scripts=no --commit-hooks=no \
         add --upgrade $packages
 fi
 server=$(version uhttpd)

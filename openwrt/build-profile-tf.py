@@ -38,6 +38,21 @@ def run(*args, **kwargs):
     subprocess.run([str(x) for x in args], check=True, **kwargs)
 
 
+def run_apk_retry(apk, root, *args):
+    """Retry transient OpenWrt CDN EOFs without restarting the staging tree."""
+    for attempt in range(1, 4):
+        result = subprocess.run(host_apk_command(apk, root, *args))
+        if result.returncode == 0:
+            return
+        if attempt == 3:
+            raise subprocess.CalledProcessError(result.returncode, result.args)
+        print(
+            f'Retrying apk {args[0]} (attempt {attempt + 1}/3)',
+            flush=True,
+        )
+        time.sleep(3)
+
+
 def profile_boot_cmdline(profile, stage=None):
     if profile == 'nx302j':
         if stage is None:
@@ -247,8 +262,8 @@ def main():
         }
         missing = sorted(required - installed_packages(root))
         if missing:
-            run(*host_apk_command(apk, root, 'update'))
-            run(*host_apk_command(apk, root, 'add', *missing))
+            run_apk_retry(apk, root, 'update')
+            run_apk_retry(apk, root, 'add', *missing)
         run('sh', TOP / 'openwrt/upgrade-uhttpd.sh', root, env=env)
         run('sh', root / 'usr/libexec/e5-ttyd-bind', root, env=env)
         for name in ('S99ttyd', 'K50ttyd'):
@@ -303,8 +318,8 @@ def main():
     if a.host_apk:
         missing = sorted({'openssl-util', 'msmtp'} - installed_packages(root))
         if missing:
-            run(*host_apk_command(a.host_apk, root, 'update'))
-            run(*host_apk_command(a.host_apk, root, 'add', *missing))
+            run_apk_retry(a.host_apk, root, 'update')
+            run_apk_retry(a.host_apk, root, 'add', *missing)
     else:
         run('docker', 'run', '--rm', '--platform', 'linux/arm64',
             '-v', f'{root}:/target', '--entrypoint', '/bin/sh', a.apk_image, '-ec',
