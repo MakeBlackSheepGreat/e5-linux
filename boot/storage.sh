@@ -28,6 +28,18 @@ e5_storage_kind() {
     esac
 }
 
+e5_ufs_sysfs_identity() {
+    local dir=$1/string_descriptors manuf serial mh sh
+    [ -r "$dir/manufacturer_name" ] && [ -r "$dir/serial_number" ] || return 1
+    manuf=$(tr -d '\r\n' < "$dir/manufacturer_name") || return 1
+    serial=$(tr -d '\r\n' < "$dir/serial_number") || return 1
+    [ -n "$manuf" ] && [ -n "$serial" ] || return 1
+    mh=$(printf '%s' "$manuf" | od -An -tx1 | tr -d ' \n') || return 1
+    sh=$(printf '%s' "$serial" | od -An -tx1 | tr -d ' \n') || return 1
+    [ -n "$mh" ] && [ -n "$sh" ] || return 1
+    printf 'ufs-sysfs-v1:%s:%s\n' "$mh" "$sh"
+}
+
 e5_storage_identity() {
     local disk=${1##*/} kind value controller lun
     kind=$(e5_storage_kind "$disk") || return 1
@@ -42,8 +54,14 @@ e5_storage_identity() {
             # Android and mainline can render the same UTF16 descriptor
             # differently. Use one READ-DESCRIPTOR tool in both environments;
             # never silently fall back to a lossy serial/WWID presentation.
-            value=$("${E5_UFS_ID_HELPER:-/usr/libexec/e5-ufs-id}" "$controller") || return 1
-            case "$value" in ufs-descriptor-v1:*:*) ;; *) return 1 ;; esac
+            value=$("${E5_UFS_ID_HELPER:-/usr/libexec/e5-ufs-id}" "$controller" 2>/dev/null) || value=
+            if [ -z "$value" ]; then
+                value=$(e5_ufs_sysfs_identity "$controller") || return 1
+            fi
+            case "$value" in
+                ufs-descriptor-v1:*:*|ufs-sysfs-v1:*:*) ;;
+                *) return 1 ;;
+            esac
             lun=$(readlink -f "${E5_STORAGE_SYS:-/sys/class/block}/$disk/device") || return 1
             lun=${lun##*:}
             case "$lun" in ''|*[!0-9]*) return 1 ;; esac

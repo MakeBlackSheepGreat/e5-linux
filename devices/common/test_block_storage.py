@@ -50,6 +50,23 @@ class Discovery(unittest.TestCase):
         expected = hashlib.sha256(b'ufs-descriptor-v1:1234:abcd:0').hexdigest()[:32]
         self.assertEqual(storage['identity'](self.root), expected)
 
+    def test_ufs_string_descriptor_sysfs_fallback_requires_no_bsg(self):
+        disk = self.disk('sda'); self.part(disk, 1, 'userdata')
+        helper = self.root / 'usr/libexec/e5-ufs-id'
+        helper.write_text(
+            '#!/bin/sh\n'
+            'echo "UFS read-only BSG channel: No such device" >&2\n'
+            'exit 1\n'
+        )
+        helper.chmod(0o755)
+        descriptors = self.root / 'sys/devices/platform/22000000.ufs/string_descriptors'
+        descriptors.mkdir()
+        (descriptors / 'manufacturer_name').write_text('YMTC\n')
+        (descriptors / 'serial_number').write_text('SERIAL-123\n')
+        identity = f'ufs-sysfs-v1:{b"YMTC".hex()}:{b"SERIAL-123".hex()}:0'.encode()
+        expected = hashlib.sha256(identity).hexdigest()[:32]
+        self.assertEqual(storage['identity'](self.root), expected)
+
     def test_two_internal_userdata_luns_are_not_guessed(self):
         for name in ('sda', 'sdc'):
             self.part(self.disk(name), 1, 'userdata')
