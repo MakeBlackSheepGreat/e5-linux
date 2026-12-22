@@ -597,7 +597,10 @@ class StageAndCheckTests(unittest.TestCase):
                 runtime_stage.os, "chmod", side_effect=record_chmod
             ), replacer:
                 changed = runtime_stage._write_outputs(root, current)
-            self.assertEqual(changed, (runtime_stage.TARGET_CONFIG,))
+            self.assertEqual(
+                changed,
+                (runtime_stage.TARGET_CONFIG, runtime_stage.TARGET_CONFIG_DIR),
+            )
             self.assertEqual(len(replace_calls), 1)
             self.assertIn(0o600, chmod_modes)
 
@@ -631,6 +634,19 @@ class StageAndCheckTests(unittest.TestCase):
             self.assertEqual(preserved["port"], 2444)
             self.assertEqual(preserved["user_marker"], "keep-me")
             self.assertEqual(preserved["login_token"], TEST_TOKEN_HASH)
+
+    @unittest.skipIf(os.name == "nt", "POSIX directory modes required")
+    def test_existing_config_dir_mode_drift_is_repaired_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(Path(directory))
+            config_dir = root / runtime_stage.TARGET_CONFIG_DIR
+            config_dir.mkdir(parents=True)
+            config_dir.chmod(0o755)
+            first = runtime_stage.stage(root, token_hash=TEST_TOKEN_HASH)
+            self.assertEqual(stat.S_IMODE(config_dir.stat().st_mode), 0o700)
+            self.assertIn(runtime_stage.TARGET_CONFIG_DIR, first["changed"])
+            second = runtime_stage.stage(root)
+            self.assertEqual(second["changed"], ())
 
     def test_fresh_stage_requires_a_strong_non_default_token(self):
         with tempfile.TemporaryDirectory() as directory:

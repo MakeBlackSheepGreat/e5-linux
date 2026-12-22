@@ -645,7 +645,19 @@ def _write_outputs(
         else:
             original = None
         pending.append((relative, target, data, mode, original))
-    if not pending:
+    config_dir = root.joinpath(*TARGET_CONFIG_DIR.split("/"))
+    config_dir_original = None
+    if os.path.lexists(config_dir):
+        if _is_link(config_dir) or not config_dir.is_dir():
+            raise ValueError(
+                "target configuration path is not a directory: "
+                + TARGET_CONFIG_DIR
+            )
+        if _mode_enforced():
+            current_mode = stat.S_IMODE(config_dir.stat().st_mode)
+            if current_mode != 0o700:
+                config_dir_original = current_mode
+    if not pending and config_dir_original is None:
         return ()
 
     created_dirs: list[Path] = []
@@ -661,6 +673,9 @@ def _write_outputs(
             for _relative, target, temporary, original in staged:
                 _replace_file(temporary, target)
                 installed.append((target, original))
+            if config_dir_original is not None:
+                os.chmod(config_dir, 0o700)
+                _fsync_directory(config_dir)
             for directory in sorted(
                 {target.parent for target, _original in installed},
                 key=str,
@@ -668,9 +683,19 @@ def _write_outputs(
                 _fsync_directory(directory)
         except BaseException:
             _rollback(installed)
+            if config_dir_original is not None and config_dir.is_dir():
+                try:
+                    os.chmod(config_dir, config_dir_original)
+                except OSError:
+                    pass
             raise
         success = True
-        return tuple(relative for relative, _target, _temporary, _original in staged)
+        changed = [
+            relative for relative, _target, _temporary, _original in staged
+        ]
+        if config_dir_original is not None:
+            changed.append(TARGET_CONFIG_DIR)
+        return tuple(changed)
     finally:
         for _relative, _target, temporary, _original in staged:
             try:
