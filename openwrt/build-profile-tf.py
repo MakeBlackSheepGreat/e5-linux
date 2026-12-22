@@ -538,7 +538,7 @@ def audit(root, profile, release):
                  'etc/e5/iwinfo-ap-scan.build-id', 'usr/lib/libiwinfo.so.20230701',
                  'usr/sbin/ModemManager', 'usr/libexec/e5-infoscreen/session',
                  'usr/bin/openssl', 'usr/bin/msmtp', 'usr/bin/python3',
-                 'opt/e5/t551m-atd', 'usr/libexec/e5-mm-state',
+                 'opt/e5/t551m-at', 'opt/e5/t551m-atd', 'usr/libexec/e5-mm-state',
                  'usr/libexec/e5-background', 'usr/libexec/e5-background-cpus',
                  'usr/libexec/e5-charge-core.uc', 'usr/libexec/e5-usb-watch.uc',
                  'usr/libexec/unisoc-modem/device-usb', 'usr/libexec/unisoc-modem/usb-link.uc',

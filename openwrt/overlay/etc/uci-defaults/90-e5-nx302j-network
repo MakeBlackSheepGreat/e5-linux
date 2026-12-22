@@ -120,7 +120,43 @@ if [ "$wan_configure" = 1 ]; then
 	fi
 fi
 
+# The dynamic ModemManager IPv6 interface is wan_6.  Without its WAN-zone
+# membership, incoming Router Advertisements are rejected and dhcpv6 never
+# comes up even though the IPv4 bearer is connected.
+FW="$ROOT/etc/config/firewall"
+if [ -f "$FW" ]; then
+	zone=$(uci -q show firewall 2>/dev/null |
+		sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | head -1)
+	if [ -n "$zone" ]; then
+		uci -q delete "firewall.$zone.network" || true
+		uci add_list "firewall.$zone.network=wan" || exit 1
+		uci add_list "firewall.$zone.network=wan_6" || exit 1
+	fi
+	uci -q set firewall.@defaults[0].auto_helper=0 || exit 1
+	uci commit firewall || exit 1
+fi
+
+# Match upstream 90-e5: the carrier provides one /64 to the UE, so netifd
+# moves it to LAN and odhcpd serves SLAAC/DHCPv6 there.  A stale wan6 section
+# would create a second owner for the dynamic wan_6 interface.
+DHCP="$ROOT/etc/config/dhcp"
+if [ -f "$DHCP" ]; then
+	ensure_value dhcp.lan.ra server || exit 1
+	ensure_value dhcp.lan.dhcpv6 server || exit 1
+	ensure_value dhcp.lan.ndp disabled || exit 1
+	uci -q delete dhcp.lan.ra_flags || true
+	uci add_list dhcp.lan.ra_flags=other-config || exit 1
+	uci -q delete dhcp.wan6 || true
+	uci commit dhcp || exit 1
+fi
+
 uci commit network || exit 1
 mkdir -p "$ROOT/etc/e5" || exit 1
 : > "$MARKER" || exit 1
+
+# Match upstream 90-e5: only an unset root password is initialized.  The
+# caller can change it later through LuCI or passwd.
+if [ -z "$ROOT" ] && grep -q '^root::' /etc/shadow; then
+	printf 'root\nroot\n' | passwd root >/dev/null 2>&1 || true
+fi
 exit 0

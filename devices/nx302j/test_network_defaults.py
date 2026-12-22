@@ -223,6 +223,35 @@ def main(argv):
         section["rows"] = rows
         save(path, sections)
         return 0
+    if command == "add_list":
+        assignment = argv[1]
+        if "=" not in assignment:
+            return 1
+        path_value, value = assignment.split("=", 1)
+        config, rest = split_path(path_value)
+        path = CONFIG_DIR / config
+        sections = parse(path)
+        if "." not in rest:
+            return 1
+        ident, key = rest.split(".", 1)
+        section = resolve(sections, ident)
+        if section is None:
+            return 1
+        rows = []
+        found = False
+        for kind, row_key, row_value in section["rows"]:
+            if row_key == key:
+                if not found:
+                    existing = row_value if kind == "list" else [row_value]
+                    rows.append(("list", key, existing + [value]))
+                    found = True
+                continue
+            rows.append((kind, row_key, row_value))
+        if not found:
+            rows.append(("list", key, [value]))
+        section["rows"] = rows
+        save(path, sections)
+        return 0
     if command == "delete":
         if "." not in rest:
             section = resolve(sections, rest)
@@ -593,6 +622,62 @@ class DefaultScriptTests(unittest.TestCase):
         self.assertFalse((root / "etc/config/network").exists())
         self.assertFalse((root / "etc/e5/configured.network").exists())
         self.assertNotIn("192.168.77.1", result.stdout + result.stderr)
+
+    def test_network_defaults_align_ipv6_firewall_and_lan_dhcp(self):
+        harness, root = self.harness()
+        write(
+            root,
+            "etc/config/network",
+            "config interface 'lan'\n"
+            " option proto 'static'\n"
+            " option ipaddr '192.168.9.1/24'\n"
+            "\n"
+            "config device 'br_lan'\n"
+            " option name 'br-lan'\n"
+            " option type 'bridge'\n",
+        )
+        write(
+            root,
+            "etc/config/firewall",
+            "config defaults\n"
+            " option syn_flood '1'\n"
+            "\n"
+            "config zone\n"
+            " option name 'lan'\n"
+            " list network 'lan'\n"
+            "\n"
+            "config zone\n"
+            " option name 'wan'\n"
+            " list network 'wan6'\n"
+            " option masq '1'\n",
+        )
+        write(
+            root,
+            "etc/config/dhcp",
+            "config dhcp 'lan'\n"
+            " option interface 'lan'\n"
+            " option ra 'relay'\n"
+            " option dhcpv6 'relay'\n"
+            " option ndp 'relay'\n"
+            " list ra_flags 'managed-config'\n"
+            " list ra_flags 'other-config'\n"
+            "\n"
+            "config dhcp 'wan6'\n"
+            " option interface 'wan6'\n",
+        )
+        result = harness.run(NETWORK_DEFAULTS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        firewall = (root / "etc/config/firewall").read_text(encoding="utf-8")
+        dhcp = (root / "etc/config/dhcp").read_text(encoding="utf-8")
+        self.assertIn(" list network 'wan_6'", firewall)
+        self.assertNotIn(" list network 'wan6'", firewall)
+        self.assertIn(" option auto_helper '0'", firewall)
+        self.assertIn(" option ra 'server'", dhcp)
+        self.assertIn(" option dhcpv6 'server'", dhcp)
+        self.assertIn(" option ndp 'disabled'", dhcp)
+        self.assertEqual(dhcp.count(" list ra_flags 'other-config'"), 1)
+        self.assertNotIn(" list ra_flags 'managed-config'", dhcp)
+        self.assertNotIn("config dhcp 'wan6'", dhcp)
 
     def test_wireless_clean_root_stays_disabled_without_key(self):
         harness, root = self.harness()

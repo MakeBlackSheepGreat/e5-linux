@@ -138,6 +138,11 @@ class LegacyCpuVoltageCleanupTests(unittest.TestCase):
             'etc/init.d/unisoc-cpu-idle',
         ):
             put(self.root, relative, b'upstream\n')
+        put(
+            self.root,
+            'etc/init.d/e5-voice-audio',
+            b'#!/bin/sh /etc/rc.common\nSTART=98\nSTOP=9\n',
+        )
         if SYMLINKS_SUPPORTED:
             rc_dir = self.root / 'etc/rc.d'
             rc_dir.mkdir(parents=True, exist_ok=True)
@@ -168,6 +173,14 @@ class LegacyCpuVoltageCleanupTests(unittest.TestCase):
             self.assertEqual(
                 os.readlink(self.root / 'etc/rc.d/K89e5-cpu'),
                 '../init.d/e5-cpu',
+            )
+            self.assertEqual(
+                os.readlink(self.root / 'etc/rc.d/S98e5-voice-audio'),
+                '../init.d/e5-voice-audio',
+            )
+            self.assertEqual(
+                os.readlink(self.root / 'etc/rc.d/K9e5-voice-audio'),
+                '../init.d/e5-voice-audio',
             )
             for name in (
                 'S99nx-voltage',

@@ -384,6 +384,7 @@ UPSTREAM_E5_SERVICES = (
     'e5-modem-log',
     'e5-cpu',
     'e5-sms-notify',
+    'e5-voice-audio',
     't551m-at',
     'e5-luci',
     'e5-usb-watch',
