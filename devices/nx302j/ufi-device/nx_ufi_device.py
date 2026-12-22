@@ -8,6 +8,7 @@ aggregate contract, and never exposes raw subprocess diagnostics.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from typing import Any, Dict
 
@@ -26,6 +27,7 @@ _SELINUX = frozenset(("Enforcing", "Permissive", "Disabled"))
 _BOOT_TARGETS = frozenset(("openwrt", "android", "unknown"))
 _BOOT_INTENTS = frozenset(("linux", "android", ""))
 _HOTSPOT_SECRET_KEYS = frozenset(("key", "password", "psk", "passphrase"))
+_HOTSPOT_OWNER_RE = re.compile(r"^hostapd\.[A-Za-z0-9_.:-]+$")
 
 
 class NxUfiDeviceError(Exception):
@@ -218,7 +220,7 @@ def _validate_hotspot(hotspot: Dict[str, Any]) -> None:
     if (hotspot["source"] != "hotspot.uc"
             or hotspot["iface"] != "default_radio0"
             or hotspot["radio"] != "radio0"
-            or hotspot["owner"] != "hostapd.wlan0"
+            or not _HOTSPOT_OWNER_RE.fullmatch(hotspot["owner"])
             or hotspot["manager"] != "netifd"):
         raise _fail_format()
     channel = hotspot.get("channel")

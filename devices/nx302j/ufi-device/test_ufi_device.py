@@ -1045,6 +1045,17 @@ class AggregatorTests(unittest.TestCase):
 
         self.scenario = default_scenario(self.root)
         self.scenario["hotspotSnapshot"] = make_hotspot_snapshot(
+            device="phy0-ap0",
+            ifname="phy0-ap0",
+            owner="hostapd.phy0-ap0",
+        )
+        data, _trace = self.run_snapshot()
+        self.assertIs(data["sources"]["hotspot-owner"]["ok"], True)
+        self.assertEqual(data["hotspot"]["owner"], "hostapd.phy0-ap0")
+        self.assertIs(data["ok"], True)
+
+        self.scenario = default_scenario(self.root)
+        self.scenario["hotspotSnapshot"] = make_hotspot_snapshot(
             enabled=False,
             up=False,
             clients_known=False,
@@ -1369,6 +1380,17 @@ class PythonAdapterTests(unittest.TestCase):
         self.assertIs(kwargs["check"], False)
         self.assertEqual(kwargs["timeout"], nx_ufi_device.TIMEOUT_SECONDS)
         self.assertEqual(nx_ufi_device.TIMEOUT_SECONDS, 20.0)
+
+    def test_snapshot_accepts_standard_phy0_ap0_hotspot_owner(self):
+        data = copy.deepcopy(self.valid_snapshot)
+        data["hotspot"]["owner"] = "hostapd.phy0-ap0"
+        with mock.patch.object(
+            nx_ufi_device.subprocess,
+            "run",
+            return_value=self.completed(data),
+        ):
+            self.assertEqual(nx_ufi_device.snapshot()["hotspot"]["owner"],
+                             "hostapd.phy0-ap0")
 
     def test_process_errors_invalid_and_oversized_output_are_safe(self):
         outputs = [

@@ -67,6 +67,11 @@ function hasControl(value) {
 	return false;
 }
 
+function validHotspotOwner(value) {
+	return type(value) == 'string' &&
+		match(value, /^hostapd\.[A-Za-z0-9_.:-]+$/);
+}
+
 function cleanText(value, limit) {
 	if (type(value) != 'string')
 		return '';
@@ -1348,7 +1353,7 @@ function readHotspotState(errors) {
 				'热点文本字段无效: ' + name);
 	}
 	if (state.iface != HOTSPOT_IFACE || state.radio != HOTSPOT_RADIO ||
-	    state.owner != HOTSPOT_OWNER || state.manager != HOTSPOT_MANAGER)
+	    !validHotspotOwner(state.owner) || state.manager != HOTSPOT_MANAGER)
 		return hotspotContractInvalid(errors, '热点标准 UCI 合同不一致');
 	if (state.enabled !== state.up)
 		return hotspotContractInvalid(errors, '热点 enabled 与 up 不一致');

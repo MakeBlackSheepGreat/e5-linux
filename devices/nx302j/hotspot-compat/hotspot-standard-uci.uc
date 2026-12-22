@@ -7,6 +7,7 @@ const fs = require('fs');
 const ubus_mod = require('ubus');
 const uci_mod = require('uci');
 
+const DEFAULT_IFACE = 'phy0-ap0';
 const IFACE = 'wlan0';
 const SECTION = 'default_radio0';
 const RADIO = 'radio0';
@@ -93,7 +94,36 @@ function bus_list() {
     return null;
 }
 
-function hostapd_object() {
+function runtime_ifname(runtime_value) {
+    let radio = runtime_value?.[RADIO];
+    let interfaces = radio?.interfaces;
+    if (type(interfaces) == 'array') {
+        for (let indexOffset = 0; indexOffset < length(interfaces); indexOffset++) {
+            let entry = interfaces[indexOffset];
+            if (type(entry) == 'object' && entry?.section == SECTION &&
+                type(entry.ifname) == 'string' && length(entry.ifname))
+                return entry.ifname;
+        }
+    }
+    return null;
+}
+
+function interface_name(cur, runtime_value) {
+    let iface = cur?.get_all('wireless', SECTION);
+    if (type(iface?.ifname) == 'string' && length(iface.ifname))
+        return iface.ifname;
+    let runtime_name = runtime_ifname(runtime_value);
+    return runtime_name != null && length(runtime_name) ? runtime_name : DEFAULT_IFACE;
+}
+
+function owner_name(ifname) {
+    return 'hostapd.' + ifname;
+}
+
+function hostapd_object(preferred) {
+    if (type(preferred) == 'string' && length(preferred) &&
+        bus_call(preferred, 'get_status', {}) != null)
+        return preferred;
     let direct = bus_call(OWNER, 'get_status', {});
     if (direct != null) return OWNER;
     let names = bus_list();
@@ -110,7 +140,7 @@ function hostapd_object() {
                 bus_call(listed[i], 'get_status', {}) != null)
                 return listed[i];
     }
-    return OWNER;
+    return type(preferred) == 'string' && length(preferred) ? preferred : OWNER;
 }
 
 function stat_revision(path) {
@@ -196,7 +226,8 @@ function current() {
     let disabled = radio.disabled == '1' || iface.disabled == '1';
     let runtime = bus_call('network.wireless', 'status', {});
     let rstate = runtime?.[RADIO];
-    let owner = hostapd_object();
+    let ifname = interface_name(cur, runtime);
+    let owner = hostapd_object(owner_name(ifname));
     let hstate = bus_call(owner, 'get_status', {});
     let up = !disabled && rstate?.up === true &&
         (hstate == null || hstate.status == 'ENABLED' || hstate.state == 'ENABLED');
@@ -233,6 +264,8 @@ function current() {
         htmode: type(cur.get('wireless', RADIO, 'htmode')) == 'string' ? cur.get('wireless', RADIO, 'htmode') : null,
         country: type(cur.get('wireless', RADIO, 'country')) == 'string' ? cur.get('wireless', RADIO, 'country') : null,
         freq: type(freq) == 'int' || type(freq) == 'double' ? freq : null,
+        ifname: ifname,
+        owner: owner,
         qr_revision: stat_revision('/etc/config/wireless'),
         error: null,
         clients_known: associated.known,
@@ -333,10 +366,10 @@ function state_error(error) {
         up: false,
         iface: SECTION,
         radio: RADIO,
-        device: IFACE,
+        device: DEFAULT_IFACE,
         section: SECTION,
-        ifname: IFACE,
-        owner: OWNER,
+        ifname: DEFAULT_IFACE,
+        owner: owner_name(DEFAULT_IFACE),
         manager: 'netifd',
         ssid: null,
         secured: false,
@@ -365,10 +398,10 @@ export function snapshot(c) {
         up: wifi.up,
         iface: SECTION,
         radio: RADIO,
-        device: IFACE,
+        device: wifi.ifname,
         section: SECTION,
-        ifname: IFACE,
-        owner: OWNER,
+        ifname: wifi.ifname,
+        owner: wifi.owner,
         manager: 'netifd',
         ssid: wifi.ssid,
         secured: wifi.secured,
@@ -434,12 +467,16 @@ export function sleep_set(c, minutes) {
 };
 
 export function status(c, runtime_value, selected, device) {
-    if (selected != null && selected != '' && selected != SECTION &&
-        selected != RADIO && selected != IFACE && selected != OWNER)
-        return { available: false, up: false, error: '热点配置节不存在或不是 AP' };
-    if (device != null && device != '' && device != RADIO && device != IFACE)
-        return { available: false, up: false, error: '热点设备不存在' };
     let state = snapshot(c);
+    let ifname = state.available ? state.ifname : DEFAULT_IFACE;
+    let owner = state.available ? state.owner : owner_name(ifname);
+    if (selected != null && selected != '' && selected != SECTION &&
+        selected != RADIO && selected != ifname && selected != IFACE &&
+        selected != owner && selected != OWNER)
+        return { available: false, up: false, error: '热点配置节不存在或不是 AP' };
+    if (device != null && device != '' && device != RADIO &&
+        device != ifname && device != IFACE)
+        return { available: false, up: false, error: '热点设备不存在' };
     if (!state.available)
         return { available: false, up: false, error: '热点配置不可读' };
     return {
@@ -466,12 +503,17 @@ export function status(c, runtime_value, selected, device) {
 export function set(c, on, runtime_value, selected, device, reload) {
     if (type(on) != 'bool')
         return { ok: false, error: 'Invalid hotspot state' };
+    let state = snapshot(c);
+    let ifname = state.available ? state.ifname : DEFAULT_IFACE;
+    let owner = state.available ? state.owner : owner_name(ifname);
     if (selected != null && selected != '' && selected != SECTION &&
-        selected != RADIO && selected != IFACE && selected != OWNER)
+        selected != RADIO && selected != ifname && selected != IFACE &&
+        selected != owner && selected != OWNER)
         return { ok: false, error: '热点配置节不存在或不是 AP' };
-    if (device != null && device != '' && device != RADIO && device != IFACE)
+    if (device != null && device != '' && device != RADIO &&
+        device != ifname && device != IFACE)
         return { ok: false, error: '热点设备不存在' };
-    if (!snapshot(c).available)
+    if (!state.available)
         return { ok: false, error: 'No hotspot configured' };
     let cur = uci_cursor();
     if (!cur) return { ok: false, error: 'Hotspot service unavailable' };
@@ -770,7 +812,7 @@ export function kano_status(c) {
     let channel = state.channel == null ? 'auto' : '' + state.channel;
     let bssid = '';
     try {
-        bssid = trim(fs.readfile('/sys/class/net/' + IFACE + '/address') || '');
+        bssid = trim(fs.readfile('/sys/class/net/' + state.ifname + '/address') || '');
     } catch (error) {}
     return {
         available: true,

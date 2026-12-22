@@ -473,6 +473,37 @@ class StandardBackendTests(unittest.TestCase):
             'band_60g': False,
         })
 
+    def test_standard_netifd_interface_drives_owner_and_bssid(self):
+        runtime = {
+            'radio0': {
+                'up': True,
+                'pending': False,
+                'interfaces': [
+                    {'section': 'default_radio0', 'ifname': 'phy0-ap0'},
+                ],
+            },
+        }
+        state = uci_state(default_radio0={'ifname': ''})
+        snapshot = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'snapshot'},
+            uciState=state,
+            runtime=runtime,
+            ubusList=['hostapd.phy0-ap0'],
+        ))['result']
+        self.assertEqual(snapshot['device'], 'phy0-ap0')
+        self.assertEqual(snapshot['ifname'], 'phy0-ap0')
+        self.assertEqual(snapshot['owner'], 'hostapd.phy0-ap0')
+
+        status = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'kano_status'},
+            uciState=state,
+            runtime=runtime,
+            ubusList=['hostapd.phy0-ap0'],
+            fsFiles={'/sys/class/net/phy0-ap0/address': '40:45:DA:78:A0:2B\n'},
+        ))['result']
+        self.assertTrue(status['available'])
+        self.assertEqual(status['status']['bssid'], '40:45:DA:78:A0:2B')
+
     def test_kano_configure_maps_panel_fields_and_schedules_reload(self):
         changes = {
             'ssid': 'KANO-Renamed',

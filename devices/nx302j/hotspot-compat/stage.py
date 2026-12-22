@@ -89,7 +89,7 @@ UPSTREAM_E5_DASH_SHA256 = {
         'e5-linux-e12e6b0',
 }
 LEGACY_NX_HOTSPOT_SHA256 = {
-    '7bfe14d07ad7233830b0c9fe52a3285722fcf37fb27c848d3ba76212284ca9e5':
+    '3875bb768710eb982e40b4305e1e3da13f5a6856e33063fa0fdc956d894335d8':
         'NX302J standard-uci template installed at upstream path',
 }
 LEGACY_PATCHED_COMMON_API_SHA256 = (
