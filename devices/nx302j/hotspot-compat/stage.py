@@ -79,10 +79,14 @@ UPSTREAM_COMMON_API_SHA256 = {
         'e5-linux-e12e6b0 base api.uc',
     'b0e9b0170c42193d728015766bf266ba69ba06393ad5dbcd2ef58d1db67f5b4e':
         'devices/common/infoscreen/stage.py staged api.uc',
+    '0d36ddac395ee39098ccf3701c4596c695792f9202bccfe815a2286462358b1a':
+        'devices/common/infoscreen/stage.py staged api.uc with brightness sync',
     'a821e399dd7132437a3a986942a8b70873c5c5f84f74d274f9e9bf419bd6d77f':
         'NX302J staged api.uc with screen power paths',
     'be2ba6b03c6478d030e63528c8e772c610a894c47e27a642892c44d38d2ca805':
         'NX302J staged api.uc with board paths and live LAN address',
+    '325cd86531bb5e1f290a0659048463fdff9815e646c9e7ad987b1f2494da949e':
+        'NX302J staged api.uc with board paths, live LAN and brightness sync',
     '69d0ec1139f194ad811c76b4cee55d8596a9d52411c11420dad05c11a68381a3':
         'tools/nx-display/build_native_ui.py staged NX api.uc',
 }
@@ -98,7 +102,7 @@ LEGACY_PATCHED_COMMON_API_SHA256 = (
     'c6fc2e2d126c5b3e264cf4fc86be3802bc75d17d694fcb758ce18ab911ae677f'
 )
 LEGACY_PATCHED_STAGED_COMMON_API_SHA256 = (
-    'b43f2b79f120620c0446ce10b2ab78a4cec1b2076bf4795c435815d2301ad0db'
+    '7902e95e2b4622fe9f5afcf705b28d6b8010e7c0b25adaa2cf5c0c61cc52f82e'
 )
 LEGACY_PATCHED_E5_DASH_SHA256 = (
     '12053e889936343806741d714d5165eeb6f89f9baf9fbd74d9e44b32752ae037'

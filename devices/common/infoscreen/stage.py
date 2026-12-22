@@ -88,7 +88,8 @@ def sources():
 	T551M.power(on);
 	applyTouch();
 	document.body.classList.toggle('blank', on);
-	const level = on ? 0 : brightness;
+	const level = on ? 0 : (last?.screen?.brightness || brightness);
+	const request = on ? { level: 0 } : { level, restore: true };
 	powerQueue = powerQueue.catch(() => {}).then(async () => {
 		if (generation !== powerGeneration) return;
 		if (on && powerAppliedDark !== true) {
@@ -98,14 +99,19 @@ def sources():
 			if (generation !== powerGeneration) return;
 		}
 		// Wake cannot wait for a frame: disabled output may not send callbacks.
-		const r = await post('backlight', { level });
+		const r = await post('backlight', request);
 		if (!r?.ok) throw new Error('screen power transition failed');
+		if (!on && r.level > 0) {
+			brightness = r.level;
+			if (last?.screen) last.screen.brightness = r.level;
+		}
 		powerAppliedDark = on;
 		if (last?.screen) last.screen.awake = !on;
 	}).catch(e => { console.log(e); toast(lang == 'zh' ? '屏幕状态同步失败，请按电源键重试' : 'Press power to retry'); });""")
     app = replace(app, 'function touchOff() { return locked || last?.screen?.touch === false; }',
                   'function touchOff() { return blank || (locked && !T551MCalls.active()) || last?.screen?.touch === false; }')
     app = replace(app, '\t\t\tlast = st;\n\t\t\tapplyTouch();', '''
+			const previous = last;
 			last = st;
 			// Reconcile changes made outside the browser, without accepting a
 			// stale status reply during a local power transition.
@@ -117,6 +123,19 @@ def sources():
 				tickClock();
 				schedulePageRefresh();
 				resetIdle();
+			}
+			if (previous) {
+				const nextLang = st.screen.lang in I18N ? st.screen.lang : 'zh';
+				if (nextLang !== lang) {
+					lang = nextLang;
+					applyLang();
+				}
+				const nextBrightness = +st.screen.brightness;
+				if (Number.isFinite(nextBrightness) && nextBrightness >= 1 &&
+				    nextBrightness <= 255 && nextBrightness !== brightness)
+					brightness = nextBrightness;
+				if (previous.screen?.idle !== st.screen.idle && !blank)
+					resetIdle();
 			}
 			T551M.status(st);
 			stAPNSync(st);
@@ -203,7 +222,33 @@ function status() {''')
     for i, fallback in enumerate(['0','1','2','3','7'], 1):
         config += f"nav_slot{i}: c.get('e5-infoscreen', 'main', 'nav_slot{i}') ?? '{fallback}',\n\t\t"
     api = replace(api, "idle: +(c.get('e5-infoscreen', 'main', 'idle') ?? 60),", config + "idle: +(c.get('e5-infoscreen', 'main', 'idle') ?? 60),")
-    api = replace(api, "return writefile(p + '/brightness', `${level}\\n`) != null;", "return system(`/usr/libexec/t551m-screen-power set ${level}`) == 0;")
+    api = replace(api, "// save: the level the screen comes back to (after a blank, at the next boot)\nfunction set_backlight(level, save) {", """// save: the level the screen comes back to (after a blank, at the next boot)
+function configured_backlight() {
+	let level = int(cursor().get('e5-infoscreen', 'main', 'brightness') ?? 120);
+	return level < 0 ? 0 : level > 255 ? 255 : level;
+}
+function set_backlight(level, save) {""")
+    api = replace(api, """\tlet max = read_num(p + '/max_brightness') ?? 255;
+\tlevel = int(level);
+\tif (level < 0) level = 0;
+\tif (level > max) level = max;
+\tif (save && level > 0) {
+\t\tlet c = cursor();
+\t\tc.set('e5-infoscreen', 'main', 'brightness', `${level}`);
+\t\tc.commit('e5-infoscreen');
+\t}
+\treturn writefile(p + '/brightness', `${level}\\n`) != null;""", """\tlet max = min(read_num(p + '/max_brightness') ?? 255, 255);
+\tlevel = int(level);
+\tif (level < 0) level = 0;
+\tif (level > max) level = max;
+\tif (save && level > 0) {
+\t\tlet c = cursor();
+\t\tc.set('e5-infoscreen', 'main', 'brightness', `${level}`);
+\t\tc.commit('e5-infoscreen');
+\t}
+\treturn { ok: system(`/usr/libexec/t551m-screen-power set ${level}`) == 0, level };""")
+    api = replace(api, "\t\t\tlet b = read_body(env);\n\t\t\treturn reply_json(200, { ok: set_backlight(b.level ?? 0, !!b.save) });",
+                  "\t\t\tlet b = read_body(env);\n\t\t\treturn reply_json(200, set_backlight(b.restore ? configured_backlight() : (b.level ?? 0), !!b.save));")
     settings = (HERE / 'base/settings.uc').read_text(encoding='utf-8')
     settings = replace(settings, '与荣悦及设备、芯片厂商无关', '与设备、芯片厂商无关')
     settings = replace(settings, 'not affiliated with Rongyue or the device and chip makers', 'not affiliated with the device and chip makers')

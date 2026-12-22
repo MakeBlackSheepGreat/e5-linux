@@ -28,7 +28,13 @@ class ScreenPower(unittest.TestCase):
         (self.touch.parent/'properties').write_text('2\n')
         for d in ('run','etc/config','tmp/.uci','tmp/run/e5-infoscreen','bin'):(self.root/d).mkdir(parents=True,exist_ok=True)
         self.setting=self.root/'etc/config/e5-infoscreen';self.setting.write_text('1\n')
-        uci=self.root/'bin/uci';uci.write_text('#!/bin/sh\ncat "$E5_SCREEN_ROOT/etc/config/e5-infoscreen"\n');uci.chmod(0o755)
+        self.brightness_setting=self.root/'etc/config/e5-infoscreen-brightness';self.brightness_setting.write_text('120\n')
+        uci=self.root/'bin/uci';uci.write_text('''#!/bin/sh
+case "$3" in
+  *.brightness) cat "$E5_SCREEN_ROOT/etc/config/e5-infoscreen-brightness" ;;
+  *) cat "$E5_SCREEN_ROOT/etc/config/e5-infoscreen" ;;
+esac
+''');uci.chmod(0o755)
         self.trace=self.root/'trace'
         self.env=dict(os.environ,E5_SCREEN_ROOT=str(self.root),SCREEN_POWER_TRACE=str(self.trace),PATH=str(self.root/'bin')+':'+os.environ['PATH'])
 
@@ -56,6 +62,14 @@ class ScreenPower(unittest.TestCase):
         self.assertEqual(self.trace.read_text().splitlines(),['inhibited=1','inhibited=0'])
         self.call('set','120')
         self.assertEqual(self.trace.read_text().splitlines(),['inhibited=1','inhibited=0'])
+
+    def test_brightness_change_while_lit_skips_output_rpc(self):
+        self.output_helper()
+        self.call('set','120')
+        self.trace.write_text('')
+        self.call('set','60')
+        self.assertEqual(self.trace.read_text().splitlines(),['brightness=60'])
+        self.assertEqual(self.light.read_text(),'60\n')
 
     def test_each_backlight_is_reconciled_independently(self):
         second=self.root/'sys/class/backlight/second/brightness'
@@ -92,9 +106,32 @@ class ScreenPower(unittest.TestCase):
             time.sleep(.05)
             before=self.trace.read_text()
             self.light.write_text('90\n');wait_value(self.touch,'0\n')
+            self.brightness_setting.write_text('90\n')
             replacement=self.root/'new';replacement.write_text('0\n');replacement.replace(self.setting)
             wait_value(self.touch,'1\n')
             before=self.trace.read_text();time.sleep(.15);self.assertEqual(self.trace.read_text(),before)
+        finally:
+            p.terminate();out,err=p.communicate(timeout=3);self.assertEqual(p.returncode,0,err)
+
+    def test_config_brightness_change_only_applies_while_lit(self):
+        p=subprocess.Popen([str(self.binary),'watch'],env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        def wait_for(condition):
+            deadline=time.monotonic()+2
+            while time.monotonic()<deadline:
+                if condition():return
+                time.sleep(.01)
+            self.fail('Config brightness was not reconciled')
+        try:
+            wait_for(lambda:self.touch.read_text()=='1\n')
+            self.brightness_setting.write_text('200\n')
+            replacement=self.root/'new-light';replacement.write_text('1\n');replacement.replace(self.setting)
+            time.sleep(.15)
+            self.assertEqual(self.light.read_text(),'0\n','Saved brightness must not wake a dark panel')
+            self.light.write_text('90\n')
+            wait_for(lambda:self.touch.read_text()=='0\n')
+            self.brightness_setting.write_text('45\n')
+            replacement=self.root/'new-light';replacement.write_text('1\n');replacement.replace(self.setting)
+            wait_for(lambda:self.light.read_text()=='45\n')
         finally:
             p.terminate();out,err=p.communicate(timeout=3);self.assertEqual(p.returncode,0,err)
 
@@ -223,6 +260,31 @@ CAGE=99999
             self.assertEqual(self.trace.read_text(),before,'Session reconciliation must settle back to event wait')
         finally:
             p.terminate();out,err=p.communicate(timeout=3);self.assertEqual(p.returncode,0,err)
+
+    def test_service_reload_tracks_enabled_without_restarting_live_ui(self):
+        service=(SOURCE.parent.parent/'base/service').read_text()
+        start=service.index('reload_service() {')
+        function=service[start:service.index('\n}\n',start)+3]
+        running=self.root/'service-running';log=self.root/'reload.log'
+        running.write_text('#!/bin/sh\n[ "$SERVICE_RUNNING" = 1 ]\n')
+        running.chmod(0o755)
+        function=function.replace('/etc/init.d/e5-infoscreen',str(running))
+        prelude='''
+config_load() { :; }
+config_get_bool() { enabled=$SERVICE_ENABLED; }
+start() { echo start >> "$RELOAD_LOG"; }
+stop() { echo stop >> "$RELOAD_LOG"; }
+'''
+        for enabled,running_state,expected in (
+            ('1',0,['start']),('1',1,[]),('0',1,['stop']),('0',0,['stop'])
+        ):
+            log.write_text('')
+            env=dict(self.env,SERVICE_ENABLED=enabled,SERVICE_RUNNING=str(running_state),
+                     RELOAD_LOG=str(log))
+            result=subprocess.run(['sh','-ec',prelude+function+'\nreload_service'],
+                                  env=env,capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(log.read_text().splitlines(),expected,(enabled,running_state))
 
 
 if __name__=='__main__':unittest.main()

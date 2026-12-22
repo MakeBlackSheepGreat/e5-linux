@@ -121,6 +121,7 @@ class DisplayLtsTests(unittest.TestCase):
                     mod.CRTC,
                     mod.DSI,
                     mod.PANEL,
+                    mod.LCD_BIAS,
                 ]
             ),
         )
@@ -222,6 +223,13 @@ class DisplayLtsTests(unittest.TestCase):
         self.assertIn("panel->enabled = false;", panel)
         self.assertEqual(panel.count("regulator_enable("), 1)
         self.assertEqual(mod.panel_handoff_violations(panel), [])
+
+        bias = (self.root / mod.LCD_BIAS).read_text(encoding="utf-8")
+        self.assertIn('{ .compatible = "tps,ti65132b" },', bias)
+        self.assertIn("of_property_read_bool(client->dev.of_node,", bias)
+        self.assertIn('"zte,lcd-bl-vsp-vsn-enhance-enable"', bias)
+        self.assertIn("char enhancement[] = { 0x03, 0x43 };", bias)
+        self.assertNotIn("i2c_unregister_device(client);", bias)
 
         self.assertIn('\tdefault "11"\n', self.kconfig.read_text(encoding="utf-8"))
         self.assertEqual(clock.read_bytes(), clock_before)

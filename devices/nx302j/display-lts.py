@@ -40,6 +40,7 @@ DISP = "drivers/unisoc_platform/sprd_disp"
 DSI = f"{DISP}/sprd_dsi.c"
 CRTC = f"{DISP}/sprd_crtc.c"
 PANEL = f"{DISP}/sprd_dsi_panel.c"
+LCD_BIAS = f"{DISP}/lcd_bias/ocp2131.c"
 DPHY_API = f"{DISP}/dphy/sprd_dphy_api.c"
 DPHY = f"{DISP}/sprd_dphy.c"
 DSI_API = f"{DISP}/dsi/sprd_dsi_api.c"
@@ -510,6 +511,37 @@ PANEL_CLEAR_PROBE_STATE = TextPatch(
     "panel->base.prepared = false;",
 )
 
+OCP_TI65132B_BIND = TextPatch(
+    LCD_BIAS,
+    '\t{ .compatible = "sprd,i2c_lcd_bias" },',
+    '\t{ .compatible = "sprd,i2c_lcd_bias" },\n'
+    '\t{ .compatible = "tps,ti65132b" },',
+    '"tps,ti65132b"',
+)
+
+OCP_TI65132B_ENHANCE = TextPatch(
+    LCD_BIAS,
+    '\tret = i2c_master_send(client, write_data, 2);',
+    '''\tret = i2c_master_send(client, write_data, 2);
+\t/* NX302J TD4160: the stock TI65132B node carries the vendor enable
+\t * property; program its factory 80 mA enhancement after both rails. */
+\tif (ret == 2 && addr == 1 &&
+\t    of_device_is_compatible(client->dev.of_node, "tps,ti65132b") &&
+\t    of_property_read_bool(client->dev.of_node,
+\t\t"zte,lcd-bl-vsp-vsn-enhance-enable")) {
+\t\tchar enhancement[] = { 0x03, 0x43 };
+\t\tret = i2c_master_send(client, enhancement, sizeof(enhancement));
+\t}''',
+    'TI65132B',
+)
+
+OCP_REMOVE_RECURSION = TextPatch(
+    LCD_BIAS,
+    '\ti2c_unregister_device(client);',
+    '\t/* i2c_unregister_device() here would recurse into remove. */',
+    'i2c_unregister_device() here would recurse',
+)
+
 PANEL_HANDOFF_CHECK_ID = "td4160.panel.handoff_invariant"
 PANEL_HANDOFF_CHECK = {
     "id": PANEL_HANDOFF_CHECK_ID,
@@ -735,6 +767,20 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
         "Run prepare/enable for the first real modeset",
         PANEL,
         (PANEL_CLEAR_PROBE_STATE,),
+    ),
+    CheckSpec(
+        "td4160.lcd_bias.ti65132b_bind",
+        "td4160",
+        "Bind the stock TI65132B bias controller to the panel provider",
+        LCD_BIAS,
+        (OCP_TI65132B_BIND,),
+    ),
+    CheckSpec(
+        "td4160.lcd_bias.ti65132b_enhance",
+        "td4160",
+        "Apply the DT-selected TI65132B 80 mA enhancement and safe remove",
+        LCD_BIAS,
+        (OCP_TI65132B_ENHANCE, OCP_REMOVE_RECURSION),
     ),
 )
 
@@ -1030,6 +1076,7 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
         DPU,
         DPHY,
         PANEL,
+        LCD_BIAS,
         DPHY_API,
         KCONFIG,
     ]
@@ -1077,6 +1124,10 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
     apply_parts(DPU, (DPU_IRQ_TRANSITION,))
     apply_parts(DPHY, (DPHY_DELAY_INCLUDE, DPHY_PLL_RETRY))
     apply_parts(DPHY_API, (DPHY_SKIP_PREAMBLE,))
+    apply_parts(
+        LCD_BIAS,
+        (OCP_TI65132B_BIND, OCP_TI65132B_ENHANCE, OCP_REMOVE_RECURSION),
+    )
     apply_parts(
         PANEL,
         (

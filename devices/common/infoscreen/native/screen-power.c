@@ -23,6 +23,7 @@ static const char *root;
 static volatile sig_atomic_t stopped;
 static char lights[32][PATH_MAX], touches[32][PATH_MAX];
 static unsigned nl, nt;
+#define LEVEL_FROM_CONFIG (-2)
 static void stop(int sig) {
     (void)sig;
     stopped = 1;
@@ -118,9 +119,12 @@ static int discover(void) {
     }
     return 0;
 }
-static int allowed(void) {
+static int uci_get(const char *key, char *value, size_t size) {
     /* libuci's command also merges uncommitted /tmp/.uci deltas. Only called
      * on startup or an actual configuration event, never on a periodic tick. */
+    if (!size)
+        return -1;
+    value[0] = 0;
     int p[2];
     if (pipe2(p, O_CLOEXEC) < 0)
         return -1;
@@ -139,28 +143,56 @@ static int allowed(void) {
             dup2(null, STDERR_FILENO);
             close(null);
         }
-        execlp("uci", "uci", "-q", "get", "e5-infoscreen.main.touch", NULL);
+        execlp("uci", "uci", "-q", "get", key, NULL);
         _exit(127);
     }
     close(p[1]);
     struct pollfd fd = {p[0], POLLIN, 0};
-    char value[64] = {0};
+    char buffer[128] = {0};
     int ready;
     do {
         ready = poll(&fd, 1, 3000);
     } while (ready < 0 && errno == EINTR && !stopped);
-    ssize_t n = ready > 0 ? read(p[0], value, sizeof(value) - 1) : -1;
+    ssize_t n = ready > 0 ? read(p[0], buffer, sizeof(buffer) - 1) : -1;
     close(p[0]);
     if (ready <= 0)
         kill(child, SIGKILL);
     int status;
     while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
     }
-    if (ready <= 0 || n < 0) {
+    if (ready <= 0) {
         errno = ETIMEDOUT;
         return -1;
     }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || n <= 0)
+        return 1; /* missing setting or uci failure */
+    size_t length = (size_t)n < size - 1 ? (size_t)n : size - 1;
+    memcpy(value, buffer, length);
+    value[length] = 0;
+    return 0;
+}
+static int allowed(void) {
+    char value[64];
+    int rc = uci_get("e5-infoscreen.main.touch", value, sizeof(value));
+    if (rc < 0)
+        return -1;
+    if (rc > 0)
+        return 1;
     return strcmp(value, "0\n") != 0 && strcmp(value, "0") != 0;
+}
+static int configured_brightness(int *level) {
+    char value[64], *end;
+    int rc = uci_get("e5-infoscreen.main.brightness", value, sizeof(value));
+    if (rc != 0)
+        return -1;
+    errno = 0;
+    long parsed = strtol(value, &end, 10);
+    while (*end == ' ' || *end == '\n' || *end == '\t')
+        end++;
+    if (errno || end == value || *end)
+        return -1;
+    *level = parsed < 0 ? 0 : parsed > 255 ? 255 : (int)parsed;
+    return 0;
 }
 static int inhibit(bool off) {
     for (unsigned i = 0; i < nt; i++) {
@@ -207,9 +239,23 @@ static int reconcile(int level, int touch) {
     int rc = -1;
     if (flock(lock, LOCK_EX) < 0)
         goto out;
+    bool was_on = false;
+    for (unsigned i = 0; i < nl; i++) {
+        long value;
+        if (read_number(lights[i], 10, &value) < 0)
+            goto out;
+        was_on |= value > 0;
+    }
+    if (level == LEVEL_FROM_CONFIG) {
+        int configured;
+        if (was_on && configured_brightness(&configured) == 0)
+            level = configured;
+        else
+            level = -1;
+    }
     if (level >= 0) {
         /* Resume scanout before lighting the panel or accepting touches. */
-        if (level > 0 && output_power(true) < 0) goto out;
+        if (level > 0 && !was_on && output_power(true) < 0) goto out;
         if (inhibit(!(level > 0 && touch)) < 0)
             goto out;
         for (unsigned i = 0; i < nl; i++) {
@@ -312,8 +358,13 @@ static int watch(int touch) {
                 for (ssize_t pos = 0; pos < n;) {
                     struct inotify_event *ev = (void *)(data.buf + pos);
                     pos += (ssize_t)sizeof(*ev) + ev->len;
-                    if (!ev->len || !strcmp(ev->name, "e5-infoscreen") || !strcmp(ev->name, ".uci"))
+                    if (!ev->len) {
+                        if (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF))
+                            reload = true;
+                    } else if (!strcmp(ev->name, "e5-infoscreen") ||
+                               !strcmp(ev->name, ".uci")) {
                         reload = true;
+                    }
                     if (ev->len && !strcmp(ev->name, "display"))
                         changed = true;
                     if (*root)
@@ -355,7 +406,7 @@ static int watch(int touch) {
                 return 1;
             changed = true;
         }
-        if (changed && reconcile(-1, touch) < 0) {
+        if (changed && reconcile(reload ? LEVEL_FROM_CONFIG : -1, touch) < 0) {
             perror("screen-power reconcile");
             return 1;
         }

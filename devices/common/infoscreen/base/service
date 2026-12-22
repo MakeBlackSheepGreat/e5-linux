@@ -80,6 +80,17 @@ stop_service() {
 	return 0
 }
 
+reload_service() {
+	config_load e5-infoscreen
+	local enabled
+	config_get_bool enabled main enabled 1
+	if [ "$enabled" = 1 ]; then
+		/etc/init.d/e5-infoscreen running >/dev/null 2>&1 || start
+	else
+		stop
+	fi
+}
+
 service_triggers() {
 	procd_add_reload_trigger e5-infoscreen
 }
