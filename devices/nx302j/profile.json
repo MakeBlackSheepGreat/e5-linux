@@ -42,7 +42,7 @@
     "battery_charging": true
   },
   "trial": {
-    "candidate": "nx302j-r20261222.112820-g27c41793-sac1c38d4",
+    "candidate": "nx302j-r20261222.134407-g73a08908-s9eb0e77c",
     "boot_head48_sha256": "82066931743c0eb8406758554622685b6cef82faa4df7cabfe451268f368bf3f",
     "root": "sda77:/",
     "android_control_restored": true,
@@ -77,6 +77,7 @@
     "battery_charging": true
   },
   "notes": [
+    "2026-12-22 真机从 73a0890 构建并部署干净候选 nx302j-r20261222.134407-g73a08908-s9eb0e77c，boot_a 前 48 MiB 保持 82066931...，Android B 保留、Linux A 未标记成功。标准 netifd 热点设备名改按运行时接口解析，BSSID/owner 已恢复；移除 /opt/nx-e5/nx-charge.uc 兼容入口，充电门控迁至 /usr/libexec/nx302j/nx-charge-mode.py。e5-charge 停充时把 BQ256xx input_current_limit 降到 100 mA，使带电源路径的电池按 stop→start 滞回真实放电，恢复/禁用/退出时还原原限流。真机完成 UFI 热点开关与配置恢复、充电 RPC、Android B 单次启动自动返回，返回后首启稳定超过 224 秒且未出现 DPU/TE/DPHY/IRQ54/watchdog 故障。",
     "2026-12-22 真机已通过官方安装器部署干净候选 27c41793，根文件系统卷标 e5-openwrt，boot_a 前 48 MiB 为 82066931...，默认启动 OpenWrt，Android B 保留，Linux A 不标记成功。",
     "上游 S95e5-infoscreen 已恢复为图形主入口，S99nx-screen-recovery 作为板级健康门禁钩子。冷启动、普通重启及一轮 Android B 单次启动自动返回均由 e5-infoscreen 服务完成，健康确认约 14.3 至 27.4 秒，无 IRQ 54、hard lockup 或显示故障。DPHY PLL 三次重试继续保留。",
     "整机镜像使用 e5-linux 自带 Python UFI-TOOLS 加 NX ufi-compat，旧 ucode 插件与 ufi-vroot 不再安装；强口令摘要通过构建环境注入，配置目录 0700、配置 0600，未认证 401，is_weak_token=false。状态刷新失败时保留上次有效字段，首次蜂窝小区快照到达前网络字段仍可能短暂为空。",
