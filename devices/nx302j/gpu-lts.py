@@ -66,7 +66,9 @@ Set NX_PANFROST_CHECK=1 to require a Mali-G57 GLES smoke pass with a red RGBA
 readback before selecting Panfrost; --check-panfrost runs that check alone and
 labels the remaining source, build, deployment, and hardware evidence limits.
 The executable entrypoint enforces the NX302J display hard gate before any
-GPU check or fallback, and rechecks it before every exec of session.upstream.
+GPU check or fallback, rechecks it before every exec of session.upstream, and
+pins the inherited UI stack to the big CPU cluster 4-7 so Cage, Cog and WPE do
+not fall back to the little cluster under EAS.
 """
 
 import errno
@@ -121,6 +123,20 @@ REJECT_RENDERER_MARKERS = (
     'lavapipe',
     'virgl',
 )
+
+FAST_CPU_SET = frozenset((4, 5, 6, 7))
+
+
+def prefer_fast_cpus():
+    setter = getattr(os, 'sched_setaffinity', None)
+    if setter is None:
+        return False
+    try:
+        setter(0, FAST_CPU_SET)
+    except OSError:
+        return False
+    return True
+
 
 # Forced overrides from the legacy VirGL, nx-wlr and Pixman launch paths.
 UNSET_ENV = (
@@ -961,6 +977,7 @@ def main(
 
 
 def guarded_main(argv=None, environ=None, *, display_gate=None, **kwargs):
+    prefer_fast_cpus()
     args = list(sys.argv[1:] if argv is None else argv)
     base = os.environ if environ is None else environ
     if args == [CHECK_ARG]:

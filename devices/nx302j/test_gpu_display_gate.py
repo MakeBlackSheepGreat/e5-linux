@@ -320,6 +320,18 @@ class GpuDisplayGateTests(unittest.TestCase):
         self.assertEqual(exec_calls, [])
         self.assertIn("display hard gate blocked", stderr.getvalue())
 
+    def test_guarded_entrypoint_selects_big_cpu_cluster(self):
+        with mock.patch.object(
+            self.launcher["os"], "sched_setaffinity", create=True
+        ) as set_affinity:
+            rc = self.launcher["guarded_main"](
+                [],
+                {},
+                display_gate=lambda: (False, "injected display block"),
+            )
+        self.assertEqual(rc, 1)
+        set_affinity.assert_called_once_with(0, self.launcher["FAST_CPU_SET"])
+
     def test_gpu_check_failure_rechecks_gate_before_upstream_fallback(self):
         dev_dir, sys_dir, dri_file = make_panfrost_fixture(self.gate_root)
         gate_calls = []
