@@ -80,7 +80,7 @@ REQUIRED_UPSTREAM_SHA256 = {
 }
 TEMPLATE_SHA256 = {
     "nx-ufi-bridge.uc": "f44f513cd3eeef0d172a47745450354fab545d62a764813630827ced8acf7f4e",
-    "nx_ufi.py": "7457d877566648479a6ad1280d93d3f2596081e6d426ca871a2960902d6e865b",
+    "nx_ufi.py": "4748d4c9e60700a222033ac5f1b0cbf009763a07c6ccc12f5bb255fae8b82d76",
     "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
     "ufi-device.uc": "e9ba7bb2011b91599e8a8006b01fa62e59c4b1d9bd65ea26d1f51d26414374e2",
     "nx_ufi_device.py": "cdb2e0659b6440545eb4031b629267fbe6b200bd5ee91054b99cfcb5591dfe69",

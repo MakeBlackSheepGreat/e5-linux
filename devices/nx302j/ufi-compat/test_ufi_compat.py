@@ -557,7 +557,7 @@ class WebFieldsTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(
                 calls[0],
-                ("/bin/ubus", "-t", "3", "call", "mu300dash", "status"),
+                ("/bin/ubus", "-t", "5", "call", "mu300dash", "status"),
             )
 
             clock[0] = 10.5
@@ -605,6 +605,22 @@ class WebFieldsTests(unittest.TestCase):
                         nx_ufi.web_fields(["realtime_rx_thrpt"]),
                         {"realtime_rx_thrpt": 0},
                     )
+
+    def test_stale_success_is_served_when_refresh_times_out(self):
+        with mock.patch.object(
+            nx_ufi.subprocess,
+            "run",
+            return_value=completed(self.status_fixture()),
+        ), mock.patch.object(nx_ufi.time, "monotonic", return_value=10.0):
+            first = nx_ufi.web_fields(["network_provider"])
+        self.assertEqual(first, {"network_provider": "中国移动"})
+        with mock.patch.object(
+            nx_ufi.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(["ubus"], 6.0),
+        ), mock.patch.object(nx_ufi.time, "monotonic", return_value=20.0):
+            stale = nx_ufi.web_fields(["network_provider"])
+        self.assertEqual(stale, {"network_provider": "中国移动"})
 
 
 class PatchTests(unittest.TestCase):

@@ -26,7 +26,7 @@ TIMEOUT_SECONDS = 75.0
 USB_TIMEOUT_SECONDS = 12.0
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
-STATUS_TIMEOUT_SECONDS = 4.0
+STATUS_TIMEOUT_SECONDS = 6.0
 STATUS_MAX_BYTES = 512 * 1024
 STATUS_CACHE_TTL = 0.75
 
@@ -445,9 +445,16 @@ def _status_snapshot() -> Optional[Dict[str, Any]]:
         if (isinstance(_STATUS_CACHE.get("data"), dict)
                 and now - float(_STATUS_CACHE.get("at", 0.0)) < STATUS_CACHE_TTL):
             return _STATUS_CACHE
+        stale = (
+            _STATUS_CACHE
+            if isinstance(_STATUS_CACHE.get("data"), dict)
+            and isinstance(_STATUS_CACHE.get("fields"), dict)
+            and _STATUS_CACHE.get("fields")
+            else None
+        )
         try:
             result = subprocess.run(
-                ["/bin/ubus", "-t", "3", "call", "mu300dash", "status"],
+                ["/bin/ubus", "-t", "5", "call", "mu300dash", "status"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -456,15 +463,15 @@ def _status_snapshot() -> Optional[Dict[str, Any]]:
                 shell=False,
             )
         except (OSError, subprocess.SubprocessError):
-            return None
+            return stale
         if result.returncode != 0 or len(result.stdout) > STATUS_MAX_BYTES:
-            return None
+            return stale
         try:
             data = json.loads(bytes(result.stdout).decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
-            return None
+            return stale
         if not isinstance(data, dict):
-            return None
+            return stale
         info = data.get("info") if isinstance(data.get("info"), dict) else {}
         net = info.get("net") if isinstance(info.get("net"), dict) else {}
         wan = info.get("wan") if isinstance(info.get("wan"), dict) else {}
