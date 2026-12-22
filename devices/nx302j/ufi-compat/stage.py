@@ -50,7 +50,10 @@ DEVICE_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py"
 PROFILE = "etc/e5/device-profile"
 
 UPSTREAM_UI_SHA256 = "5dcd4f92c77111e7155fc87dbd7657ec3fcc61dafb963ec96876d2769a0c77d5"
-PATCHED_UI_SHA256 = "9c7aa6267b4658a46f078c280b7c4702f764a6eed5700607cec0c479d5643455"
+PATCHED_UI_SHA256 = "7db098e1a5aa79f55550b8410cbea4433d4e0065cb224956891498328c188ce2"
+PREVIOUS_FULL_SNAPSHOT_UI_SHA256 = (
+    "9c7aa6267b4658a46f078c280b7c4702f764a6eed5700607cec0c479d5643455"
+)
 PREVIOUS_DEVICE_FIELDS_UI_SHA256 = (
     "9f90caa86e05ad8d515e8927b838d77d298130cd7e9d597d0d99815782b4232c"
 )
@@ -122,6 +125,9 @@ FIELDS_PATCH = """        payload: Dict[str, Any] = {}
                 payload[name] = device_values[name]
             elif name == "queryDeviceAccessControlList":
 """
+
+FIELDS_FALLBACK_ANCHOR = '                payload[name] = fields.get_many([name])[name]\n'
+FIELDS_FALLBACK_PATCH = '                payload[name] = ""\n'
 
 ACTION_ANCHOR = """        try:
             result = _dispatch(app, control, action, form)
@@ -291,6 +297,10 @@ def _migrate_legacy_ui_compat(text: str) -> str:
         if text.count(old) != 1:
             raise ValueError("unknown legacy patched ui_compat.py content: " + label)
         text = text.replace(old, new, 1)
+    text = _replace_once(
+        text, FIELDS_FALLBACK_ANCHOR, FIELDS_FALLBACK_PATCH,
+        "ui_compat.py fields fallback",
+    )
     text = _replace_once(text, REGISTER_ANCHOR, REGISTER_PATCH, "ui_compat.py register")
     encoded = text.encode("utf-8")
     if (
@@ -315,6 +325,10 @@ def _migrate_device_fields_ui_compat(text: str) -> str:
         ACTION_PATCH,
         "previous ui_compat.py actions",
     )
+    text = _replace_once(
+        text, FIELDS_FALLBACK_ANCHOR, FIELDS_FALLBACK_PATCH,
+        "ui_compat.py fields fallback",
+    )
     if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
         raise ValueError("migrated ui_compat.py hash mismatch")
     return text
@@ -326,7 +340,14 @@ def patch_ui_compat(raw: bytes) -> bytes:
     if MARKER in text or LEGACY_MARKER in text:
         if text.count(MARKER) == 1 and LEGACY_MARKER not in text:
             if digest != PATCHED_UI_SHA256:
-                if digest == PREVIOUS_DEVICE_FIELDS_UI_SHA256:
+                if digest == PREVIOUS_FULL_SNAPSHOT_UI_SHA256:
+                    text = _replace_once(
+                        text, FIELDS_FALLBACK_ANCHOR, FIELDS_FALLBACK_PATCH,
+                        "ui_compat.py fields fallback",
+                    )
+                    if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
+                        raise ValueError("migrated ui_compat.py hash mismatch")
+                elif digest == PREVIOUS_DEVICE_FIELDS_UI_SHA256:
                     text = _migrate_device_fields_ui_compat(text)
                 elif digest == PREVIOUS_PATCHED_UI_SHA256:
                     old_comment = (
@@ -354,6 +375,10 @@ def patch_ui_compat(raw: bytes) -> bytes:
         raise ValueError("unknown ui_compat.py source sha256: " + digest)
     text = _replace_once(text, IMPORT_ANCHOR, IMPORT_PATCH, "ui_compat.py import")
     text = _replace_once(text, FIELDS_ANCHOR, FIELDS_PATCH, "ui_compat.py fields")
+    text = _replace_once(
+        text, FIELDS_FALLBACK_ANCHOR, FIELDS_FALLBACK_PATCH,
+        "ui_compat.py fields fallback",
+    )
     text = _replace_once(text, ACTION_ANCHOR, ACTION_PATCH, "ui_compat.py actions")
     text = _replace_once(text, REGISTER_ANCHOR, REGISTER_PATCH, "ui_compat.py register")
     if text.count(MARKER) != 1 or _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:

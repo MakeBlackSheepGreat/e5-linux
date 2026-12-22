@@ -452,12 +452,33 @@ class PatchTests(unittest.TestCase):
         self.assertIn("_nx_ufi.HOTSPOT_ACTIONS", text)
         self.assertIn("nx_ufi_device_routes as _nx_ufi_device_routes", text)
         self.assertIn("_nx_ufi_device_routes.register(router)", text)
+        self.assertIn('payload[name] = ""', text)
+        self.assertNotIn("fields.get_many([name])[name]", text)
         self.assertEqual(stage.patch_ui_compat(patched), patched)
+
+    def test_previous_full_snapshot_patch_migrates_to_nonblocking_fallback(self):
+        upstream = (UFI / "api/ui_compat.py").read_bytes()
+        patched = stage.patch_ui_compat(upstream)
+        previous = patched.replace(
+            stage.FIELDS_FALLBACK_PATCH.encode(),
+            stage.FIELDS_FALLBACK_ANCHOR.encode(),
+            1,
+        )
+        self.assertEqual(
+            stage._sha256(previous),
+            stage.PREVIOUS_FULL_SNAPSHOT_UI_SHA256,
+        )
+        self.assertEqual(stage.patch_ui_compat(previous), patched)
 
     def test_previous_patched_ui_migrates_device_fields_and_usb_action(self):
         upstream = (UFI / "api/ui_compat.py").read_bytes()
         patched = stage.patch_ui_compat(upstream)
-        previous_fields = patched.replace(
+        previous_fallback = patched.replace(
+            stage.FIELDS_FALLBACK_PATCH.encode(),
+            stage.FIELDS_FALLBACK_ANCHOR.encode(),
+            1,
+        )
+        previous_fields = previous_fallback.replace(
             stage.FIELDS_PATCH.encode(), stage.PREVIOUS_FIELDS_PATCH.encode(), 1)
         previous = previous_fields.replace(
             stage.ACTION_PATCH.encode(), stage.PREVIOUS_ACTION_PATCH.encode(), 1)
@@ -467,7 +488,12 @@ class PatchTests(unittest.TestCase):
     def test_older_patched_ui_migrates_to_current_contract(self):
         upstream = (UFI / "api/ui_compat.py").read_bytes()
         patched = stage.patch_ui_compat(upstream)
-        previous_fields = patched.replace(
+        previous_fallback = patched.replace(
+            stage.FIELDS_FALLBACK_PATCH.encode(),
+            stage.FIELDS_FALLBACK_ANCHOR.encode(),
+            1,
+        )
+        previous_fields = previous_fallback.replace(
             stage.FIELDS_PATCH.encode(), stage.PREVIOUS_FIELDS_PATCH.encode(), 1)
         previous_action = previous_fields.replace(
             stage.ACTION_PATCH.encode(), stage.PREVIOUS_ACTION_PATCH.encode(), 1)

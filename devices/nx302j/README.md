@@ -21,7 +21,9 @@ Android B 保持原状，普通重启和四轮 Android B 单次启动自动返�
   与 BQ256xx 充电节点、70/80 限充和 RPC 回读可用；标准 UCI/wpad 热点默认
   `Xiaoniu-OpenWrt`、5 GHz 信道 149、VHT80；`e5-sms` 收件箱可读；Panfrost、
   Cage、Cog 与 WPE 打开 `renderD128`；UFI-TOOLS 2333 可访问。TD4160 触摸与
-  屏幕恢复门禁需继续做跨重启验收；真实通话音频、蓝牙耳机链路与稳定帧率另案量化。
+  屏幕恢复门禁已完成多轮 Android 返回验收；UFI-TOOLS 运行 e5-linux rootfs Python
+  端口与 NX ufi-compat，`/api/ui/fields` 返回标准热点、电池和 USB 字段，强令牌生效。
+  真实通话音频、蓝牙耳机链路、真实 UFI Panel APK 写合同与稳定帧率另案量化。
 - 7.2.8 的 kbase、VirGL、nx-wlr、显示、触摸、单卡联网、热点及限充记录单独保留。当前版本不可沿用旧验收结果。
 - bq256xx 和 sc27xx-fgu 对应 5000 mAh 电池。严禁照搬其他机型充电参数和功放路由。
 - **禁止在线卸载 sprd_wlan_combo 或 wcn_bsp**。补丁依据、计数器测试和旧版诊断见[历史记录](history/20261122.md)，其中旧进度已失效。
