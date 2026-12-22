@@ -41,13 +41,15 @@ class TestLTS(unittest.TestCase):
                     'CONFIG_SND_SOC_UNISOC_CARD=m', 'CONFIG_INPUT_SC27XX_VIBRA=m',
                     'CONFIG_SUSPEND=y', 'CONFIG_CHARGER_BQ256XX=y',
                     'CONFIG_MFD_SC27XX_PMIC=y', 'CONFIG_REGULATOR=y',
-                    'CONFIG_REGULATOR_UMP9620=y', 'CONFIG_REGULATOR_UMP9621=y',
+                    'CONFIG_REGULATOR_UMP9620=y',
                     'CONFIG_UMP9620_PMIC_WATCHDOG=y', 'CONFIG_TRUSTY=y',
                     'CONFIG_BOOT_CONFIG=y', 'CONFIG_BOOT_CONFIG_FORCE=y',
                     'CONFIG_PM_WAKELOCKS=y', 'CONFIG_PM_WAKELOCKS_LIMIT=0']:
             self.assertEqual(merged.count(key), 1)
         self.assertFalse(any(line.startswith('CONFIG_CMDLINE=') for line in merged))
-        self.assertIn('CONFIG_REGULATOR_UMP9621=y',
+        self.assertNotIn('CONFIG_REGULATOR_UMP9621=y',
+                      LTS['platform_config'](base).splitlines())
+        self.assertIn('# CONFIG_REGULATOR_UMP9621 is not set',
                       LTS['platform_config'](base).splitlines())
 
     def test_clean_tree_required(self):
@@ -63,5 +65,5 @@ class TestLTS(unittest.TestCase):
         base = (HERE / 'kernel.config').read_text()
         with self.assertRaisesRegex(ValueError, 'CONFIG_REGULATOR_UMP9621'):
             LTS['validate'](LTS['platform_config'](base).replace(
-                'CONFIG_REGULATOR_UMP9621=y', '# CONFIG_REGULATOR_UMP9621 is not set'))
+                '# CONFIG_REGULATOR_UMP9621 is not set', 'CONFIG_REGULATOR_UMP9621=y'))
 

@@ -19,14 +19,25 @@ def platform_config(base):
                 'CONFIG_SPRD_SYSTIMER=', 'CONFIG_SPRD_DMA=', 'CONFIG_CFG80211_WEXT=',
                 'CONFIG_REGULATOR=', 'CONFIG_REGULATOR_',
                 'CONFIG_MFD_SC27XX_PMIC=')
-    return base + '\n' + '\n'.join(line for line in shared.splitlines() if line.startswith(prefixes))
+    inherited = [
+        line for line in shared.splitlines()
+        if line.startswith(prefixes)
+        and not line.startswith('CONFIG_REGULATOR_UMP9621=')
+    ]
+    # NX302J known-good uses UMP9620 only. Enabling UMP9621 on the clean
+    # rebuild produced DPU/DPHY timeouts and CPU5 hard lockup.
+    inherited.append('# CONFIG_REGULATOR_UMP9621 is not set')
+    return base + '\n' + '\n'.join(inherited)
 
 
 def validate(config):
-    if 'CONFIG_CMA=y' in config.splitlines() or 'CONFIG_DMA_CMA=y' in config.splitlines():
+    lines = config.splitlines()
+    if 'CONFIG_CMA=y' in lines or 'CONFIG_DMA_CMA=y' in lines:
         raise ValueError('NX302J TD4160 requires the verified non-CMA allocation path')
+    if 'CONFIG_REGULATOR_UMP9621=y' in lines or 'CONFIG_REGULATOR_UMP9621=m' in lines:
+        raise ValueError('NX302J known-good requires CONFIG_REGULATOR_UMP9621 disabled')
     builtin = '''SPRD_UMS9620_CLK PINCTRL_SPRD_QOGIRN6PRO SCSI_UFS_SPRD_QOGIRN6PRO
-        MFD_SC27XX_PMIC REGULATOR REGULATOR_UMP9620 REGULATOR_UMP9621
+        MFD_SC27XX_PMIC REGULATOR REGULATOR_UMP9620
         SPRD_THERMAL_R5P0 USB_SPRD_UMS9620_SSPHY USB_SC27XX_TYPEC
         UMP9620_PMIC_WATCHDOG SUSPEND IOMMU_SUPPORT DRM_SPRD_DSI DRM_SPRD_DPU0
         BT_HCIUART_SPRD CHARGER_BQ256XX FUEL_GAUGE_SC27XX SC27XX_ADC
@@ -37,8 +48,8 @@ def validate(config):
         SND_SOC_UNISOC_PA_AW87XXX SND_SOC_UNISOC_CODEC_UMP9620'''.split()
     required = {'CONFIG_' + key + '=y' for key in builtin}
     required.update('CONFIG_' + key + '=m' for key in modules)
-    missing = required.difference(config.splitlines())
-    if 'CONFIG_PM_WAKELOCKS_LIMIT=0' not in config.splitlines():
+    missing = required.difference(lines)
+    if 'CONFIG_PM_WAKELOCKS_LIMIT=0' not in lines:
         missing.add('CONFIG_PM_WAKELOCKS_LIMIT=0')
     cmdline = next((line.split('=', 1)[1].strip('"') for line in config.splitlines()
                     if line.startswith('CONFIG_CMDLINE=')), '')
@@ -46,6 +57,8 @@ def validate(config):
                     'clk_ignore_unused'}.difference(cmdline.split()))
     if missing:
         raise ValueError('Missing NX302J requirements: ' + ', '.join(sorted(missing)))
+    if '# CONFIG_REGULATOR_UMP9621 is not set' not in lines:
+        raise ValueError('NX302J known-good requires CONFIG_REGULATOR_UMP9621 disabled')
 
 
 def own_charger(kernel):
