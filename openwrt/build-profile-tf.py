@@ -186,6 +186,19 @@ def main():
         src = TOP / ('openwrt/src/' + n + '.c')
         run(a.cc, '-static', '-Os', '-s', '-Wall', '-o', root / target, src)
         helpers[target] = {'source_sha256': digest(src), 'binary_sha256': digest(root / target)}
+    if a.profile == 'nx302j':
+        src = TOP / 'devices/nx302j/nx-touch-class.c'
+        target = 'usr/lib/libnx-touch-class.so'
+        # The shim targets OpenWrt's musl userspace.  Keep it self-contained
+        # with no DT_NEEDED libc so the glibc-cross compiler emits a portable
+        # AArch64 ELF; symbols resolve from the already-loaded musl process.
+        run(a.cc, '-shared', '-fPIC', '-Os', '-s', '-fno-stack-protector',
+            '-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-nostdlib',
+            '-o', root / target, src)
+        helpers[target] = {
+            'source_sha256': digest(src),
+            'binary_sha256': digest(root / target),
+        }
     target = 'usr/libexec/unisoc-modem/sml-voltage-check'
     helpers[target] = {'source_sha256': digest(TOP/'devices/common/sml-voltage-check.c'),
                        'binary_sha256': digest(root/target)}

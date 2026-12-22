@@ -500,7 +500,9 @@ class EnvironmentAndExec(unittest.TestCase):
         self.assertEqual(env['WLR_RENDERER'], 'gles2')
         self.assertEqual(env['LD_LIBRARY_PATH'], PANFROST_LIB)
         self.assertEqual(env['LIBGL_DRIVERS_PATH'], PANFROST_DRI_DIR)
-        self.assertEqual(env['LD_PRELOAD'], 'libudev.so.1')
+        self.assertEqual(
+            env['LD_PRELOAD'],
+            '/usr/lib/libnx-touch-class.so:libudev.so.1')
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertEqual(env['XDG_RUNTIME_DIR'], '/tmp/run/e5-infoscreen')
 
@@ -539,7 +541,9 @@ class EnvironmentAndExec(unittest.TestCase):
                 path, argv, env = calls[0]
                 self.assertEqual(path, '/usr/libexec/e5-infoscreen/session.upstream')
                 self.assertEqual(argv, [path])
-                self.assertEqual(env, base)
+                self.assertEqual(
+                    env,
+                    self.launcher['with_touch_class_preload'](base))
 
     def test_probe_exception_keeps_original_environment_and_path(self):
         dev_dir, sys_dir, _ = make_drm_fixture(self.root / 'drm-ok')
@@ -562,7 +566,7 @@ class EnvironmentAndExec(unittest.TestCase):
         self.assertEqual(calls, [(
             '/usr/libexec/e5-infoscreen/session.upstream',
             ['/usr/libexec/e5-infoscreen/session.upstream'],
-            base,
+            self.launcher['with_touch_class_preload'](base),
         )])
 
     def test_failed_panfrost_exec_falls_back_to_original_environment(self):
@@ -592,7 +596,7 @@ class EnvironmentAndExec(unittest.TestCase):
         self.assertEqual(calls[1], (
             '/usr/libexec/e5-infoscreen/session.upstream',
             ['/usr/libexec/e5-infoscreen/session.upstream'],
-            base,
+            self.launcher['with_touch_class_preload'](base),
         ))
 
     def test_client_uses_projected_mesa_and_drops_only_cage_shim(self):
@@ -641,6 +645,21 @@ class EnvironmentAndExec(unittest.TestCase):
             calls[0]['LD_LIBRARY_PATH'],
             PANFROST_LIB + ':/usr/local/lib')
         self.assertNotIn('LD_PRELOAD', calls[0])
+
+    def test_client_drops_current_touch_shim_and_keeps_system_preload(self):
+        calls = []
+        base = {
+            'LD_PRELOAD': (
+                '/usr/lib/libnx-touch-class.so:libudev.so.1:'
+                '/lib/libsetlbf.so'),
+        }
+        original = dict(base)
+        with patch.object(Path, 'is_file', return_value=False):
+            self.launcher['main'](
+                ['--client'], base,
+                execve=lambda path, argv, env: calls.append(dict(env)))
+        self.assertEqual(base, original)
+        self.assertEqual(calls[0], {'LD_PRELOAD': '/lib/libsetlbf.so'})
 
     def test_client_recursion_is_forwarded_without_reprobing(self):
         calls = []
@@ -793,6 +812,9 @@ class RuntimeGlesGate(unittest.TestCase):
         self.assertEqual(env['LIBGL_DRIVERS_PATH'], PANFROST_DRI_DIR)
         self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], str(self.node))
         self.assertEqual(env['WEBKIT_SKIA_GPU_PAINTING_THREADS'], '1')
+        self.assertEqual(
+            env['LD_PRELOAD'],
+            '/usr/lib/libnx-touch-class.so:libudev.so.1')
         self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
         self.assertNotIn('GALLIUM_DRIVER', env)
         self.assertNotIn('NX_EXPECT_GPU', env)
@@ -865,7 +887,7 @@ class RuntimeGlesGate(unittest.TestCase):
                 self.assertEqual(calls, [(
                     self.launcher['UPSTREAM'],
                     [self.launcher['UPSTREAM']],
-                    base,
+                    self.launcher['with_touch_class_preload'](base),
                 )])
                 self.assertIn('GLES check failed', stderr.getvalue())
 

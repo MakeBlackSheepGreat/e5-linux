@@ -80,6 +80,8 @@ import sys
 
 MARKER = 'NX302J_GPU_LTS_LAUNCHER_V1'
 UPSTREAM = '/usr/libexec/e5-infoscreen/session.upstream'
+TOUCH_CLASS_SHIM = '/usr/lib/libnx-touch-class.so'
+LEGACY_TOUCH_CLASS_SHIM = '/opt/nx-e5/nx-touch-class.so'
 DEV_DIR = '/dev/dri'
 SYS_DIR = '/sys/class/drm'
 PANFROST_LIB = '/opt/nx-panfrost/lib'
@@ -510,6 +512,19 @@ def _clean_panfrost_environment(base):
     return env, libraries
 
 
+def with_touch_class_preload(base):
+    """Preload the NX302J touchscreen classifier for Cage's input backend."""
+    env = dict(base)
+    items = [
+        item for item in re.split(r'[\s:]+', env.get('LD_PRELOAD', '').strip())
+        if item and item not in
+        (TOUCH_CLASS_SHIM, LEGACY_TOUCH_CLASS_SHIM, 'libudev.so.1')
+    ]
+    env['LD_PRELOAD'] = ':'.join(
+        (TOUCH_CLASS_SHIM, 'libudev.so.1', *items))
+    return env
+
+
 def panfrost_environment(base):
     """Return a copy of base configured for the private Panfrost Mesa payload."""
     env, libraries = _clean_panfrost_environment(base)
@@ -782,14 +797,16 @@ def main(
     if args:
         if args[0] == '--client':
             base = dict(base)
-            items = re.split(r'[\s:]+', base.get('LD_PRELOAD',''))
-            if '/opt/nx-e5/nx-touch-class.so' in items:
-                kept = [x for x in items if x and x not in
-                        ('/opt/nx-e5/nx-touch-class.so','libudev.so.1')]
+            preload = base.get('LD_PRELOAD', '')
+            items = re.split(r'[\s:]+', preload)
+            shims = (TOUCH_CLASS_SHIM, LEGACY_TOUCH_CLASS_SHIM)
+            if any(item in shims for item in items):
+                kept = [x for x in items
+                        if x and x not in (*shims, 'libudev.so.1')]
                 if kept:
                     base['LD_PRELOAD'] = ':'.join(kept)
                 else:
-                    base.pop('LD_PRELOAD',None)
+                    base.pop('LD_PRELOAD', None)
             if (base.get('LIBGL_DRIVERS_PATH') == PANFROST_DRI_DIR and
                     Path('/usr/lib/dri/panfrost_dri.so').is_file()):
                 base['LIBGL_DRIVERS_PATH'] = '/usr/lib/dri'
@@ -799,6 +816,11 @@ def main(
                 execve, display_gate, UPSTREAM, [UPSTREAM] + args, base):
             return 1
         return 127
+
+    def exec_upstream(environment):
+        return _exec_after_gate(
+            execve, display_gate, UPSTREAM, [UPSTREAM],
+            with_touch_class_preload(environment))
 
     node = None
     if Path(dri_file).is_file():
@@ -839,21 +861,18 @@ def main(
                         'nx302j: Panfrost GLES check failed: ' + detail,
                         file=sys.stderr,
                     )
-                    if not _exec_after_gate(
-                            execve, display_gate, UPSTREAM, [UPSTREAM], base):
+                    if not exec_upstream(base):
                         return 1
                     return 127
 
             try:
-                if not _exec_after_gate(
-                        execve, display_gate, UPSTREAM, [UPSTREAM], env):
+                if not exec_upstream(env):
                     return 1
                 return 127
             except Exception:
                 pass
 
-        if not _exec_after_gate(
-                execve, display_gate, UPSTREAM, [UPSTREAM], base):
+        if not exec_upstream(base):
             return 1
         return 127
 
@@ -882,8 +901,7 @@ def main(
                             'nx302j: Panfrost GLES check tool is missing',
                             file=sys.stderr,
                         )
-                        if not _exec_after_gate(
-                                execve, display_gate, UPSTREAM, [UPSTREAM], base):
+                        if not exec_upstream(base):
                             return 1
                         return 127
                     try:
@@ -903,24 +921,20 @@ def main(
                             'nx302j: Panfrost GLES check failed: ' + detail,
                             file=sys.stderr,
                         )
-                        if not _exec_after_gate(
-                                execve, display_gate, UPSTREAM, [UPSTREAM], base):
+                        if not exec_upstream(base):
                             return 1
                         return 127
                 try:
-                    if not _exec_after_gate(
-                            execve, display_gate, UPSTREAM, [UPSTREAM], env):
+                    if not exec_upstream(env):
                         return 1
                     return 127
                 except Exception:
                     pass
-            if not _exec_after_gate(
-                    execve, display_gate, UPSTREAM, [UPSTREAM], base):
+            if not exec_upstream(base):
                 return 1
             return 127
 
-    if not _exec_after_gate(
-            execve, display_gate, UPSTREAM, [UPSTREAM], base):
+    if not exec_upstream(base):
         return 1
     return 127
 

@@ -38,3 +38,16 @@ class TouchStage(unittest.TestCase):
                     os.readlink(link),
                     '../init.d/nx-touch-recover',
                 )
+
+    def test_touchscreen_classifier_is_compiled_into_the_clean_root(self):
+        source = Path(__file__).with_name('nx-touch-class.c').read_text(
+            encoding='utf-8')
+        self.assertIn('udev_device_get_property_value', source)
+        self.assertIn('omnivision_tcm_touch', source)
+        build = (
+            Path(__file__).resolve().parents[2]
+            / 'openwrt' / 'build-profile-tf.py'
+        ).read_text(encoding='utf-8')
+        self.assertIn("devices/nx302j/nx-touch-class.c", build)
+        self.assertIn("usr/lib/libnx-touch-class.so", build)
+        self.assertIn("'-nostdlib'", build)
