@@ -247,6 +247,35 @@ class NxStageUfiTests(unittest.TestCase):
                 [],
             )
 
+    def test_runtime_entry_requires_auth_and_retires_legacy_ucode_plugin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(Path(directory))
+            put(root, "etc/config/ufi_tools", b"legacy\n")
+            put(root, "usr/libexec/ufi-tools/daemon.uc", b"legacy\n")
+            put(root, "usr/share/ucode/ufi_tools/router.uc", b"legacy\n")
+            put(root, "usr/bin/ufi-vroot", b"legacy\n")
+            with without_token_env():
+                with self.assertRaisesRegex(ValueError, "not authenticated"):
+                    stage.stage_ufi_runtime(root)
+            self.assertFalse((root / "etc/config/ufi_tools").exists())
+            self.assertFalse((root / "usr/libexec/ufi-tools").exists())
+            self.assertFalse((root / "usr/share/ucode/ufi_tools").exists())
+            self.assertFalse((root / "usr/bin/ufi-vroot").exists())
+            with mock.patch.dict(
+                os.environ,
+                {stage._load_ufi_runtime_stage()["TOKEN_ENV"]: TEST_TOKEN_HASH},
+                clear=False,
+            ):
+                report = stage.stage_ufi_runtime(root)
+            self.assertEqual(report["status"], "integrated")
+            self.assertTrue((root / "etc/init.d/ufi-tools").is_file())
+            self.assertTrue((root / "etc/ufi-tools/config.json").is_file())
+            if os.name != "nt":
+                self.assertEqual(
+                    os.readlink(root / "etc/rc.d/S95ufi-tools"),
+                    "../init.d/ufi-tools",
+                )
+
     def test_weak_authentication_fails_without_root_changes(self):
         runtime = stage._load_ufi_runtime_stage()
         with tempfile.TemporaryDirectory() as directory:

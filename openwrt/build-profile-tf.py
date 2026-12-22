@@ -17,7 +17,6 @@ import runpy
 import shlex
 import shutil
 import stat
-import struct
 import subprocess
 import tarfile
 import time
@@ -326,7 +325,7 @@ def main():
     runpy.run_path(str(TOP / 'upstream/stage-root-modules.py'))['stage'](a.kernel, root)
     if a.profile == 'nx302j':
         nx_lts_report = nx_profile_stage['stage_lts_runtime'](root, a.kernel)
-        nx_ufi_report = nx_profile_stage['stage_ufi_plugin'](root)
+        nx_ufi_report = nx_profile_stage['stage_ufi_runtime'](root)
     packages = (root/'lib/apk/db/installed').read_text()
     if not re.search(r'^P:dnsmasq-full$', packages, re.M) or re.search(r'^P:dnsmasq$', packages, re.M):
         raise ValueError('Expected dnsmasq-full without a second reduced provider')
@@ -432,7 +431,7 @@ def main():
             'modemmanager_packages': modem_build['apks'],
             'nx_device_files': nx_device_report,
             'nx_lts_runtime': nx_lts_report,
-            'nx_ufi_openwrt': nx_ufi_report,
+            'nx_ufi_runtime': nx_ufi_report,
             'sources': sources}
     for dest in (root / 'etc/e5/build.json', files / 'BUILD.json'):
         dest.write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n')
@@ -605,27 +604,44 @@ def audit(root, profile, release):
             'etc/init.d/e5-sipc-wwan',
             'lib/udev/rules.d/78-mm-e5-sipc.rules',
             'etc/init.d/ufi-tools',
-            'etc/uci-defaults/95-ufi-tools',
-            'usr/libexec/ufi-tools/daemon.uc',
-            'usr/libexec/ufi-tools/vroot-mgr',
-            'usr/share/ufi-tools/www/cgi-bin/ufi-api',
-            'usr/share/ucode/ufi_tools/router.uc',
+            'usr/bin/ufi-tools',
+            'usr/libexec/nx302j/ufi-tools-launch.py',
+            'usr/libexec/nx302j/ufi-hotspot.uc',
+            'usr/libexec/nx302j/ufi-device.uc',
+            'usr/lib/ufi-tools/ufitools/app.py',
+            'usr/lib/ufi-tools/ufitools/api/ui_compat.py',
+            'usr/lib/ufi-tools/ufitools/api/nx_ufi.py',
+            'usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py',
         ):
             assert (root / name).stat().st_size, name
         assert os.access(root / 'etc/init.d/ufi-tools', os.X_OK)
-        assert os.access(root / 'usr/libexec/ufi-tools/daemon.uc', os.X_OK)
-        assert os.access(root / 'usr/share/ufi-tools/www/cgi-bin/ufi-api', os.X_OK)
-        assert stat.S_IMODE((root / 'etc/config/ufi_tools').stat().st_mode) == 0o600
+        assert os.access(root / 'usr/bin/ufi-tools', os.X_OK)
         assert stat.S_IMODE((root / 'etc/ufi-tools').stat().st_mode) == 0o700
-        vroot = (root / 'usr/bin/ufi-vroot').read_bytes()
-        assert (len(vroot) > 64 and vroot[:4] == b'\x7fELF'
-                and vroot[4] == 2 and vroot[5] == 1
-                and struct.unpack_from('<H', vroot, 18)[0] == 183)
+        config_path = root / 'etc/ufi-tools/config.json'
+        assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
+        config = json.loads(config_path.read_text(encoding='utf-8'))
+        token = str(config.get('login_token', '')).lower()
+        assert config.get('login_token_enabled') is True
+        assert re.fullmatch(r'[0-9a-f]{64}', token)
+        assert config.get('kano_weak_token') is not True
+        assert token != (
+            '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918'
+        )
+        for forbidden in (
+            'etc/config/ufi_tools',
+            'etc/uci-defaults/95-ufi-tools',
+            'etc/rc.d/S92ufi-tools',
+            'usr/bin/ufi-vroot',
+            'usr/libexec/ufi-tools',
+            'usr/share/ucode/ufi_tools',
+            'usr/share/ufi-tools/www/cgi-bin',
+        ):
+            assert not (root / forbidden).exists(), forbidden
         for name, target in (
             ('S23e5-sipc-wwan', '../init.d/e5-sipc-wwan'),
             ('S61e5-bt', '../init.d/e5-bt'),
             ('S96e5-apn-auto', '../init.d/e5-apn-auto'),
-            ('S92ufi-tools', '../init.d/ufi-tools'),
+            ('S95ufi-tools', '../init.d/ufi-tools'),
             ('K15ufi-tools', '../init.d/ufi-tools'),
         ):
             link = root / 'etc/rc.d' / name

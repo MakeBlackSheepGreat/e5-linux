@@ -96,13 +96,15 @@ class BuildRegistration(unittest.TestCase):
         self.assertIn("{workspace}", entry["vendor_kernel"])
         self.assertIn("{workspace}", entry["device_files"])
 
-    def test_build_profile_requires_overlay_and_stages_lts_runtime(self):
+    def test_build_profile_requires_overlay_and_stages_lts_and_ufi_runtime(self):
         source = (TOP / "openwrt/build-profile-tf.py").read_text(encoding="utf-8")
         self.assertIn("--device-files", source)
         self.assertIn("stage_device_files", source)
         self.assertIn("stage_lts_runtime", source)
-        self.assertIn("stage_ufi_plugin", source)
-        self.assertIn("nx_ufi_openwrt", source)
+        self.assertIn("stage_ufi_runtime", source)
+        self.assertIn("nx_ufi_runtime", source)
+        self.assertNotIn("stage_ufi_plugin", source)
+        self.assertNotIn("ufi_tools_openwrt_plugin", source)
         self.assertIn("--fonts", source)
         self.assertIn("NotoSansCJK-Regular.ttc", source)
         self.assertIn("NotoSansCJK-Bold.ttc", source)
@@ -115,7 +117,7 @@ class BuildRegistration(unittest.TestCase):
         )
         self.assertLess(
             source.index("stage_lts_runtime"),
-            source.index("stage_ufi_plugin"),
+            source.index("stage_ufi_runtime"),
         )
 
     def test_host_apk_update_does_not_receive_add_only_flag(self):

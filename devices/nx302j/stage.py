@@ -48,8 +48,6 @@ LUCI_SCREEN_STAGE = HERE / 'luci-screen.py'
 HOTSPOT_STAGE = HERE / 'hotspot-compat' / 'stage.py'
 HOTSPOT_UFI_STAGE = HERE / 'hotspot-compat' / 'stage_ufi.py'
 UFI_RUNTIME_STAGE = HERE / 'ufi-compat' / 'runtime-stage.py'
-UFI_OPENWRT_STAGE = HERE / 'ufi-openwrt.py'
-UFI_VROOT_BUILDER = TOP / 'tools' / 'build-ufi-vroot.py'
 BOOT_COMPAT_ROOT = HERE / 'boot-compat' / 'root'
 BOOT_ANDROID_RETURN_ROOT = HERE / 'boot-compat' / 'android-return'
 SCREEN_CONTROLS_STAGE = HERE / 'screen-controls' / 'generate.py'
@@ -1107,20 +1105,6 @@ def stage_lts_runtime(root, candidate):
     }
 
 
-def stage_ufi_plugin(root, vroot_bin=None):
-    """Install and verify the pinned upstream UFI-TOOLS OpenWrt plugin."""
-    root = Path(root).resolve()
-    marker = root / 'etc/e5/device-profile'
-    if marker.is_symlink() or not marker.is_file():
-        raise ValueError('UFI-TOOLS OpenWrt profile marker is unavailable')
-    if marker.read_text(encoding='utf-8').strip() != 'nx302j':
-        raise ValueError('UFI-TOOLS OpenWrt profile belongs to another board')
-    if vroot_bin is None:
-        vroot_bin = runpy.run_path(str(UFI_VROOT_BUILDER))['build']()
-    implementation = runpy.run_path(str(UFI_OPENWRT_STAGE))
-    return implementation['stage'](root, Path(vroot_bin))
-
-
 def early_module_order(kernel, release):
     """Return the bounded initramfs module order for an NX302J kernel bundle."""
     kernel = Path(kernel)
@@ -1373,6 +1357,109 @@ def _load_ufi_runtime_stage():
     return runpy.run_path(str(UFI_RUNTIME_STAGE))
 
 
+UFI_RUNTIME_RC_LINKS = (
+    ('etc/rc.d/S95ufi-tools', '../init.d/ufi-tools'),
+    ('etc/rc.d/K15ufi-tools', '../init.d/ufi-tools'),
+)
+LEGACY_UFI_RC_LINK = 'etc/rc.d/S92ufi-tools'
+LEGACY_UFI_PLUGIN_FILES = (
+    'etc/config/ufi_tools',
+    'etc/uci-defaults/95-ufi-tools',
+    'usr/bin/ufi-vroot',
+    'usr/libexec/ufi-tools/bin/busybox',
+    'usr/libexec/ufi-tools/bin/toybox',
+    'usr/libexec/ufi-tools/bionic/bin/linker64',
+    'usr/libexec/ufi-tools/bionic/lib64/libc.so',
+    'usr/libexec/ufi-tools/bionic/lib64/libdl.so',
+    'usr/libexec/ufi-tools/bionic/lib64/libdl_android.so',
+    'usr/libexec/ufi-tools/bionic/lib64/liblog.so',
+    'usr/libexec/ufi-tools/bionic/lib64/libm.so',
+    'usr/libexec/ufi-tools/daemon.uc',
+    'usr/libexec/ufi-tools/shims/am',
+    'usr/libexec/ufi-tools/shims/curl',
+    'usr/libexec/ufi-tools/shims/dumpsys',
+    'usr/libexec/ufi-tools/shims/getprop',
+    'usr/libexec/ufi-tools/shims/logcat',
+    'usr/libexec/ufi-tools/shims/pm',
+    'usr/libexec/ufi-tools/shims/setprop',
+    'usr/libexec/ufi-tools/shims/settings',
+    'usr/libexec/ufi-tools/shims/sha256',
+    'usr/libexec/ufi-tools/shims/su',
+    'usr/libexec/ufi-tools/shims/svc',
+    'usr/libexec/ufi-tools/vroot-mgr',
+    'usr/share/luci/menu.d/luci-app-ufi-tools.json',
+    'usr/share/rpcd/acl.d/luci-app-ufi-tools.json',
+    'usr/share/ucode/ufi_tools/advanced.uc',
+    'usr/share/ucode/ufi_tools/apn.uc',
+    'usr/share/ucode/ufi_tools/auth.uc',
+    'usr/share/ucode/ufi_tools/cellular.uc',
+    'usr/share/ucode/ufi_tools/config.uc',
+    'usr/share/ucode/ufi_tools/device.uc',
+    'usr/share/ucode/ufi_tools/hash.uc',
+    'usr/share/ucode/ufi_tools/hotspot.uc',
+    'usr/share/ucode/ufi_tools/http.uc',
+    'usr/share/ucode/ufi_tools/misc.uc',
+    'usr/share/ucode/ufi_tools/platform.uc',
+    'usr/share/ucode/ufi_tools/plugins.uc',
+    'usr/share/ucode/ufi_tools/proxy.uc',
+    'usr/share/ucode/ufi_tools/router.uc',
+    'usr/share/ucode/ufi_tools/sms.uc',
+    'usr/share/ucode/ufi_tools/tasks.uc',
+    'usr/share/ucode/ufi_tools/theme.uc',
+    'usr/share/ufi-tools/api.uc',
+    'usr/share/ufi-tools/www/cgi-bin/ufi-api',
+    'usr/share/ufi-tools/www/img/group.png',
+    'usr/share/ufi-tools/www/img/hn.webp',
+    'usr/share/ufi-tools/www/img/qq_group.png',
+    'usr/share/ufi-tools/www/img/zsm.png',
+    'usr/share/ufi-tools/www/img/zsm.webp',
+    'www/luci-static/resources/view/ufi-tools/index.js',
+)
+LEGACY_UFI_PLUGIN_DIRS = (
+    'usr/libexec/ufi-tools/bionic/bin',
+    'usr/libexec/ufi-tools/bionic/lib64',
+    'usr/libexec/ufi-tools/bionic',
+    'usr/libexec/ufi-tools/bin',
+    'usr/libexec/ufi-tools/shims',
+    'usr/libexec/ufi-tools',
+    'usr/share/ucode/ufi_tools',
+    'usr/share/ufi-tools/www/cgi-bin',
+    'www/luci-static/resources/view/ufi-tools',
+)
+
+
+def _cleanup_legacy_ufi_plugin(root):
+    """Retire the NX-only ucode UFI plugin without touching upstream Python files."""
+    root = Path(root).resolve()
+    changed = []
+    for relative in (LEGACY_UFI_RC_LINK, *LEGACY_UFI_PLUGIN_FILES):
+        path = _safe_target(root, relative, output=True)
+        if not os.path.lexists(path):
+            continue
+        if path.is_dir() and not path.is_symlink():
+            raise ValueError('Legacy UFI path is unexpectedly a directory: ' + relative)
+        if relative == LEGACY_UFI_RC_LINK:
+            if not path.is_symlink():
+                raise ValueError('Legacy UFI rc path is occupied: ' + relative)
+            actual = os.readlink(path).replace('\\', '/')
+            if actual != '../init.d/ufi-tools':
+                raise ValueError(
+                    'Unexpected legacy UFI rc link: ' + relative + ' -> ' + actual
+                )
+        path.unlink()
+        changed.append(relative)
+    for relative in LEGACY_UFI_PLUGIN_DIRS:
+        path = _safe_target(root, relative, output=False)
+        if not path.is_dir() or path.is_symlink():
+            continue
+        try:
+            path.rmdir()
+            changed.append(relative)
+        except OSError:
+            pass
+    return tuple(changed)
+
+
 def _ufi_tools_present(root):
     package = Path(root) / UFI_TOOLS_PACKAGE
     if package.is_symlink() or not package.is_dir():
@@ -1490,6 +1577,7 @@ def _collect_staged_files(root, reports):
 
 def _stage_ufi_overlay(root):
     root = Path(root).resolve()
+    legacy_changed = list(_cleanup_legacy_ufi_plugin(root))
     hotspot_stage = runpy.run_path(str(HOTSPOT_STAGE))
     runtime_stage = _load_ufi_runtime_stage()
     if not _ufi_runtime_source_ready(runtime_stage):
@@ -1499,8 +1587,8 @@ def _stage_ufi_overlay(root):
             'reason': 'UFI-TOOLS runtime source not present',
             'hotspot': hotspot,
             'files': (),
-            'changed': (),
-            'transaction_changed': hotspot['changed'],
+            'changed': tuple(legacy_changed),
+            'transaction_changed': tuple(legacy_changed) + tuple(hotspot['changed']),
         }
     runtime_config, token_hash = _ufi_runtime_authentication(root, runtime_stage)
     if runtime_config is None and token_hash is None:
@@ -1515,8 +1603,8 @@ def _stage_ufi_overlay(root):
             'reason': reason,
             'hotspot': hotspot,
             'files': (),
-            'changed': (),
-            'transaction_changed': hotspot['changed'],
+            'changed': tuple(legacy_changed),
+            'transaction_changed': tuple(legacy_changed) + tuple(hotspot['changed']),
         }
     ufi_stage = _load_ufi_stage()
     if _ufi_tools_present(root):
@@ -1543,6 +1631,9 @@ def _stage_ufi_overlay(root):
     for relative in hotspot_stage['cleanup_legacy_luci'](root):
         if relative not in changed:
             changed.append(relative)
+    for relative, target in UFI_RUNTIME_RC_LINKS:
+        if _ensure_link(root, relative, target, replace=False):
+            changed.append(relative)
     changed = tuple(changed)
     hotspot_stage['_validate_upstream_luci'](root)
     runtime_files = set(runtime_report['files'])
@@ -1567,10 +1658,28 @@ def _stage_ufi_overlay(root):
         'status': 'integrated',
         'runtime': runtime,
         'hotspot': hotspot,
+        'legacy': tuple(legacy_changed),
         'files': ufi['files'],
         'changed': ufi['changed'],
-        'transaction_changed': tuple(changed),
+        'transaction_changed': tuple(legacy_changed) + tuple(changed),
     }
+
+
+def stage_ufi_runtime(root):
+    """Require the upstream Python UFI runtime plus NX board overlays."""
+    root = Path(root).resolve()
+    marker = root / 'etc/e5/device-profile'
+    if marker.is_symlink() or not marker.is_file():
+        raise ValueError('UFI-TOOLS profile marker is unavailable')
+    if marker.read_text(encoding='utf-8').strip() != 'nx302j':
+        raise ValueError('UFI-TOOLS profile belongs to another board')
+    report = _stage_ufi_overlay(root)
+    if report.get('status') != 'integrated':
+        raise ValueError(
+            'UFI-TOOLS Python runtime is not authenticated: '
+            + str(report.get('reason') or report.get('status'))
+        )
+    return report
 
 
 def stage_release_align(root):
