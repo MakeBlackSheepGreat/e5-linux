@@ -609,7 +609,7 @@ class ScreenRecoveryFlowTests(unittest.TestCase):
         )
         self.assertEqual(result["query"]["count"], len(queries))
 
-    def test_late_touch_is_awaited_without_restarting_graphics(self):
+    def test_late_touch_restarts_graphics_once_after_device_appears(self):
         self.config = runtime.RecoveryConfig(
             **{
                 **self.config.__dict__,
@@ -621,21 +621,38 @@ class ScreenRecoveryFlowTests(unittest.TestCase):
         write_text(self.root, "etc/init.d/nx-e5", "#!/bin/sh\n")
         clock = FakeClock()
         touch_start = {}
+        starts = {"count": 0}
 
         def handle(call):
             if command_equals(call, "nx-e5", "start"):
+                starts["count"] += 1
                 write_text(self.root, "sys/class/drm/card0-DSI-1/enabled", "enabled\n")
                 write_text(self.root, "sys/class/drm/card0-DSI-1/dpms", "On\n")
-                add_process(self.root, 201, "cage")
-                add_process(self.root, 202, "cog")
-                touch_start["at"] = clock.now + 10.0
+                if starts["count"] == 1:
+                    add_process(self.root, 201, "cage")
+                    add_process(self.root, 202, "cog")
+                    touch_start["at"] = clock.now + 10.0
+                else:
+                    add_process(self.root, 203, "cage")
+                    add_process(self.root, 204, "cog")
+                    add_touch(self.root, cage_fd=False)
+                    write_text(
+                        self.root,
+                        "proc/203/fd/3",
+                        "/dev/input/event2\n",
+                    )
+            elif command_equals(call, "nx-e5", "stop"):
+                remove_tree(self.root / "proc/201")
+                remove_tree(self.root / "proc/202")
+                remove_tree(self.root / "proc/203")
+                remove_tree(self.root / "proc/204")
             return None
 
         def on_sleep(now):
             if "at" in touch_start and now >= touch_start["at"] and not (
                 self.root / "sys/class/input/event2/device/name"
             ).exists():
-                add_touch(self.root)
+                add_touch(self.root, cage_fd=False)
 
         clock.on_sleep = on_sleep
         runner = FakeRunner(handle)
@@ -649,10 +666,12 @@ class ScreenRecoveryFlowTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "success")
         starts = [call for call in runner.calls if command_equals(call, "nx-e5", "start")]
         stops = [call for call in runner.calls if command_equals(call, "nx-e5", "stop")]
-        self.assertEqual(len(starts), 1)
-        self.assertEqual(stops, [])
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(len(stops), 1)
         self.assertGreaterEqual(clock.now - touch_start["at"], 0.0)
-        self.assertLess(clock.now - touch_start["at"], 1.0)
+        self.assertLess(clock.now - touch_start["at"], 3.0)
+        log = (self.state / "run.log").read_text(encoding="utf-8")
+        self.assertIn('"event": "late_touch_rejoin"', log)
 
     def test_health_failure_stops_all_graphics_but_keeps_ssh(self):
         set_management(self.root)

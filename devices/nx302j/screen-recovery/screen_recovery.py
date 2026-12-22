@@ -1590,11 +1590,22 @@ def _wait_health(
     probe: ConnectorProbe,
     service: str,
     deadline: float,
+    on_late_touch=None,
 ) -> tuple[bool, dict, int]:
     consecutive = 0
     snapshot: dict = {}
     while True:
         snapshot = inspect_health(config, probe, service)
+        if on_late_touch is not None and not snapshot["healthy"]:
+            touch = snapshot.get("touch") or {}
+            graphics = snapshot.get("graphics") or {}
+            if (
+                touch.get("present")
+                and not touch.get("cage_owns_fd")
+                and graphics.get("cage_running")
+            ):
+                on_late_touch(snapshot)
+                snapshot = inspect_health(config, probe, service)
         if snapshot["healthy"]:
             consecutive += 1
             if consecutive >= config.health_confirmations:
@@ -1944,6 +1955,7 @@ def run_recovery(
             )
 
         touch_before = inspect_touch(config)
+        touch_was_absent = not touch_before["present"]
         env = dict(os.environ)
         if not touch_before["present"]:
             env["WLR_LIBINPUT_NO_DEVICES"] = "1"
@@ -2004,12 +2016,49 @@ def run_recovery(
             overall_deadline,
             clock.monotonic() + config.touch_timeout,
         )
+        late_touch_rejoined = False
+
+        def rejoin_late_touch(snapshot: dict) -> None:
+            nonlocal late_touch_rejoined
+            if late_touch_rejoined or not touch_was_absent:
+                return
+            late_touch_rejoined = True
+            recorder.event(
+                "late_touch_rejoin_start",
+                service=selected_service,
+            )
+            stopped = stop_graphics(
+                config,
+                selected_service,
+                runner,
+                clock,
+                recorder,
+                signal_process,
+            )
+            remaining_restart = overall_deadline - clock.monotonic()
+            restarted = _service_command(
+                config,
+                selected_service,
+                "start",
+                runner,
+                min(config.service_timeout, max(0.01, remaining_restart)),
+            )
+            recorder.event(
+                "late_touch_rejoin",
+                service=selected_service,
+                ok=restarted["ok"],
+                returncode=restarted.get("returncode"),
+                timed_out=restarted.get("timed_out", False),
+                stop=stopped,
+            )
+
         healthy, health, confirmations = _wait_health(
             config,
             clock,
             probe,
             selected_service,
             health_deadline,
+            on_late_touch=rejoin_late_touch if touch_was_absent else None,
         )
         health["confirmations"] = confirmations
         recorder.update(

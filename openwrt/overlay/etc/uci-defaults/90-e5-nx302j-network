@@ -6,6 +6,12 @@ ROOT=${NX302J_ROOT:-}
 MARKER="$ROOT/etc/e5/configured.network"
 CONFIG="$ROOT/etc/config/network"
 
+# Match upstream 90-e5: initialize root/root before the idempotency marker can
+# skip the rest of this first-boot hook on migrated installs.
+if [ -z "$ROOT" ] && grep -q '^root::' /etc/shadow; then
+	printf 'root\nroot\n' | passwd root >/dev/null 2>&1 || true
+fi
+
 [ -f "$MARKER" ] && exit 0
 [ -s "$CONFIG" ] || exit 0
 uci -q get network.lan >/dev/null 2>&1 || exit 0
@@ -154,9 +160,4 @@ uci commit network || exit 1
 mkdir -p "$ROOT/etc/e5" || exit 1
 : > "$MARKER" || exit 1
 
-# Match upstream 90-e5: only an unset root password is initialized.  The
-# caller can change it later through LuCI or passwd.
-if [ -z "$ROOT" ] && grep -q '^root::' /etc/shadow; then
-	printf 'root\nroot\n' | passwd root >/dev/null 2>&1 || true
-fi
 exit 0

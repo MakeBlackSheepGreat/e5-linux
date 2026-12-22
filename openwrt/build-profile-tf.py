@@ -107,6 +107,8 @@ def main():
                    default=Path('/usr/bin/qemu-aarch64-static'))
     p.add_argument('--device-files', type=Path,
                    help='NX302J-only sanitized device firmware and Android vendor subset')
+    p.add_argument('--fonts', type=Path, default=TOP / 'work/openwrt/fonts',
+                   help='Noto Sans CJK font directory for NX302J standalone builds')
     a = p.parse_args()
     runpy.run_path(str(TOP / 'openwrt/bundle/flash.py'))['validate_installer_busybox'](a.busybox)
     wifi_build = runpy.run_path(str(TOP / 'openwrt/wifi-sae-state.py'))['inspect'](a.wifi_apks)
@@ -142,6 +144,16 @@ def main():
         raise ValueError('Trial kernel forces userdata boot; rebuild without e5.openwrt= for TF')
     prepare = runpy.run_path(str(TOP / 'devices/m8/prepare-root.py'))['prepare']
     prepare(a.base, root, a.defaults, profile=a.profile)
+    if a.profile == 'nx302j':
+        font_dir = root / 'usr/share/fonts/e5-noto'
+        font_dir.mkdir(parents=True, exist_ok=True)
+        for name in ('NotoSansCJK-Regular.ttc', 'NotoSansCJK-Bold.ttc'):
+            source = a.fonts / name
+            if source.is_symlink() or not source.is_file():
+                raise ValueError('NX302J build requires Noto CJK font: ' + str(source))
+            target = font_dir / name
+            shutil.copyfile(source, target)
+            target.chmod(0o644)
     nx_profile_stage = None
     nx_device_report = None
     nx_lts_report = None
@@ -503,6 +515,9 @@ def audit(root, profile, release):
             path = android / name
             assert path.is_file() and path.stat().st_size, name
         assert not (android / 'proc').exists() and not (android / 'sys').exists()
+        for name in ('NotoSansCJK-Regular.ttc', 'NotoSansCJK-Bold.ttc'):
+            path = root / 'usr/share/fonts/e5-noto' / name
+            assert path.is_file() and path.stat().st_size > 10_000_000, name
         session = root / 'usr/libexec/e5-infoscreen/session'
         upstream_session = root / 'usr/libexec/e5-infoscreen/session.upstream'
         assert session.is_file() and upstream_session.is_file(), 'NX302J GPU launcher'
