@@ -139,6 +139,10 @@ def sources():
 					resetIdle();
 			}
 			T551M.status(st);
+			if (previous && Object.keys(st.screen).some((key) =>
+				key !== 'awake' && key !== 'donate_seen' &&
+				JSON.stringify(previous.screen?.[key]) !== JSON.stringify(st.screen[key])))
+				stRefreshVisible();
 			stAPNSync(st);
 			stPINNoticeSync(st);
 			applyTouch();''')

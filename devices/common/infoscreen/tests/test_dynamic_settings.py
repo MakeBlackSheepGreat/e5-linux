@@ -27,6 +27,11 @@ class DynamicSettingsTests(unittest.TestCase):
         self.assertIn('const nextBrightness = +st.screen.brightness;', app)
         self.assertIn('if (previous.screen?.idle !== st.screen.idle && !blank)', app)
         self.assertIn('request = on ? { level: 0 } : { level, restore: true };', app)
+        self.assertIn(
+            'if (previous && Object.keys(st.screen).some((key) =>',
+            app,
+        )
+        self.assertIn('stRefreshVisible();', app)
 
 
 if __name__ == '__main__':
