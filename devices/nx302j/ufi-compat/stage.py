@@ -76,7 +76,7 @@ TEMPLATE_SHA256 = {
     "nx-ufi-bridge.uc": "f44f513cd3eeef0d172a47745450354fab545d62a764813630827ced8acf7f4e",
     "nx_ufi.py": "ac77a6385f61c9aabc192967a9f024b6d40881230fa731cf9484334d46c51c95",
     "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
-    "ufi-device.uc": "98ed4cd70d2f49dc26838a66c94c7248006f2f4b35e0007557c7a2b5e41e42b5",
+    "ufi-device.uc": "e9ba7bb2011b91599e8a8006b01fa62e59c4b1d9bd65ea26d1f51d26414374e2",
     "nx_ufi_device.py": "cdb2e0659b6440545eb4031b629267fbe6b200bd5ee91054b99cfcb5591dfe69",
 }
 
