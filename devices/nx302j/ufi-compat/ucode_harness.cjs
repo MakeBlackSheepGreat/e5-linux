@@ -105,6 +105,24 @@ const hotspot = {
             return null;
         return clone(scenario.hotspotActionResult);
     },
+    kano_status() {
+        hotspotCalls.push({ method: 'kano_status' });
+        if (scenario.hotspotKanoStatusThrow === true)
+            throw new Error('simulated kano status failure');
+        return clone(scenario.hotspotKanoStatus);
+    },
+    kano_set(cursorValue, enabled) {
+        hotspotCalls.push({ method: 'kano_set', enabled });
+        if (scenario.hotspotKanoSetThrow === true)
+            throw new Error('simulated kano set failure');
+        return clone(scenario.hotspotKanoSetResult);
+    },
+    kano_configure(cursorValue, changes) {
+        hotspotCalls.push({ method: 'kano_configure', changes: clone(changes) });
+        if (scenario.hotspotKanoConfigureThrow === true)
+            throw new Error('simulated kano configure failure');
+        return clone(scenario.hotspotKanoConfigureResult);
+    },
 };
 
 const fsModule = {

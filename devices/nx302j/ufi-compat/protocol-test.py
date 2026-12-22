@@ -62,6 +62,7 @@ BRIDGE_TARGET = "usr/libexec/nx302j/ufi-hotspot.uc"
 DEVICE_AGGREGATOR = "usr/libexec/nx302j/ufi-device.uc"
 DEVICE_ADAPTER = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py"
 DEVICE_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py"
+KANO_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_kano_routes.py"
 PROFILE = "etc/e5/device-profile"
 CHECK_NAMES = (
     "runtime-stage",
@@ -70,6 +71,10 @@ CHECK_NAMES = (
     "http-2333",
     "http-401",
     "status-read",
+    "kano-hotspot-status",
+    "kano-hotspot-config",
+    "kano-hotspot-state",
+    "kano-power-saving",
     "hostapd-down-state",
     "switch-wifi-module",
     "switch-wifi-chip",
@@ -156,6 +161,7 @@ def _stage_overlay(root: Path) -> None:
         DEVICE_AGGREGATOR,
         DEVICE_ADAPTER,
         DEVICE_ROUTES,
+        KANO_ROUTES,
         UI_COMPAT,
     ):
         _require((root / relative).is_file(), "staged overlay file is missing: " + relative)
@@ -169,6 +175,11 @@ def _stage_overlay(root: Path) -> None:
         "NX302J_UFI_DEVICE_ROUTES_V1"
         in (root / DEVICE_ROUTES).read_text(encoding="utf-8"),
         "nx_ufi_device_routes.py was not staged",
+    )
+    _require(
+        "NX302J_UFI_KANO_ROUTES_V1"
+        in (root / KANO_ROUTES).read_text(encoding="utf-8"),
+        "nx_ufi_kano_routes.py was not staged",
     )
 
 
@@ -240,6 +251,9 @@ def _scenario(
     action_result: dict[str, object] | None = None,
     applied: list[str] | None = None,
     trace_path: Path | None = None,
+    kano_status: dict[str, object] | None = None,
+    kano_set_result: dict[str, object] | None = None,
+    kano_configure_result: dict[str, object] | None = None,
 ) -> dict[str, object]:
     scenario: dict[str, object] = {}
     if snapshot is not None:
@@ -282,6 +296,57 @@ def _scenario(
             break
     if action_result is not None:
         scenario["hotspotActionResult"] = action_result
+    if kano_status is not None:
+        scenario["hotspotKanoStatus"] = kano_status
+    elif snapshot is not None:
+        wifi = snapshot["wifi"]
+        band = "5" if wifi["band"] == "5G" else "2"
+        channel = str(wifi["channel"])
+        scenario["hotspotKanoStatus"] = {
+            "available": True,
+            "status": {
+                "state": "enabled" if wifi["up"] is True else "disabled",
+                "enabled": wifi["up"] is True,
+                "ssid": wifi["ssid"],
+                "passphrase": str(key or "") if wifi["secured"] is True else "",
+                "security": "wpa2" if wifi["secured"] is True else "open",
+                "bands": [band],
+                "channels": [channel],
+                "max_bandwidth": "80",
+                "runtime_channel": channel,
+                "runtime_frequency_mhz": wifi["freq"],
+                "runtime_bandwidth": "80",
+                "runtime_center_channel": None,
+                "hidden": wifi["hidden"] is True,
+                "max_clients": 8,
+                "auto_shutdown": False,
+                "shutdown_timeout_ms": 0,
+                "mac_randomization": "none",
+                "bssid": "aa:bb:cc:dd:ee:01",
+                "wifi6": False,
+                "wifi7": False,
+                "country": "CN",
+            },
+            "capabilities": {
+                "band_2g": True,
+                "band_5g": True,
+                "band_6g": False,
+                "band_60g": False,
+            },
+        }
+    scenario["hotspotKanoSetResult"] = (
+        kano_set_result if kano_set_result is not None else {"ok": True}
+    )
+    scenario["hotspotKanoConfigureResult"] = (
+        kano_configure_result
+        if kano_configure_result is not None
+        else {
+            "ok": True,
+            "changed": [],
+            "restart": True,
+            "country": "",
+        }
+    )
     if trace_path is not None:
         scenario["traceFile"] = str(trace_path)
     return scenario
@@ -616,6 +681,35 @@ def _actions(trace: dict[str, object]) -> list[dict[str, object]]:
     ]
 
 
+def _kano_calls(trace: dict[str, object], method: str) -> list[dict[str, object]]:
+    calls = trace.get("hotspotCalls", [])
+    _require(isinstance(calls, list), "bridge harness hotspotCalls is malformed")
+    return [
+        call for call in calls
+        if isinstance(call, dict) and call.get("method") == method
+    ]
+
+
+def _json_post(
+    port: int,
+    path: str,
+    body: dict[str, object],
+    *,
+    authorized: bool = True,
+) -> tuple[int, bytes]:
+    headers = {"Content-Type": "application/json"}
+    if authorized:
+        headers.update(_signed_headers("POST", path))
+    status, payload, _response_headers = _http(
+        port,
+        "POST",
+        path,
+        headers=headers,
+        body=json.dumps(body, separators=(",", ":")).encode("utf-8"),
+    )
+    return status, payload
+
+
 def _post_action(
     port: int,
     form: dict[str, object],
@@ -858,6 +952,139 @@ def _exercise_http(
     trace = _read_trace(trace_path)
     _require(not _actions(trace), "hotspot discovery must not call an action")
     checks.append("status-read")
+
+    # UFI Panel 1.9.3 KANO-native hotspot contract. This is the route the
+    # current APK uses before falling back to the legacy /api/ui/fields page.
+    _set_scenario(_scenario(snapshot=snapshot, trace_path=trace_path))
+    status, payload, _headers = _http(port, "GET", "/api/hotspot")
+    _require(status == 401 and payload == b"", "/api/hotspot must require auth")
+    status, payload, _headers = _http(
+        port,
+        "GET",
+        "/api/hotspot",
+        headers=_signed_headers("GET", "/api/hotspot"),
+    )
+    _require(status == 200, "signed /api/hotspot must return HTTP 200")
+    kano = _json_body(payload)
+    _require(kano.get("result") == "success", "/api/hotspot result mismatch")
+    kano_status = kano.get("status")
+    _require(isinstance(kano_status, dict), "/api/hotspot status missing")
+    _require(kano_status.get("ssid") == SSID, "/api/hotspot SSID mismatch")
+    _require(
+        kano_status.get("passphrase") == PASSWORD,
+        "/api/hotspot passphrase mismatch",
+    )
+    _require(kano_status.get("security") == "wpa2", "/api/hotspot security mismatch")
+    _require(
+        kano_status.get("bands") == ["5"],
+        "/api/hotspot band projection mismatch",
+    )
+    _require(
+        kano_status.get("boot_autostart") is True
+        and kano_status.get("boot_autostart_delay_seconds") == 10,
+        "/api/hotspot boot autostart defaults mismatch",
+    )
+    _require(
+        isinstance(kano.get("capabilities"), dict)
+        and kano["capabilities"].get("band_5g") is True,
+        "/api/hotspot capabilities mismatch",
+    )
+    trace = _read_trace(trace_path)
+    _require(
+        len(_kano_calls(trace, "kano_status")) == 1,
+        "/api/hotspot did not call the KANO status owner",
+    )
+    checks.append("kano-hotspot-status")
+
+    _clear_trace(trace_path)
+    status, payload = _json_post(
+        port,
+        "/api/hotspot/config",
+        {
+            "ssid": "KANO-Fixture",
+            "hidden": False,
+            "channel": "149",
+            "max_bandwidth": "80",
+        },
+        authorized=False,
+    )
+    _require(status == 401, "unauthenticated /api/hotspot/config must return 401")
+    status, payload = _json_post(
+        port,
+        "/api/hotspot/config",
+        {
+            "ssid": "KANO-Fixture",
+            "hidden": False,
+            "channel": "149",
+            "max_bandwidth": "80",
+        },
+    )
+    _require(status == 200, "/api/hotspot/config must return HTTP 200")
+    config_reply = _json_body(payload)
+    _require(
+        config_reply.get("result") == "success"
+        and config_reply.get("data", {}).get("output") == "ok",
+        "/api/hotspot/config response mismatch",
+    )
+    config_calls = _kano_calls(_read_trace(trace_path), "kano_configure")
+    _require(len(config_calls) == 1, "hotspot config owner call missing")
+    _require(
+        config_calls[0].get("changes") == {
+            "ssid": "KANO-Fixture",
+            "hidden": False,
+            "channel": "149",
+            "max_bandwidth": "80",
+        },
+        "/api/hotspot/config changes were not forwarded intact",
+    )
+    checks.append("kano-hotspot-config")
+
+    _clear_trace(trace_path)
+    status, payload = _json_post(
+        port, "/api/hotspot/state", {"enabled": True}
+    )
+    _require(status == 200, "/api/hotspot/state must return HTTP 200")
+    state_reply = _json_body(payload)
+    _require(
+        state_reply.get("result") == "success"
+        and state_reply.get("status", {}).get("enabled") is True,
+        "/api/hotspot/state response mismatch",
+    )
+    set_calls = _kano_calls(_read_trace(trace_path), "kano_set")
+    _require(
+        len(set_calls) == 1 and set_calls[0].get("enabled") is True,
+        "/api/hotspot/state owner call missing",
+    )
+    checks.append("kano-hotspot-state")
+
+    status, payload, _headers = _http(
+        port,
+        "GET",
+        "/api/power_saving_mode",
+        headers=_signed_headers("GET", "/api/power_saving_mode"),
+    )
+    _require(status == 200, "/api/power_saving_mode GET must return 200")
+    power = _json_body(payload)
+    _require(
+        power.get("power_saving_mode_enabled") is False
+        and power.get("power_saving_mode_active") is False,
+        "/api/power_saving_mode default state mismatch",
+    )
+    status, payload = _json_post(
+        port,
+        "/api/power_saving_mode",
+        {"enabled": True, "charge_auto_enabled": True},
+    )
+    _require(status == 200, "/api/power_saving_mode POST must return 200")
+    power = _json_body(payload)
+    _require(
+        power.get("result") == "success"
+        and power.get("power_saving_mode_enabled") is True
+        and power.get("charge_auto_enabled") is True,
+        "/api/power_saving_mode POST response mismatch",
+    )
+    _json_post(port, "/api/power_saving_mode", {"enabled": False})
+    checks.append("kano-power-saving")
 
     # Actual hostapd status, not a configured-on flag.
     _set_scenario(
@@ -1173,6 +1400,24 @@ def _exercise_http(
     _require(base_info.get("voltage_now") == 4300000, "baseDeviceInfo voltage mismatch")
     _require(base_info.get("uptime") == 12345, "baseDeviceInfo uptime mismatch")
     _require(
+        base_info.get("battery_charging") in ("0", "1"),
+        "baseDeviceInfo battery_charging missing",
+    )
+    _require(
+        isinstance(base_info.get("daily_data"), str)
+        and isinstance(base_info.get("monthly_data"), str),
+        "baseDeviceInfo traffic fields missing",
+    )
+    _require(
+        "network_provider" in base_info and "network_type" in base_info,
+        "baseDeviceInfo network fields missing",
+    )
+    _require(
+        "sim_slot" in base_info and "msisdn" in base_info
+        and "boot_time" in base_info,
+        "baseDeviceInfo modem fields missing",
+    )
+    _require(
         base_info.get("internal_available_storage") == 536870912,
         "baseDeviceInfo storage mismatch",
     )
@@ -1218,8 +1463,8 @@ def _exercise_http(
     )
     _require(status == 200, "signed /api/getOnlyRndisSwitch must return HTTP 200")
     _require(
-        _json_body(payload) == {"result": "false"},
-        "non-RNDIS network mode must project result=false",
+        _json_body(payload) == {"enabled": "0"},
+        "non-RNDIS network mode must project enabled=0",
     )
     _set_device_scenario(_device_scenario(device_root, "rndis"))
     status, payload, _headers = _http(
@@ -1230,8 +1475,8 @@ def _exercise_http(
     )
     _require(status == 200, "RNDIS switch read must return HTTP 200")
     _require(
-        _json_body(payload) == {"result": "true"},
-        "RNDIS network mode must project result=true",
+        _json_body(payload) == {"enabled": "1"},
+        "RNDIS network mode must project enabled=1",
     )
     _set_device_scenario(_device_scenario(device_root, "ncm"))
     checks.append("device-rndis-switch")

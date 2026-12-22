@@ -718,3 +718,300 @@ export function ufi_action(c, form) {
     }
     return { ok: false, error: '不支持的热点操作' };
 };
+
+function kano_security_name(encryption) {
+    let enc = lc(type(encryption) == 'string' ? encryption : '');
+    if (enc == '' || enc == 'none')
+        return 'open';
+    if (enc == 'sae' || enc == 'sae+ccmp' || enc == 'sae+ccmp+cmac')
+        return 'wpa3';
+    if (enc == 'sae-mixed' || enc == 'psk2+sae' || enc == 'sae-mixed+ccmp' ||
+        enc == 'psk2+sae+ccmp' || enc == 'psk-mixed')
+        return 'wpa3-transition';
+    if (enc == 'owe' || enc == 'owe-transition')
+        return 'owe';
+    return 'wpa2';
+}
+
+function kano_security_encryption(security) {
+    let sec = lc(trim(type(security) == 'string' ? security : ''));
+    if (sec == 'open') return 'none';
+    if (sec == 'wpa2') return 'psk2';
+    if (sec == 'wpa3-transition' || sec == 'wpa2wpa3') return 'sae-mixed';
+    if (sec == 'wpa3') return 'sae';
+    if (sec == 'owe') return 'owe';
+    return null;
+}
+
+function kano_band_name(state) {
+    let band = lc(type(state.band) == 'string' ? state.band : '');
+    if (band == '5g' || band == 'a') return '5';
+    if (band == '2g' || band == 'g' || band == 'b') return '2';
+    let channel = integer(state.channel);
+    return channel != null && channel > 14 ? '5' : '2';
+}
+
+function kano_bandwidth_name(htmode) {
+    let mode = uc(type(htmode) == 'string' ? htmode : '');
+    if (match(mode, /160/)) return '160';
+    if (match(mode, /80/)) return '80';
+    if (match(mode, /40/)) return '40';
+    if (match(mode, /20/)) return '20';
+    return 'auto';
+}
+
+export function kano_status(c) {
+    let state = snapshot(c);
+    if (!state.available)
+        return { available: false, error: state.error || '热点配置不可读' };
+    let cfg = config(c);
+    let mode = uc(type(state.htmode) == 'string' ? state.htmode : '');
+    let bandwidth = kano_bandwidth_name(state.htmode);
+    let channel = state.channel == null ? 'auto' : '' + state.channel;
+    let bssid = '';
+    try {
+        bssid = trim(fs.readfile('/sys/class/net/' + IFACE + '/address') || '');
+    } catch (error) {}
+    return {
+        available: true,
+        status: {
+            state: state.up ? 'enabled' : 'disabled',
+            enabled: state.up,
+            ssid: state.ssid,
+            passphrase: state.secured ? (cfg.key || '') : '',
+            security: kano_security_name(state.encryption),
+            bands: [kano_band_name(state)],
+            channels: [channel],
+            max_bandwidth: bandwidth,
+            runtime_channel: channel,
+            runtime_frequency_mhz: state.freq == null ? null : state.freq,
+            runtime_bandwidth: bandwidth,
+            runtime_center_channel: null,
+            hidden: state.hidden,
+            max_clients: state.max_clients,
+            auto_shutdown: false,
+            shutdown_timeout_ms: 0,
+            mac_randomization: 'none',
+            bssid: bssid,
+            wifi6: substr(mode, 0, 2) == 'HE',
+            wifi7: substr(mode, 0, 3) == 'EHT',
+            country: state.country || 'CN'
+        },
+        capabilities: {
+            band_2g: true,
+            band_5g: true,
+            band_6g: false,
+            band_60g: false
+        }
+    };
+}
+
+export function kano_set(c, on) {
+    if (type(on) != 'bool')
+        return { ok: false, error: '热点开关参数无效' };
+    let state = snapshot(c);
+    if (!state.available)
+        return { ok: false, error: 'No hotspot configured' };
+    let cur = uci_cursor();
+    if (!cur)
+        return { ok: false, error: '热点状态写入不可用' };
+    cur.set('wireless', RADIO, 'disabled', on ? '0' : '1');
+    cur.set('wireless', SECTION, 'disabled', on ? '0' : '1');
+    if (!cur.commit('wireless')) {
+        try { cur.revert('wireless'); } catch (error) {}
+        return { ok: false, error: 'Cannot save hotspot setting' };
+    }
+    system('(sleep 1; ubus call network reload >/dev/null 2>&1 || wifi reload >/dev/null 2>&1) &');
+    return { ok: true, state: on ? 'enabled' : 'disabled', enabled: on };
+}
+
+function kano_printable_password(value) {
+    if (type(value) != 'string' || length(value) < 8 || length(value) > 63)
+        return false;
+    for (let offset = 0; offset < length(value); offset++) {
+        let byte = ord(value, offset);
+        if (byte < 32 || byte > 126)
+            return false;
+    }
+    return true;
+}
+
+export function kano_configure(c, body) {
+    if (type(body) != 'object' || body == null || type(body) == 'array')
+        return { ok: false, error: '热点配置参数无效' };
+    let allowed = {
+        ssid: true, security: true, passphrase: true, hidden: true,
+        max_clients: true, band: true, channel: true, max_bandwidth: true,
+        country: true, restart: true
+    };
+    let count = 0;
+    for (let name in body) {
+        if (!exists(allowed, name))
+            return { ok: false, error: '包含不支持的热点字段' };
+        count++;
+    }
+    if (!count)
+        return { ok: false, error: '至少提供一项配置' };
+    let state = snapshot(c);
+    if (!state.available)
+        return { ok: false, error: 'No hotspot configured' };
+    let cur = uci_cursor();
+    if (!cur)
+        return { ok: false, error: '热点配置写入不可用' };
+
+    let restart = false;
+    if (exists(body, 'restart')) {
+        if (type(body.restart) != 'bool')
+            return { ok: false, error: 'restart 参数无效' };
+        restart = body.restart;
+    }
+
+    let changes = [];
+    let effective_encryption = c.get('wireless', SECTION, 'encryption') || 'psk2';
+    if (exists(body, 'security')) {
+        let encryption = kano_security_encryption(body.security);
+        if (encryption == null)
+            return { ok: false, error: '不支持的 security 模式' };
+        effective_encryption = encryption;
+        if ((c.get('wireless', SECTION, 'encryption') || '') != encryption)
+            push(changes, { section: SECTION, name: 'encryption', value: encryption });
+    }
+    if (exists(body, 'ssid')) {
+        if (!valid_ssid(body.ssid))
+            return { ok: false, error: '热点名称无效' };
+        if (body.ssid != (c.get('wireless', SECTION, 'ssid') || ''))
+            push(changes, { section: SECTION, name: 'ssid', value: body.ssid });
+    }
+    if (exists(body, 'passphrase')) {
+        if (type(body.passphrase) != 'string')
+            return { ok: false, error: 'Wi-Fi 密码格式无效' };
+        if (effective_encryption != 'none' && effective_encryption != 'owe')
+            if (!kano_printable_password(body.passphrase))
+                return { ok: false, error: 'Wi-Fi 密码长度需为 8~63 字符' };
+        if (body.passphrase != (c.get('wireless', SECTION, 'key') || ''))
+            push(changes, { section: SECTION, name: 'key', value: body.passphrase });
+    }
+    if (exists(body, 'hidden')) {
+        if (type(body.hidden) != 'bool')
+            return { ok: false, error: 'hidden 参数无效' };
+        let hidden = body.hidden ? '1' : '0';
+        if ((c.get('wireless', SECTION, 'hidden') || '0') != hidden)
+            push(changes, { section: SECTION, name: 'hidden', value: hidden });
+    }
+    if (exists(body, 'max_clients')) {
+        let maximum = integer(body.max_clients);
+        if (maximum == null || maximum < 1 || maximum > 128)
+            return { ok: false, error: 'max_clients 范围 1~128' };
+        if ('' + maximum != '' + (c.get('wireless', SECTION, 'maxassoc') || state.max_clients))
+            push(changes, { section: SECTION, name: 'maxassoc', value: '' + maximum });
+    }
+    if (exists(body, 'band')) {
+        let band = lc(trim('' + body.band));
+        let uci_band = null;
+        if (band == '2' || band == '2g') uci_band = '2g';
+        else if (band == '5' || band == '5g') uci_band = '5g';
+        else return { ok: false, error: '热点频段无效' };
+        if ((c.get('wireless', RADIO, 'band') || '') != uci_band)
+            push(changes, { section: RADIO, name: 'band', value: uci_band });
+    }
+    if (exists(body, 'channel')) {
+        let channel = lc(trim('' + body.channel));
+        if (channel != 'auto') {
+            let number = integer(channel);
+            if (number == null || number < 1 || number > 196)
+                return { ok: false, error: '热点信道无效' };
+            channel = '' + number;
+        }
+        if ('' + (c.get('wireless', RADIO, 'channel') || '') != channel)
+            push(changes, { section: RADIO, name: 'channel', value: channel });
+    }
+    if (exists(body, 'max_bandwidth')) {
+        let bandwidth = lc(trim('' + body.max_bandwidth));
+        if (bandwidth != 'auto') {
+            if (bandwidth != '20' && bandwidth != '40' &&
+                bandwidth != '80' && bandwidth != '160')
+                return { ok: false, error: '最大频宽无效' };
+            let current = uc(c.get('wireless', RADIO, 'htmode') || 'VHT80');
+            let prefix = substr(current, 0, 2) == 'HE' ? 'HE' :
+                (substr(current, 0, 3) == 'VHT' ? 'VHT' : 'HT');
+            if (prefix == 'HT' && (bandwidth == '80' || bandwidth == '160'))
+                prefix = 'VHT';
+            let target = prefix + bandwidth;
+            if ('' + (c.get('wireless', RADIO, 'htmode') || '') != target)
+                push(changes, { section: RADIO, name: 'htmode', value: target });
+        }
+    }
+    let country_out = '';
+    if (exists(body, 'country')) {
+        if (type(body.country) != 'string')
+            return { ok: false, error: '国家码无效' };
+        let country = uc(trim(body.country));
+        if (!whole(country, /^(AUTO|[A-Z]{2})$/))
+            return { ok: false, error: '国家码无效' };
+        let current = c.get('wireless', RADIO, 'country');
+        if (country == 'AUTO') {
+            if (current != null)
+                push(changes, { section: RADIO, name: 'country', remove: true });
+            country_out = 'auto';
+        } else {
+            if (current != country)
+                push(changes, { section: RADIO, name: 'country', value: country });
+            country_out = lc(country);
+        }
+    }
+
+    if (!length(changes)) {
+        if (restart)
+            system('(sleep 1; ubus call network reload >/dev/null 2>&1 || wifi reload >/dev/null 2>&1) &');
+        return {
+            ok: true,
+            changed: [],
+            restart: restart,
+            country: country_out
+        };
+    }
+
+    let backup = [];
+    for (let indexOffset = 0; indexOffset < length(changes); indexOffset++) {
+        let change = changes[indexOffset];
+        let old = c.get('wireless', change.section, change.name);
+        push(backup, {
+            section: change.section, name: change.name,
+            had: old != null, old: old
+        });
+        if (change.remove === true)
+            cur.delete('wireless', change.section, change.name);
+        else
+            cur.set('wireless', change.section, change.name, change.value);
+    }
+    if (!cur.commit('wireless')) {
+        try { cur.revert('wireless'); } catch (error) {}
+        return { ok: false, error: '热点配置保存失败' };
+    }
+    let rc = 0;
+    try {
+        rc = system('(sleep 1; ubus call network reload >/dev/null 2>&1 || wifi reload >/dev/null 2>&1) &');
+    } catch (error) {
+        rc = 1;
+    }
+    if (rc != 0) {
+        let restore = uci_cursor();
+        if (restore) {
+            for (let indexOffset = 0; indexOffset < length(backup); indexOffset++) {
+                let item = backup[indexOffset];
+                if (item.had)
+                    restore.set('wireless', item.section, item.name, item.old);
+                else
+                    restore.delete('wireless', item.section, item.name);
+            }
+            try { restore.commit('wireless'); } catch (error) {}
+        }
+        return { ok: false, error: '热点重载失败' };
+    }
+    return {
+        ok: true,
+        changed: map(changes, (change) => change.name),
+        restart: true,
+        country: country_out
+    };
+};

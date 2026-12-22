@@ -204,9 +204,14 @@ function makeCursor() {
             uciState[packageName][section][option] = clone(value);
             return true;
         },
-        delete(packageName, section) {
-            uciCalls.push({ op: 'delete', key: packageName + '.' + section });
-            if (uciState[packageName]) delete uciState[packageName][section];
+        delete(packageName, section, option) {
+            const key = packageName + '.' + section +
+                (option === undefined ? '' : '.' + option);
+            uciCalls.push({ op: 'delete', key });
+            if (!uciState[packageName]) return true;
+            if (option === undefined) delete uciState[packageName][section];
+            else if (uciState[packageName][section])
+                delete uciState[packageName][section][option];
             return true;
         },
         commit(packageName) {
@@ -413,6 +418,11 @@ function invoke() {
     if (operation.name === 'runtime') return moduleExports.runtime(cursor);
     if (operation.name === 'ufi_fields') return moduleExports.ufi_fields(cursor);
     if (operation.name === 'ufi_action') return moduleExports.ufi_action(cursor, scenario.form);
+    if (operation.name === 'kano_status') return moduleExports.kano_status(cursor);
+    if (operation.name === 'kano_set')
+        return moduleExports.kano_set(cursor, scenario.on);
+    if (operation.name === 'kano_configure')
+        return moduleExports.kano_configure(cursor, scenario.changes);
     throw new Error('unsupported harness operation ' + operation.name);
 }
 

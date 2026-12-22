@@ -58,7 +58,7 @@ class ProtocolRuntimeTests(unittest.TestCase):
         stderr = completed.stderr.decode("utf-8", "replace")
         self.assertEqual(completed.returncode, 0, stderr)
         self.assertIn("port=2333", stdout)
-        self.assertIn("checks=19", stdout)
+        self.assertIn("checks=%d" % len(protocol.CHECK_NAMES), stdout)
         self.assertIn("hardware_verified=false", stdout)
         for secret in (
             protocol.TEST_PASSPHRASE,

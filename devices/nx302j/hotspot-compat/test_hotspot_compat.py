@@ -442,6 +442,141 @@ class StandardBackendTests(unittest.TestCase):
         self.assertIn('function bus_release()', source)
         self.assertIn('disconnect()', source)
 
+    def test_kano_status_matches_panel_hotspot_contract(self):
+        reply = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'kano_status'},
+            fsFiles={'/sys/class/net/wlan0/address': 'AA:BB:CC:DD:EE:10\n'},
+        ))
+        result = reply['result']
+        self.assertTrue(result['available'])
+        status = result['status']
+        self.assertEqual(status['state'], 'enabled')
+        self.assertIs(status['enabled'], True)
+        self.assertEqual(status['ssid'], 'NX302J-Fixture')
+        self.assertEqual(status['passphrase'], FAKE_KEY)
+        self.assertEqual(status['security'], 'wpa2')
+        self.assertEqual(status['bands'], ['5'])
+        self.assertEqual(status['channels'], ['36'])
+        self.assertEqual(status['max_bandwidth'], '80')
+        self.assertEqual(status['runtime_channel'], '36')
+        self.assertEqual(status['runtime_frequency_mhz'], 5180)
+        self.assertEqual(status['max_clients'], 8)
+        self.assertIs(status['hidden'], False)
+        self.assertEqual(status['bssid'], 'AA:BB:CC:DD:EE:10')
+        self.assertIs(status['wifi6'], False)
+        self.assertIs(status['wifi7'], False)
+        self.assertEqual(status['country'], 'CN')
+        self.assertEqual(result['capabilities'], {
+            'band_2g': True,
+            'band_5g': True,
+            'band_6g': False,
+            'band_60g': False,
+        })
+
+    def test_kano_configure_maps_panel_fields_and_schedules_reload(self):
+        changes = {
+            'ssid': 'KANO-Renamed',
+            'security': 'wpa2',
+            'passphrase': FAKE_NEW_KEY,
+            'hidden': True,
+            'max_clients': 12,
+            'band': '2',
+            'channel': '11',
+            'max_bandwidth': '40',
+            'country': 'US',
+            'restart': True,
+        }
+        reply = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'kano_configure'},
+            changes=changes,
+        ))
+        result = reply['result']
+        self.assertTrue(result['ok'])
+        self.assertTrue(result['restart'])
+        self.assertEqual(result['country'], 'us')
+        self.assertNotIn(FAKE_NEW_KEY, json.dumps(result))
+        iface = reply['uciState']['wireless']['default_radio0']
+        radio = reply['uciState']['wireless']['radio0']
+        self.assertEqual(iface['ssid'], 'KANO-Renamed')
+        self.assertEqual(iface['encryption'], 'psk2')
+        self.assertEqual(iface['key'], FAKE_NEW_KEY)
+        self.assertEqual(iface['hidden'], '1')
+        self.assertEqual(iface['maxassoc'], '12')
+        self.assertEqual(radio['band'], '2g')
+        self.assertEqual(radio['channel'], '11')
+        self.assertEqual(radio['htmode'], 'VHT40')
+        self.assertEqual(radio['country'], 'US')
+        self.assertEqual(len(reply['systemCalls']), 1)
+        self.assertIn('network reload', reply['systemCalls'][0])
+        self.assertIn('wifi reload', reply['systemCalls'][0])
+
+    def test_kano_configure_rejects_invalid_values_before_writing(self):
+        cases = (
+            ({'security': 'wep'}, '不支持的 security 模式'),
+            ({'security': 'wpa2', 'passphrase': 'short'}, 'Wi-Fi 密码长度需为 8~63 字符'),
+            ({'max_clients': 129}, 'max_clients 范围 1~128'),
+            ({'channel': 'bad'}, '热点信道无效'),
+            ({'band': '6'}, '热点频段无效'),
+            ({'country': 'USA'}, '国家码无效'),
+            ({'unknown': 1}, '包含不支持的热点字段'),
+        )
+        for changes, error in cases:
+            with self.subTest(changes=changes):
+                reply = run_ucode(STANDARD_UCI, scenario(
+                    {'name': 'kano_configure'},
+                    changes=changes,
+                ))
+                self.assertEqual(reply['result'], {'ok': False, 'error': error})
+                self.assertEqual(reply['systemCalls'], [])
+                self.assertFalse(any(
+                    call.get('op') in ('set', 'commit', 'delete')
+                    for call in reply['uciCalls']
+                ))
+
+    def test_kano_configure_restores_uci_when_reload_launch_fails(self):
+        reply = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'kano_configure'},
+            changes={'ssid': 'Should-Rollback'},
+            systemRc=1,
+        ))
+        self.assertEqual(reply['result'], {'ok': False, 'error': '热点重载失败'})
+        self.assertEqual(
+            reply['uciState']['wireless']['default_radio0']['ssid'],
+            'NX302J-Fixture',
+        )
+        self.assertEqual(
+            [call for call in reply['uciCalls'] if call.get('op') == 'commit']
+            .__len__(),
+            2,
+        )
+
+    def test_kano_set_updates_disabled_flags_with_async_reload(self):
+        reply = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'kano_set'},
+            on=False,
+        ))
+        self.assertEqual(reply['result'], {
+            'ok': True,
+            'state': 'disabled',
+            'enabled': False,
+        })
+        self.assertEqual(reply['uciState']['wireless']['radio0']['disabled'], '1')
+        self.assertEqual(
+            reply['uciState']['wireless']['default_radio0']['disabled'], '1')
+        self.assertEqual(len(reply['systemCalls']), 1)
+        self.assertIn('sleep 1', reply['systemCalls'][0])
+
+        failed = run_ucode(STANDARD_UCI, scenario(
+            {'name': 'kano_set'},
+            on=True,
+            uciCommitFails=True,
+        ))
+        self.assertEqual(failed['result'], {
+            'ok': False,
+            'error': 'Cannot save hotspot setting',
+        })
+        self.assertEqual(failed['systemCalls'], [])
+
     def test_upstream_e5_requires_a_uci_ap_and_reports_exact_errors(self):
         empty = run_ucode(E5_UPSTREAM, {
             'operation': {'name': 'config'},

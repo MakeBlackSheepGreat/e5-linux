@@ -372,6 +372,7 @@ class NxStageUfiTests(unittest.TestCase):
                     "usr/libexec/nx302j/ufi-device.uc",
                     "usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py",
                     "usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py",
+                    "usr/lib/ufi-tools/ufitools/api/nx_ufi_kano_routes.py",
                     "usr/lib/ufi-tools/ufitools/api/ui_compat.py",
                 },
             )

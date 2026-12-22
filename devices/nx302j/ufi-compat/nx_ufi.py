@@ -68,6 +68,10 @@ USB_NETWORK_MODES = {
     "2": "ecm",
     "auto": "ncm",
 }
+KANO_CONFIG_FIELDS = frozenset((
+    "ssid", "security", "passphrase", "hidden", "max_clients",
+    "band", "channel", "max_bandwidth", "country", "restart",
+))
 _STATUS_LOCK = threading.Lock()
 _STATUS_LAST: Optional[tuple[float, int, int]] = None
 _STATUS_CACHE: Dict[str, Any] = {
@@ -98,6 +102,10 @@ def _secrets(form: Dict[str, Any]) -> List[str]:
             decoded = ""
         if decoded and decoded not in values:
             values.append(decoded)
+    for name in ("passphrase", "key"):
+        value = form.get(name)
+        if isinstance(value, str) and value and value not in values:
+            values.append(value)
     return values
 
 
@@ -531,6 +539,113 @@ def web_fields(names: Iterable[str]) -> Dict[str, Any]:
     }
 
 
+def kano_status() -> Dict[str, Any]:
+    """Return the hotspot status contract used by UFI Panel 1.9.3."""
+    data = _invoke({"op": "kano_status"}, "NX302J 热点状态读取失败")
+    status = data.get("status")
+    capabilities = data.get("capabilities")
+    if not isinstance(status, dict) or not isinstance(capabilities, dict):
+        raise NxUfiError("NX302J 热点状态格式无效")
+    text_fields = (
+        "state", "ssid", "passphrase", "security", "max_bandwidth",
+        "runtime_channel", "runtime_bandwidth", "mac_randomization",
+        "bssid", "country",
+    )
+    for name in text_fields:
+        if not isinstance(status.get(name), str):
+            raise NxUfiError("NX302J 热点状态格式无效")
+    if status["state"] not in ("enabled", "disabled"):
+        raise NxUfiError("NX302J 热点状态格式无效")
+    for name in ("enabled", "hidden", "auto_shutdown", "wifi6", "wifi7"):
+        if type(status.get(name)) is not bool:
+            raise NxUfiError("NX302J 热点状态格式无效")
+    if (not isinstance(status.get("bands"), list)
+            or not status["bands"]
+            or not isinstance(status.get("channels"), list)
+            or not status["channels"]
+            or type(status.get("max_clients")) is not int
+            or not 1 <= status["max_clients"] <= 128):
+        raise NxUfiError("NX302J 热点状态格式无效")
+    if (not isinstance(capabilities.get("band_2g"), bool)
+            or not isinstance(capabilities.get("band_5g"), bool)
+            or not isinstance(capabilities.get("band_6g"), bool)
+            or not isinstance(capabilities.get("band_60g"), bool)):
+        raise NxUfiError("NX302J 热点能力格式无效")
+    return data
+
+
+def kano_set(enabled: bool) -> Dict[str, Any]:
+    """Enable or disable the standard UCI hotspot with asynchronous reload."""
+    if type(enabled) is not bool:
+        raise NxUfiError("热点开关参数无效")
+    data = _invoke(
+        {"op": "kano_set", "enabled": enabled},
+        "NX302J 热点操作失败",
+    )
+    if (data.get("result") != "success"
+            or data.get("enabled") is not enabled):
+        raise NxUfiError("NX302J 热点操作响应格式无效")
+    return {
+        "result": "success",
+        "status": {
+            "state": "enabled" if enabled else "disabled",
+            "enabled": enabled,
+        },
+    }
+
+
+def kano_configure(form: Dict[str, Any]) -> Dict[str, Any]:
+    """Apply the UFI Panel /api/hotspot/config vocabulary to NX302J UCI."""
+    if not isinstance(form, dict):
+        raise NxUfiError("热点配置参数无效")
+    unknown = [name for name in form if name not in KANO_CONFIG_FIELDS]
+    if unknown:
+        raise NxUfiError("包含不支持的热点字段")
+    if not form:
+        raise NxUfiError("至少提供一项配置")
+    # Reject malformed values early; the ucode owner repeats the checks before
+    # any UCI mutation and owns the rollback boundary.
+    if "ssid" in form and not isinstance(form["ssid"], str):
+        raise NxUfiError("热点名称无效")
+    if "security" in form and not isinstance(form["security"], str):
+        raise NxUfiError("不支持的 security 模式")
+    if "passphrase" in form and not isinstance(form["passphrase"], str):
+        raise NxUfiError("Wi-Fi 密码格式无效")
+    if "hidden" in form and type(form["hidden"]) is not bool:
+        raise NxUfiError("hidden 参数无效")
+    if "restart" in form and type(form["restart"]) is not bool:
+        raise NxUfiError("restart 参数无效")
+    if "max_clients" in form:
+        value = form["max_clients"]
+        if type(value) is bool or not isinstance(value, (int, str)):
+            raise NxUfiError("max_clients 范围 1~128")
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            raise NxUfiError("max_clients 范围 1~128") from None
+        if not 1 <= number <= 128:
+            raise NxUfiError("max_clients 范围 1~128")
+    data = _invoke(
+        {"op": "kano_configure", "changes": form},
+        "NX302J 热点操作失败",
+        _secrets(form),
+    )
+    if data.get("result") != "success":
+        raise NxUfiError("NX302J 热点操作响应格式无效")
+    restart = data.get("restart")
+    country = data.get("country")
+    if type(restart) is not bool or not isinstance(country, str):
+        raise NxUfiError("NX302J 热点操作响应格式无效")
+    return {
+        "result": "success",
+        "data": {
+            "output": "ok",
+            "restart": restart,
+            "country": country,
+        },
+    }
+
+
 def _usb_state() -> Dict[str, Any]:
     try:
         result = subprocess.run(
@@ -578,20 +693,7 @@ def _usb_set_network(mode: str, scope: str, enabled: str) -> None:
         raise NxUfiError("NX302J USB 网络模式写入失败")
 
 
-def usb_network_action(form: Dict[str, Any]) -> Dict[str, Any]:
-    """Map UFI's 0/1/2 USB network selector onto device-usb's persisted policy."""
-    if not isinstance(form, dict):
-        raise NxUfiError("NX302J USB 网络模式参数无效")
-    raw = form.get("usb_network_protocal")
-    if type(raw) is int:
-        raw = str(raw)
-    if not isinstance(raw, str):
-        raise NxUfiError("NX302J USB 网络模式参数无效")
-    raw = raw.strip().lower()
-    mode = USB_NETWORK_MODES.get(raw)
-    if mode is None:
-        raise NxUfiError("NX302J USB 网络模式参数无效")
-
+def _set_usb_mode(mode: str) -> Dict[str, Any]:
     current = _usb_state()
     supported = current.get("net_supported")
     if not isinstance(supported, list) or mode not in supported:
@@ -601,6 +703,8 @@ def usb_network_action(form: Dict[str, Any]) -> Dict[str, Any]:
     old_auto = "1" if current.get("net_auto") == 1 else "0"
     if not isinstance(old_mode, str) or not isinstance(old_scope, str):
         raise NxUfiError("NX302J USB 状态读取失败")
+    if old_mode == mode and old_scope == "permanent" and old_auto == "1":
+        return {"result": "success"}
     _usb_set_network(mode, "permanent", "1")
     readback = _usb_state()
     if (
@@ -614,3 +718,35 @@ def usb_network_action(form: Dict[str, Any]) -> Dict[str, Any]:
             pass
         raise NxUfiError("NX302J USB 网络模式回读失败")
     return {"result": "success"}
+
+
+def usb_network_action(form: Dict[str, Any]) -> Dict[str, Any]:
+    """Map UFI's 0/1/2 USB network selector onto device-usb's persisted policy."""
+    if not isinstance(form, dict):
+        raise NxUfiError("NX302J USB 网络模式参数无效")
+    raw = form.get("usb_network_protocal")
+    if type(raw) is int:
+        raw = str(raw)
+    if not isinstance(raw, str):
+        raise NxUfiError("NX302J USB 网络模式参数无效")
+    raw = raw.strip().lower()
+    mode = USB_NETWORK_MODES.get(raw)
+    if mode is None:
+        raise NxUfiError("NX302J USB 网络模式参数无效")
+    return _set_usb_mode(mode)
+
+
+def usb_only_rndis_action(form: Dict[str, Any]) -> Dict[str, Any]:
+    """Map UFI Panel's /api/setOnlyRndisSwitch onto the NX USB owner."""
+    if not isinstance(form, dict):
+        raise NxUfiError("NX302J USB 网络模式参数无效")
+    raw = form.get("enabled")
+    if type(raw) is bool:
+        enabled = raw
+    elif type(raw) is int and raw in (0, 1):
+        enabled = raw == 1
+    elif isinstance(raw, str) and raw.strip().lower() in ("0", "1", "false", "true"):
+        enabled = raw.strip().lower() in ("1", "true")
+    else:
+        raise NxUfiError("NX302J USB 网络模式参数无效")
+    return _set_usb_mode("rndis" if enabled else "ncm")

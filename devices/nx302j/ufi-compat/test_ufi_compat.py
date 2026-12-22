@@ -13,6 +13,7 @@ from unittest import mock
 
 import nx_ufi
 import nx_ufi_device_routes
+import nx_ufi_kano_routes
 import stage
 
 
@@ -267,6 +268,158 @@ class AdapterTests(unittest.TestCase):
             run.call_args_list[3].args[0],
             [nx_ufi.DEVICE_USB_PATH, "set-net", "ncm", "permanent", "0"],
         )
+
+    def test_usb_only_rndis_action_maps_enabled_to_nx_usb_modes(self):
+        initial = {
+            "ok": 1,
+            "net_mode": "ncm",
+            "net_scope": "permanent",
+            "net_auto": 1,
+            "net_supported": ["ncm", "ecm", "rndis"],
+        }
+        accepted = {"ok": 1}
+        cases = (
+            ({"enabled": "1"}, "rndis"),
+            ({"enabled": True}, "rndis"),
+            ({"enabled": "0"}, "ncm"),
+            ({"enabled": False}, "ncm"),
+        )
+        for body, mode in cases:
+            with self.subTest(body=body):
+                if body["enabled"] in ("0", False) and mode == "ncm":
+                    readback = initial
+                    side_effect = (completed(initial),)
+                else:
+                    readback = dict(initial, net_mode=mode, net_auto=1)
+                    side_effect = (
+                        completed(initial), completed(accepted), completed(readback)
+                    )
+                with mock.patch.object(
+                    nx_ufi.subprocess, "run", side_effect=side_effect
+                ) as run:
+                    result = nx_ufi.usb_only_rndis_action(body)
+                self.assertEqual(result, {"result": "success"})
+                if len(run.call_args_list) == 3:
+                    self.assertEqual(
+                        run.call_args_list[1].args[0],
+                        [nx_ufi.DEVICE_USB_PATH, "set-net", mode, "permanent", "1"],
+                    )
+
+    def test_kano_status_and_actions_use_bridge_contract(self):
+        status = {
+            "available": True,
+            "status": {
+                "state": "enabled",
+                "enabled": True,
+                "ssid": "NX302J-4BDC",
+                "passphrase": "FixtureOnly-Wifi9x!",
+                "security": "wpa2",
+                "bands": ["5"],
+                "channels": ["36"],
+                "max_bandwidth": "80",
+                "runtime_channel": "36",
+                "runtime_frequency_mhz": 5180,
+                "runtime_bandwidth": "80",
+                "runtime_center_channel": None,
+                "hidden": False,
+                "max_clients": 8,
+                "auto_shutdown": False,
+                "shutdown_timeout_ms": 0,
+                "mac_randomization": "none",
+                "bssid": "aa:bb:cc:dd:ee:10",
+                "wifi6": False,
+                "wifi7": False,
+                "country": "CN",
+            },
+            "capabilities": {
+                "band_2g": True,
+                "band_5g": True,
+                "band_6g": False,
+                "band_60g": False,
+            },
+        }
+        with mock.patch.object(
+            nx_ufi.subprocess, "run", return_value=completed({"ok": True, "data": status})
+        ):
+            self.assertEqual(nx_ufi.kano_status(), status)
+
+        with mock.patch.object(
+            nx_ufi.subprocess,
+            "run",
+            return_value=completed({
+                "ok": True,
+                "data": {"result": "success", "state": "enabled", "enabled": True},
+            }),
+        ):
+            self.assertEqual(nx_ufi.kano_set(True), {
+                "result": "success",
+                "status": {"state": "enabled", "enabled": True},
+            })
+
+        form = {"ssid": "KANO-Renamed", "passphrase": "FixtureOnly-New7Qz!"}
+        with mock.patch.object(
+            nx_ufi.subprocess,
+            "run",
+            return_value=completed({
+                "ok": True,
+                "data": {
+                    "result": "success",
+                    "changed": ["key"],
+                    "restart": True,
+                    "country": "",
+                },
+            }),
+        ) as run:
+            result = nx_ufi.kano_configure(form)
+        self.assertEqual(result, {
+            "result": "success",
+            "data": {"output": "ok", "restart": True, "country": ""},
+        })
+        request = json.loads(run.call_args.kwargs["input"].decode("utf-8"))
+        self.assertEqual(request["op"], "kano_configure")
+        self.assertEqual(request["changes"], form)
+        self.assertNotIn("FixtureOnly-New7Qz!", " ".join(run.call_args.args[0]))
+
+        with mock.patch.object(nx_ufi.subprocess, "run") as run:
+            with self.assertRaisesRegex(nx_ufi.NxUfiError, "不支持的热点字段"):
+                nx_ufi.kano_configure({"unsupported": True})
+        run.assert_not_called()
+
+    def test_kano_status_rejects_malformed_bridge_payload(self):
+        bad = {
+            "available": True,
+            "status": {
+                "state": "enabled",
+                "enabled": "yes",
+                "ssid": "NX302J-4BDC",
+                "passphrase": "",
+                "security": "wpa2",
+                "bands": ["5"],
+                "channels": ["36"],
+                "max_bandwidth": "80",
+                "runtime_channel": "36",
+                "runtime_bandwidth": "80",
+                "mac_randomization": "none",
+                "bssid": "aa:bb:cc:dd:ee:10",
+                "country": "CN",
+                "hidden": False,
+                "auto_shutdown": False,
+                "wifi6": False,
+                "wifi7": False,
+                "max_clients": 8,
+            },
+            "capabilities": {
+                "band_2g": True,
+                "band_5g": True,
+                "band_6g": False,
+                "band_60g": False,
+            },
+        }
+        with mock.patch.object(
+            nx_ufi.subprocess, "run", return_value=completed({"ok": True, "data": bad})
+        ):
+            with self.assertRaisesRegex(nx_ufi.NxUfiError, "格式无效"):
+                nx_ufi.kano_status()
 
     def test_invalid_and_oversized_bridge_output_is_rejected(self):
         invalid_outputs = (
@@ -632,15 +785,25 @@ class PatchTests(unittest.TestCase):
         self.assertIn("_nx_ufi.hotspot_fields(hotspot_names)", text)
         self.assertIn("_nx_ufi.HOTSPOT_ACTIONS", text)
         self.assertIn("nx_ufi_device_routes as _nx_ufi_device_routes", text)
-        self.assertIn("_nx_ufi_device_routes.register(router)", text)
+        self.assertIn("nx_ufi_kano_routes as _nx_ufi_kano_routes", text)
+        self.assertIn("_nx_ufi_device_routes.register(router, app=app)", text)
+        self.assertIn("_nx_ufi_kano_routes.register(router, app=app)", text)
         self.assertIn('_nx_ufi.web_fields([name]).get(name, "")', text)
         self.assertNotIn("fields.get_many([name])[name]", text)
         self.assertEqual(stage.patch_ui_compat(patched), patched)
 
+    @staticmethod
+    def _previous_routes(text: bytes) -> bytes:
+        return text.replace(
+            stage.IMPORT_PATCH.encode(), stage.PREVIOUS_IMPORT_PATCH.encode(), 1
+        ).replace(
+            stage.REGISTER_PATCH.encode(), stage.PREVIOUS_REGISTER_PATCH.encode(), 1
+        )
+
     def test_previous_full_snapshot_patch_migrates_to_nonblocking_fallback(self):
         upstream = (UFI / "api/ui_compat.py").read_bytes()
         patched = stage.patch_ui_compat(upstream)
-        previous = patched.replace(
+        previous = self._previous_routes(patched).replace(
             stage.FIELDS_FALLBACK_PATCH.encode(),
             stage.FIELDS_FALLBACK_ANCHOR.encode(),
             1,
@@ -654,7 +817,7 @@ class PatchTests(unittest.TestCase):
     def test_previous_empty_fallback_patch_migrates_to_web_fields(self):
         upstream = (UFI / "api/ui_compat.py").read_bytes()
         patched = stage.patch_ui_compat(upstream)
-        previous = patched.replace(
+        previous = self._previous_routes(patched).replace(
             stage.FIELDS_FALLBACK_PATCH.encode(),
             stage.FIELDS_EMPTY_FALLBACK.encode(),
             1,
@@ -668,7 +831,7 @@ class PatchTests(unittest.TestCase):
     def test_previous_patched_ui_migrates_device_fields_and_usb_action(self):
         upstream = (UFI / "api/ui_compat.py").read_bytes()
         patched = stage.patch_ui_compat(upstream)
-        previous_fallback = patched.replace(
+        previous_fallback = self._previous_routes(patched).replace(
             stage.FIELDS_FALLBACK_PATCH.encode(),
             stage.FIELDS_FALLBACK_ANCHOR.encode(),
             1,
@@ -683,7 +846,7 @@ class PatchTests(unittest.TestCase):
     def test_older_patched_ui_migrates_to_current_contract(self):
         upstream = (UFI / "api/ui_compat.py").read_bytes()
         patched = stage.patch_ui_compat(upstream)
-        previous_fallback = patched.replace(
+        previous_fallback = self._previous_routes(patched).replace(
             stage.FIELDS_FALLBACK_PATCH.encode(),
             stage.FIELDS_FALLBACK_ANCHOR.encode(),
             1,
@@ -729,18 +892,21 @@ class PatchTests(unittest.TestCase):
 
 
 class DeviceRouteTests(unittest.TestCase):
-    def test_registers_only_the_four_read_only_device_routes(self):
+    def test_registers_device_routes_and_the_single_usb_mode_write(self):
         adapter = FakeDeviceAdapter(device_snapshot_fixture())
         router = register_device_routes(adapter)
         self.assertEqual(set(router.routes), set(nx_ufi_device_routes.ROUTES))
-        self.assertTrue(all(method == "GET" for method, _path in router.routes))
+        self.assertIn(("POST", "/api/setOnlyRndisSwitch"), router.routes)
+        self.assertTrue(all(
+            method == "GET" for method, path in router.routes
+            if path != "/api/setOnlyRndisSwitch"
+        ))
         for forbidden in (
             "/api/root_shell",
             "/api/install",
             "/api/location",
             "/api/ui/action",
             "/api/setAccessPointInfo",
-            "/api/setOnlyRndisSwitch",
             "/api/usb_set",
             "/api/boot",
         ):
@@ -754,22 +920,33 @@ class DeviceRouteTests(unittest.TestCase):
         adapter = FakeDeviceAdapter(snapshot)
         router = register_device_routes(adapter)
         expected = {
-            "/api/baseDeviceInfo": snapshot["ufi"]["baseDeviceInfo"],
             "/api/usb_status": snapshot["ufi"]["usb_status"],
             "/api/SELinux": snapshot["ufi"]["selinux"],
-            "/api/getOnlyRndisSwitch": {"result": "false"},
+            "/api/getOnlyRndisSwitch": {"enabled": "0"},
         }
         for path, payload in expected.items():
             with self.subTest(path=path):
                 self.assertEqual(router.routes[("GET", path)](None), payload)
+        base = router.routes[("GET", "/api/baseDeviceInfo")](None)
+        for key, value in snapshot["ufi"]["baseDeviceInfo"].items():
+            self.assertEqual(base[key], value)
+        self.assertEqual(base["battery_charging"], "0")
+        self.assertEqual(base["usb_port_switch"], "1")
+        self.assertEqual(base["daily_data"], "0")
+        self.assertEqual(base["monthly_data"], "0")
+        self.assertEqual(base["network_provider"], "")
+        self.assertEqual(base["network_type"], "")
+        self.assertEqual(base["sim_slot"], "0")
+        self.assertEqual(base["msisdn"], "")
+        self.assertIs(base["data_flow_limit_reached"], False)
         self.assertEqual(adapter.calls, 4)
 
     def test_only_rndis_switch_follows_the_projected_network_protocol(self):
         cases = {
-            "1": {"result": "true"},
-            "0": {"result": "false"},
-            "2": {"result": "false"},
-            "": {"result": "false"},
+            "1": {"enabled": "1"},
+            "0": {"enabled": "0"},
+            "2": {"enabled": "0"},
+            "": {"enabled": "0"},
         }
         for protocol, expected in cases.items():
             with self.subTest(protocol=protocol):
@@ -789,6 +966,35 @@ class DeviceRouteTests(unittest.TestCase):
             router.routes[("GET", "/api/getOnlyRndisSwitch")](None)
         self.assertEqual(raised.exception.status, 500)
         self.assertEqual(raised.exception.message, nx_ufi_device_routes.ERROR_FORMAT)
+
+    def test_set_only_rndis_switch_maps_to_the_usb_owner(self):
+        calls = []
+
+        def setter(form):
+            calls.append(form)
+            return {"result": "success"}
+
+        class Request:
+            def __init__(self, body):
+                self._body = body
+
+            def json_body(self):
+                return self._body
+
+        router = FakeRouter()
+        nx_ufi_device_routes.register(
+            router,
+            adapter=FakeDeviceAdapter(device_snapshot_fixture()),
+            api_error=FakeApiError,
+            json_response=lambda payload: payload,
+            usb_setter=setter,
+        )
+        handler = router.routes[("POST", "/api/setOnlyRndisSwitch")]
+        self.assertEqual(handler(Request({"enabled": "1"})),
+                         {"result": "success"})
+        self.assertEqual(handler(Request({"enabled": False})),
+                         {"result": "success"})
+        self.assertEqual(calls, [{"enabled": "1"}, {"enabled": "0"}])
 
     def test_aggregator_failures_do_not_expose_internal_details(self):
         cases = (
@@ -814,6 +1020,226 @@ class DeviceRouteTests(unittest.TestCase):
                         nx_ufi_device_routes.ERROR_FORMAT,
                     },
                 )
+
+
+class KanoRouteTests(unittest.TestCase):
+    class Config:
+        def __init__(self):
+            self.data = {
+                "hotspot_boot_autostart": True,
+                "hotspot_boot_autostart_delay": 10,
+                "power_saving_mode_enabled": False,
+                "power_saving_charge_auto_enabled": False,
+                "wakelock_enabled": False,
+            }
+
+        def get(self, name, default=None):
+            return self.data.get(name, default)
+
+        def get_bool(self, name, default=False):
+            value = self.data.get(name, default)
+            return value if isinstance(value, bool) else str(value).lower() in (
+                "1", "true", "yes", "on",
+            )
+
+        def update(self, values):
+            self.data.update(values)
+
+    class Request:
+        def __init__(self, method="GET", body=None):
+            self.method = method
+            self._body = body if body is not None else {}
+            self.client_ip = "192.0.2.10"
+
+        def json_body(self):
+            return copy.deepcopy(self._body)
+
+    class App:
+        def __init__(self):
+            self.config = KanoRouteTests.Config()
+
+    @staticmethod
+    def snapshot():
+        return {
+            "available": True,
+            "status": {
+                "state": "enabled",
+                "enabled": True,
+                "ssid": "NX302J-4BDC",
+                "passphrase": "FixtureOnly-Wifi9x!",
+                "security": "wpa2",
+                "bands": ["5"],
+                "channels": ["36"],
+                "max_bandwidth": "80",
+                "runtime_channel": "36",
+                "runtime_frequency_mhz": 5180,
+                "runtime_bandwidth": "80",
+                "runtime_center_channel": None,
+                "hidden": False,
+                "max_clients": 8,
+                "auto_shutdown": False,
+                "shutdown_timeout_ms": 0,
+                "mac_randomization": "none",
+                "bssid": "aa:bb:cc:dd:ee:10",
+                "wifi6": False,
+                "wifi7": False,
+                "country": "CN",
+            },
+            "capabilities": {
+                "band_2g": True,
+                "band_5g": True,
+                "band_6g": False,
+                "band_60g": False,
+            },
+        }
+
+    def make_router(self, *, status_fn=None, set_fn=None, config_fn=None,
+                    power_connected=False):
+        app = self.App()
+        calls = {"set": [], "config": []}
+
+        def default_set(enabled):
+            calls["set"].append(enabled)
+            return {
+                "result": "success",
+                "status": {
+                    "state": "enabled" if enabled else "disabled",
+                    "enabled": enabled,
+                },
+            }
+
+        def default_config(body):
+            calls["config"].append(copy.deepcopy(body))
+            return {
+                "result": "success",
+                "data": {
+                    "output": "ok",
+                    "restart": True,
+                    "country": str(body.get("country", "")).lower(),
+                },
+            }
+
+        router = FakeRouter()
+        nx_ufi_kano_routes.register(
+            router,
+            app,
+            status_fn=status_fn or self.snapshot,
+            set_fn=set_fn or default_set,
+            config_fn=config_fn or default_config,
+            power_connected_fn=lambda: power_connected,
+            json_response=lambda payload: payload,
+            api_error=FakeApiError,
+        )
+        return router, app, calls
+
+    def test_registers_panel_hotspot_and_power_routes(self):
+        router, _app, _calls = self.make_router()
+        self.assertEqual(set(router.routes), set(nx_ufi_kano_routes.ROUTES))
+
+    def test_hotspot_status_includes_boot_autostart_and_capabilities(self):
+        router, app, _calls = self.make_router()
+        app.config.data["hotspot_boot_autostart"] = False
+        app.config.data["hotspot_boot_autostart_delay"] = 20
+        result = router.routes[("GET", "/api/hotspot")](
+            self.Request("GET")
+        )
+        self.assertEqual(result["result"], "success")
+        self.assertIs(result["status"]["boot_autostart"], False)
+        self.assertEqual(result["status"]["boot_autostart_delay_seconds"], 20)
+        self.assertEqual(result["capabilities"]["supportedBands"], ["2", "5"])
+
+    def test_hotspot_state_and_config_forward_validated_payloads(self):
+        router, _app, calls = self.make_router()
+        state = router.routes[("POST", "/api/hotspot/state")](
+            self.Request("POST", {"enabled": False})
+        )
+        self.assertEqual(state["status"], {
+            "state": "disabled", "enabled": False,
+        })
+        self.assertEqual(calls["set"], [False])
+
+        changes = {
+            "ssid": "KANO-Renamed",
+            "security": "wpa2",
+            "channel": "149",
+        }
+        config = router.routes[("POST", "/api/hotspot/config")](
+            self.Request("POST", changes)
+        )
+        self.assertEqual(config["data"]["output"], "ok")
+        self.assertEqual(calls["config"], [changes])
+
+        country = router.routes[("POST", "/api/hotspot/country")](
+            self.Request("POST", {"country": "us"})
+        )
+        self.assertEqual(country["data"], {"country": "us"})
+        self.assertEqual(calls["config"][-1], {"country": "US"})
+
+    def test_boot_autostart_and_delay_persist_in_config(self):
+        router, app, _calls = self.make_router()
+        self.assertEqual(
+            router.routes[("POST", "/api/hotspot/boot-autostart")](
+                self.Request("POST", {"enabled": False})
+            ),
+            {"result": "success", "boot_autostart": False},
+        )
+        self.assertEqual(
+            router.routes[("POST", "/api/hotspot/boot-autostart-delay")](
+                self.Request("POST", {"delay_seconds": 25})
+            ),
+            {"result": "success", "delay_seconds": 25},
+        )
+        self.assertIs(app.config.data["hotspot_boot_autostart"], False)
+        self.assertEqual(app.config.data["hotspot_boot_autostart_delay"], 25)
+
+    def test_power_saving_mode_projects_charge_auto_state(self):
+        router, _app, _calls = self.make_router(power_connected=True)
+        request = self.Request("GET")
+        initial = router.routes[("GET", "/api/power_saving_mode")](request)
+        self.assertIs(initial["power_saving_mode_enabled"], False)
+        self.assertIs(initial["is_power_connected"], True)
+
+        reply = router.routes[("POST", "/api/power_saving_mode")](
+            self.Request("POST", {
+                "enabled": True,
+                "charge_auto_enabled": True,
+            })
+        )
+        self.assertEqual(reply["result"], "success")
+        self.assertIs(reply["power_saving_mode_enabled"], True)
+        self.assertIs(reply["charge_auto_enabled"], True)
+        self.assertIs(reply["power_saving_mode_active"], False)
+        self.assertIs(reply["base_wakelock_held"], True)
+
+    def test_invalid_panel_payloads_return_400(self):
+        router, _app, _calls = self.make_router()
+        cases = (
+            (("POST", "/api/hotspot/state"), {"enabled": "1"}),
+            (("POST", "/api/hotspot/config"), []),
+            (("POST", "/api/hotspot/country"), {"country": "USA"}),
+            (("POST", "/api/hotspot/boot-autostart"), {"enabled": 1}),
+            (("POST", "/api/hotspot/boot-autostart-delay"),
+             {"delay_seconds": 301}),
+            (("POST", "/api/power_saving_mode"), {"enabled": "yes"}),
+        )
+        for route, body in cases:
+            with self.subTest(route=route):
+                with self.assertRaises(FakeApiError) as raised:
+                    router.routes[route](self.Request("POST", body))
+                self.assertEqual(raised.exception.status, 400)
+
+    def test_route_failures_do_not_expose_raw_exception_details(self):
+        def broken():
+            raise RuntimeError("raw stderr /secret/path")
+
+        router, _app, _calls = self.make_router(status_fn=broken)
+        with self.assertRaises(FakeApiError) as raised:
+            router.routes[("GET", "/api/hotspot")](self.Request("GET"))
+        self.assertEqual(raised.exception.status, 500)
+        self.assertNotIn("secret", raised.exception.message)
+        self.assertEqual(
+            raised.exception.message, nx_ufi_kano_routes.ERROR_STATUS
+        )
 
 
 class StageTests(unittest.TestCase):
@@ -844,6 +1270,7 @@ class StageTests(unittest.TestCase):
                 stage.DEVICE_AGGREGATOR,
                 stage.DEVICE_ADAPTER,
                 stage.DEVICE_ROUTES,
+                stage.KANO_ROUTES,
                 stage.UI_COMPAT,
             }
             self.assertEqual(set(first["changed"]), expected_files)
@@ -981,6 +1408,7 @@ class StageTests(unittest.TestCase):
                 stage.DEVICE_AGGREGATOR,
                 stage.DEVICE_ADAPTER,
                 stage.DEVICE_ROUTES,
+                stage.KANO_ROUTES,
                 stage.UI_COMPAT,
             }
             self.assertEqual(
@@ -1016,7 +1444,7 @@ class StageTests(unittest.TestCase):
             self.assertEqual(len(replace_calls), len(managed_files))
             self.assertEqual(
                 sorted(chmod_modes),
-                [0o644, 0o644, 0o644, 0o644, 0o755, 0o755],
+                [0o644, 0o644, 0o644, 0o644, 0o644, 0o755, 0o755],
             )
 
     def test_stage_uses_unique_temps_and_fsyncs_before_replace(self):
@@ -1046,15 +1474,15 @@ class StageTests(unittest.TestCase):
                     mock.patch.object(stage.os, "replace", side_effect=record_replace):
                 report = stage.stage(root)
 
-            self.assertEqual(len(report["changed"]), 6)
-            self.assertGreaterEqual(synced.call_count, 6)
+            self.assertEqual(len(report["changed"]), 7)
+            self.assertGreaterEqual(synced.call_count, 7)
             first_replace = next(
                 index for index, event in enumerate(events) if event[0] == "replace"
             )
             fsync_before_replace = [
                 event for event in events[:first_replace] if event[0] == "fsync"
             ]
-            self.assertEqual(len(fsync_before_replace), 6)
+            self.assertEqual(len(fsync_before_replace), 7)
             self.assertEqual(fixed_temp.read_bytes(), b"preexisting temporary data\n")
             self.assertEqual(fixed_backup.read_bytes(), b"preexisting backup data\n")
             self.assertEqual(stage.check(root)["issues"], ())

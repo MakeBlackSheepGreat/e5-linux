@@ -73,6 +73,10 @@ def legacy_patched_staged_api() -> bytes:
 
 def legacy_nx_hotspot_template() -> bytes:
     current = stage._template_bytes()
+    marker = b'\nfunction kano_security_name('
+    if current.count(marker) != 1:
+        raise AssertionError('KANO hotspot extension boundary changed')
+    current = current[:current.index(marker)].rstrip(b'\n') + b'\n'
     old_header = (
         b'// Board-only extensions installed as /usr/libexec/nx302j/hotspot-uci.uc.'
     )

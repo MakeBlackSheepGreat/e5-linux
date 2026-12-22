@@ -103,6 +103,10 @@ function safe_error(value, form, fallback) {
 			if (type(decoded) == 'string' && length(decoded) && index(text, decoded) >= 0)
 				return fallback;
 		}
+        let passphrase = form.passphrase;
+        if (type(passphrase) == 'string' && length(passphrase) &&
+            index(text, passphrase) >= 0)
+            return fallback;
 	}
 	return text;
 }
@@ -146,6 +150,72 @@ function action(form) {
 	};
 }
 
+function kano_status() {
+    let value = null;
+    try {
+        value = hotspot.kano_status(cursor());
+    }
+    catch (error) {
+        value = null;
+    }
+    if (type(value) != 'object' || value == null)
+        return { ok:false, error:'NX302J 热点状态读取失败' };
+    if (value.available !== true)
+        return { ok:false, error:'NX302J 热点配置不可读' };
+    return { ok:true, data:value };
+}
+
+function kano_set(on) {
+    if (type(on) != 'bool')
+        return { ok:false, error:'热点开关参数无效' };
+    let result = null;
+    try {
+        result = hotspot.kano_set(cursor(), on);
+    }
+    catch (error) {
+        result = null;
+    }
+    if (type(result) != 'object' || result == null)
+        return { ok:false, error:FALLBACK_WRITE_ERROR };
+    if (result.ok !== true)
+        return {
+            ok:false,
+            error:safe_error(result.error, null, FALLBACK_WRITE_ERROR)
+        };
+    return {
+        ok:true,
+        data:{ result:'success', state:on ? 'enabled' : 'disabled', enabled:on }
+    };
+}
+
+function kano_configure(changes) {
+    if (type(changes) != 'object' || changes == null || type(changes) == 'array')
+        return { ok:false, error:'热点配置参数无效' };
+    let result = null;
+    try {
+        result = hotspot.kano_configure(cursor(), changes);
+    }
+    catch (error) {
+        result = null;
+    }
+    if (type(result) != 'object' || result == null)
+        return { ok:false, error:FALLBACK_WRITE_ERROR };
+    if (result.ok !== true)
+        return {
+            ok:false,
+            error:safe_error(result.error, changes, FALLBACK_WRITE_ERROR)
+        };
+    return {
+        ok:true,
+        data:{
+            result:'success',
+            changed:type(result.changed) == 'array' ? result.changed : [],
+            restart:result.restart === true,
+            country:type(result.country) == 'string' ? result.country : ''
+        }
+    };
+}
+
 function dispatch() {
 	let raw = fs.stdin.read('all') ?? '';
 	if (!length(raw) || length(raw) > MAX_INPUT || index(raw, '\u0000') >= 0) {
@@ -175,6 +245,30 @@ function dispatch() {
 			fail(result.error);
 		return;
 	}
+    if (request.op == 'kano_status') {
+        let result = kano_status();
+        if (result.ok === true)
+            ok(result.data);
+        else
+            fail(result.error);
+        return;
+    }
+    if (request.op == 'kano_set') {
+        let result = kano_set(request.enabled);
+        if (result.ok === true)
+            ok(result.data);
+        else
+            fail(result.error);
+        return;
+    }
+    if (request.op == 'kano_configure') {
+        let result = kano_configure(request.changes);
+        if (result.ok === true)
+            ok(result.data);
+        else
+            fail(result.error);
+        return;
+    }
 	fail('NX302J 热点兼容层收到无效请求');
 }
 

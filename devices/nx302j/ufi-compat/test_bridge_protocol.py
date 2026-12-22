@@ -218,6 +218,121 @@ class BridgeProtocolTests(unittest.TestCase):
                     "ufi_action",
                 )
 
+    def test_kano_status_forwards_the_native_hotspot_contract(self):
+        status = {
+            "available": True,
+            "status": {
+                "state": "enabled",
+                "enabled": True,
+                "ssid": SSID,
+                "passphrase": PASSWORD,
+                "security": "wpa2",
+                "bands": ["5"],
+                "channels": ["36"],
+                "max_bandwidth": "80",
+                "runtime_channel": "36",
+                "runtime_frequency_mhz": 5180,
+                "runtime_bandwidth": "80",
+                "runtime_center_channel": None,
+                "hidden": False,
+                "max_clients": 8,
+                "auto_shutdown": False,
+                "shutdown_timeout_ms": 0,
+                "mac_randomization": "none",
+                "bssid": "aa:bb:cc:dd:ee:10",
+                "wifi6": False,
+                "wifi7": False,
+                "country": "CN",
+            },
+            "capabilities": {
+                "band_2g": True,
+                "band_5g": True,
+                "band_6g": False,
+                "band_60g": False,
+            },
+        }
+        result, trace = self.run_bridge(
+            {"op": "kano_status"},
+            hotspotKanoStatus=status,
+        )
+        self.assertEqual(result, {"ok": True, "data": status})
+        self.assertEqual(trace["hotspotCalls"], [{"method": "kano_status"}])
+
+    def test_kano_set_and_configure_keep_success_shapes(self):
+        result, trace = self.run_bridge(
+            {"op": "kano_set", "enabled": True},
+            hotspotKanoSetResult={"ok": True},
+        )
+        self.assertEqual(result, {
+            "ok": True,
+            "data": {
+                "result": "success",
+                "state": "enabled",
+                "enabled": True,
+            },
+        })
+        self.assertEqual(trace["hotspotCalls"], [
+            {"method": "kano_set", "enabled": True},
+        ])
+
+        changes = {"ssid": "KANO-Renamed", "channel": "149"}
+        result, trace = self.run_bridge(
+            {"op": "kano_configure", "changes": changes},
+            hotspotKanoConfigureResult={
+                "ok": True,
+                "changed": ["ssid", "channel"],
+                "restart": True,
+                "country": "",
+            },
+        )
+        self.assertEqual(result, {
+            "ok": True,
+            "data": {
+                "result": "success",
+                "changed": ["ssid", "channel"],
+                "restart": True,
+                "country": "",
+            },
+        })
+        self.assertEqual(trace["hotspotCalls"], [{
+            "method": "kano_configure",
+            "changes": changes,
+        }])
+
+    def test_kano_configure_redacts_passphrase_errors(self):
+        result, _trace = self.run_bridge(
+            {
+                "op": "kano_configure",
+                "changes": {"passphrase": NEW_PASSWORD},
+            },
+            hotspotKanoConfigureResult={
+                "ok": False,
+                "error": "rejected " + NEW_PASSWORD,
+            },
+        )
+        self.assertEqual(result, {
+            "ok": False,
+            "error": "NX302J 热点操作失败",
+        })
+        self.assertNotIn(NEW_PASSWORD, json.dumps(result))
+
+    def test_kano_module_failures_return_safe_fallbacks(self):
+        cases = (
+            ({"op": "kano_status"}, {"hotspotKanoStatus": None},
+             "NX302J 热点状态读取失败"),
+            ({"op": "kano_status"}, {"hotspotKanoStatusThrow": True},
+             "NX302J 热点状态读取失败"),
+            ({"op": "kano_set", "enabled": True}, {"hotspotKanoSetResult": None},
+             "NX302J 热点操作失败"),
+            ({"op": "kano_configure", "changes": {"ssid": "x"}},
+             {"hotspotKanoConfigureResult": {"ok": False, "error": "x\nbad"}},
+             "NX302J 热点操作失败"),
+        )
+        for request, scenario, error in cases:
+            with self.subTest(request=request, scenario=scenario):
+                result, _trace = self.run_bridge(request, **scenario)
+                self.assertEqual(result, {"ok": False, "error": error})
+
     def test_invalid_requests_never_call_standard_hotspot_module(self):
         cases = (
             ("empty", b"", "NX302J 热点兼容层收到无效请求"),

@@ -26,6 +26,7 @@ UFI_DEVICE_FILES = (
     Path('usr/libexec/nx302j/ufi-device.uc'),
     Path('usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py'),
     Path('usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py'),
+    Path('usr/lib/ufi-tools/ufitools/api/nx_ufi_kano_routes.py'),
 )
 HOTSPOT = Path('usr/libexec/unisoc-modem/hotspot.uc')
 HOTSPOT_BOARD = Path('usr/libexec/nx302j/hotspot-uci.uc')

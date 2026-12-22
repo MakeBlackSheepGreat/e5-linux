@@ -47,10 +47,14 @@ LEGACY_HOTSPOT_UFI = "usr/libexec/unisoc-modem/hotspot-ufi.uc"
 DEVICE_AGGREGATOR = "usr/libexec/nx302j/ufi-device.uc"
 DEVICE_ADAPTER = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device.py"
 DEVICE_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py"
+KANO_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_kano_routes.py"
 PROFILE = "etc/e5/device-profile"
 
 UPSTREAM_UI_SHA256 = "5dcd4f92c77111e7155fc87dbd7657ec3fcc61dafb963ec96876d2769a0c77d5"
-PATCHED_UI_SHA256 = "7d9d2c9a4a2adf3daf2cf86f3b0fe2f98cad5c16e9fe6b77a5532480893a9838"
+PATCHED_UI_SHA256 = "972995f183ba4ff0533f34d401308c4102147bb6b2c60d0926800703da7d28f4"
+PREVIOUS_ROUTES_UI_SHA256 = (
+    "7d9d2c9a4a2adf3daf2cf86f3b0fe2f98cad5c16e9fe6b77a5532480893a9838"
+)
 PREVIOUS_EMPTY_FALLBACK_UI_SHA256 = (
     "7db098e1a5aa79f55550b8410cbea4433d4e0065cb224956891498328c188ce2"
 )
@@ -79,19 +83,24 @@ REQUIRED_UPSTREAM_SHA256 = {
     UIFIELDS: "bccd6a302bfd27725fac6aef5a1b489d452a17c406390df057fef15e3f11aa15",
 }
 TEMPLATE_SHA256 = {
-    "nx-ufi-bridge.uc": "f44f513cd3eeef0d172a47745450354fab545d62a764813630827ced8acf7f4e",
-    "nx_ufi.py": "4748d4c9e60700a222033ac5f1b0cbf009763a07c6ccc12f5bb255fae8b82d76",
-    "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
+    "nx-ufi-bridge.uc": "69cbabc0d5b191996ff371a4314a5fa02cdb4474ebdc1fe47e354fbe24a079e9",
+    "nx_ufi.py": "4ed3419db9e01176d59e10518fc9206200f6d092a51aa369b5ccfb14d1b64924",
+    "nx_ufi_device_routes.py": "bed605ae5a1330e4509271619986884e20cdaae0ae3783ce705ea8552f0b6c9c",
+    "nx_ufi_kano_routes.py": "40f59d8590bb79ffc99cd346928c666114a8e46b9e2ff05c7ec8eb19b2c3d8f1",
     "ufi-device.uc": "e9ba7bb2011b91599e8a8006b01fa62e59c4b1d9bd65ea26d1f51d26414374e2",
     "nx_ufi_device.py": "cdb2e0659b6440545eb4031b629267fbe6b200bd5ee91054b99cfcb5591dfe69",
 }
 
 IMPORT_ANCHOR = "from ..uifields import UiFields, qr_placeholder_svg\n"
-IMPORT_PATCH = (
+PREVIOUS_IMPORT_PATCH = (
     IMPORT_ANCHOR
     + "\n# NX302J_UFI_COMPAT_V1: route hotspot fields/actions through standard UCI hotspot.\n"
     + "from . import nx_ufi as _nx_ufi\n"
     + "from . import nx_ufi_device_routes as _nx_ufi_device_routes\n"
+)
+IMPORT_PATCH = (
+    PREVIOUS_IMPORT_PATCH
+    + "from . import nx_ufi_kano_routes as _nx_ufi_kano_routes\n"
 )
 
 FIELDS_ANCHOR = """        payload: Dict[str, Any] = {}
@@ -190,9 +199,16 @@ REGISTER_ANCHOR = """    # Diagnostics: what the compatibility layer answers.
         "unsupported_actions": _UNSUPPORTED_ACTIONS,
     }))
 """
-REGISTER_PATCH = REGISTER_ANCHOR + """
+PREVIOUS_REGISTER_PATCH = REGISTER_ANCHOR + """
     # Read-only UFI Panel device routes backed by the NX302J aggregator.
     _nx_ufi_device_routes.register(router)
+"""
+REGISTER_PATCH = REGISTER_ANCHOR + """
+    # UFI Panel device routes backed by the NX302J aggregator.
+    _nx_ufi_device_routes.register(router, app=app)
+
+    # UFI Panel 1.9.3 hotspot and device-management contract.
+    _nx_ufi_kano_routes.register(router, app=app)
 """
 
 LEGACY_IMPORT_PATCH = (
@@ -335,6 +351,24 @@ def _migrate_device_fields_ui_compat(text: str) -> str:
         text, FIELDS_FALLBACK_ANCHOR, FIELDS_FALLBACK_PATCH,
         "ui_compat.py fields fallback",
     )
+    if _sha256(text.encode("utf-8")) != PREVIOUS_ROUTES_UI_SHA256:
+        raise ValueError("migrated ui_compat.py hash mismatch")
+    return text
+
+
+def _upgrade_kano_routes(text: str) -> str:
+    text = _replace_once(
+        text,
+        PREVIOUS_IMPORT_PATCH,
+        IMPORT_PATCH,
+        "ui_compat.py kano imports",
+    )
+    text = _replace_once(
+        text,
+        PREVIOUS_REGISTER_PATCH,
+        REGISTER_PATCH,
+        "ui_compat.py kano register",
+    )
     if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
         raise ValueError("migrated ui_compat.py hash mismatch")
     return text
@@ -345,39 +379,44 @@ def patch_ui_compat(raw: bytes) -> bytes:
     digest = _sha256(text.encode("utf-8"))
     if MARKER in text or LEGACY_MARKER in text:
         if text.count(MARKER) == 1 and LEGACY_MARKER not in text:
-            if digest != PATCHED_UI_SHA256:
-                if digest == PREVIOUS_FULL_SNAPSHOT_UI_SHA256:
-                    text = _replace_once(
-                        text, FIELDS_FALLBACK_ANCHOR, FIELDS_FALLBACK_PATCH,
-                        "ui_compat.py fields fallback",
-                    )
-                    if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
-                        raise ValueError("migrated ui_compat.py hash mismatch")
-                elif digest == PREVIOUS_EMPTY_FALLBACK_UI_SHA256:
-                    text = _replace_once(
-                        text, FIELDS_EMPTY_FALLBACK, FIELDS_FALLBACK_PATCH,
-                        "ui_compat.py fields fallback",
-                    )
-                    if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
-                        raise ValueError("migrated ui_compat.py hash mismatch")
-                elif digest == PREVIOUS_DEVICE_FIELDS_UI_SHA256:
-                    text = _migrate_device_fields_ui_compat(text)
-                elif digest == PREVIOUS_PATCHED_UI_SHA256:
-                    old_comment = (
-                        "# NX302J_UFI_COMPAT_V1: discover the standalone hostapd owner."
-                    )
-                    new_comment = (
-                        "# NX302J_UFI_COMPAT_V1: route hotspot fields/actions "
-                        "through standard UCI hotspot."
-                    )
-                    if text.count(old_comment) != 1:
-                        raise ValueError("unknown patched ui_compat.py content")
-                    text = text.replace(old_comment, new_comment, 1)
-                    if _sha256(text.encode("utf-8")) != PREVIOUS_DEVICE_FIELDS_UI_SHA256:
-                        raise ValueError("migrated ui_compat.py hash mismatch")
-                    text = _migrate_device_fields_ui_compat(text)
-                else:
+            if digest == PATCHED_UI_SHA256:
+                return text.encode("utf-8")
+            if digest == PREVIOUS_ROUTES_UI_SHA256:
+                return _upgrade_kano_routes(text).encode("utf-8")
+            if digest == PREVIOUS_FULL_SNAPSHOT_UI_SHA256:
+                text = _replace_once(
+                    text, FIELDS_FALLBACK_ANCHOR, FIELDS_FALLBACK_PATCH,
+                    "ui_compat.py fields fallback",
+                )
+                if _sha256(text.encode("utf-8")) != PREVIOUS_ROUTES_UI_SHA256:
+                    raise ValueError("migrated ui_compat.py hash mismatch")
+            elif digest == PREVIOUS_EMPTY_FALLBACK_UI_SHA256:
+                text = _replace_once(
+                    text, FIELDS_EMPTY_FALLBACK, FIELDS_FALLBACK_PATCH,
+                    "ui_compat.py fields fallback",
+                )
+                if _sha256(text.encode("utf-8")) != PREVIOUS_ROUTES_UI_SHA256:
+                    raise ValueError("migrated ui_compat.py hash mismatch")
+            elif digest == PREVIOUS_DEVICE_FIELDS_UI_SHA256:
+                text = _migrate_device_fields_ui_compat(text)
+            elif digest == PREVIOUS_PATCHED_UI_SHA256:
+                old_comment = (
+                    "# NX302J_UFI_COMPAT_V1: discover the standalone hostapd owner."
+                )
+                new_comment = (
+                    "# NX302J_UFI_COMPAT_V1: route hotspot fields/actions "
+                    "through standard UCI hotspot."
+                )
+                if text.count(old_comment) != 1:
                     raise ValueError("unknown patched ui_compat.py content")
+                text = text.replace(old_comment, new_comment, 1)
+                if _sha256(text.encode("utf-8")) != PREVIOUS_DEVICE_FIELDS_UI_SHA256:
+                    raise ValueError("migrated ui_compat.py hash mismatch")
+                text = _migrate_device_fields_ui_compat(text)
+            else:
+                raise ValueError("unknown patched ui_compat.py content")
+            if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
+                text = _upgrade_kano_routes(text)
             return text.encode("utf-8")
         if text.count(LEGACY_MARKER) == 1 and MARKER not in text:
             if digest != LEGACY_PATCHED_UI_SHA256:
@@ -502,15 +541,20 @@ def _outputs(root: Path) -> Dict[str, Tuple[bytes, int]]:
     device_aggregator = _template("ufi-device.uc", "NX302J_UFI_DEVICE_V1")
     device_adapter = _template("nx_ufi_device.py", "NX302J_UFI_DEVICE_V1")
     device_routes = _template("nx_ufi_device_routes.py", "NX302J_UFI_DEVICE_ROUTES_V1")
+    kano_routes = _template("nx_ufi_kano_routes.py", "NX302J_UFI_KANO_ROUTES_V1")
     outputs = {
         BRIDGE: (bridge, 0o755),
         ADAPTER: (adapter, 0o644),
         DEVICE_AGGREGATOR: (device_aggregator, 0o755),
         DEVICE_ADAPTER: (device_adapter, 0o644),
         DEVICE_ROUTES: (device_routes, 0o644),
+        KANO_ROUTES: (kano_routes, 0o644),
         UI_COMPAT: (compat, 0o644),
     }
-    for name in (BRIDGE, ADAPTER, DEVICE_AGGREGATOR, DEVICE_ADAPTER, DEVICE_ROUTES):
+    for name in (
+        BRIDGE, ADAPTER, DEVICE_AGGREGATOR, DEVICE_ADAPTER,
+        DEVICE_ROUTES, KANO_ROUTES,
+    ):
         target = _path(root, name, output=True)
         if os.path.lexists(target) and target.read_bytes() != outputs[name][0]:
             raise ValueError("refusing to overwrite unknown file: " + name)
