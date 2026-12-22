@@ -222,7 +222,7 @@ class BuildRegistration(unittest.TestCase):
             marker = root / "etc/e5/device-profile"
             marker.parent.mkdir(parents=True)
             marker.write_text("nx302j\n")
-            (root / "etc/e5/nv-read-only").write_text("read-only\n")
+            (root / "usr/libexec/nx302j").mkdir(parents=True)
             manager = module.Manager(root)
             for action in (
                 lambda: manager.preview("from-original"),

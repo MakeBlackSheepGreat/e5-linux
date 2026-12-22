@@ -56,7 +56,13 @@ def profile_read_only(root):
         profile = (root / 'etc/e5/device-profile').read_text().strip()
     except OSError:
         return False
-    return profile in READ_ONLY_PROFILES
+    if profile in READ_ONLY_PROFILES:
+        return True
+    return (
+        profile not in PROFILES
+        and bool(PROFILE_NAME.fullmatch(profile))
+        and (root / 'usr/libexec' / profile).is_dir()
+    )
 
 
 def profile_allowed(root, profile):
@@ -64,9 +70,12 @@ def profile_allowed(root, profile):
         return True
     root = Path(root)
     return (
-        (root / 'etc/e5/nv-read-only').is_file()
-        and isinstance(profile, str)
+        isinstance(profile, str)
         and bool(PROFILE_NAME.fullmatch(profile))
+        and (
+            (root / 'etc/e5/nv-read-only').is_file()
+            or (root / 'usr/libexec' / profile).is_dir()
+        )
     )
 
 
