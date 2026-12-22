@@ -15,7 +15,9 @@ sblock_bridge.ko
 sprd_modem_loader.ko
 sipa-sys.ko
 sipa-core.ko
+sipa-dele.ko
 sipa_eth.ko
+sipa_usb.ko
 sprd_pmic_wdt.ko
 wcn_bsp.ko
 sprd_wlan_combo.ko

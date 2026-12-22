@@ -17,6 +17,39 @@ HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "mm-lts.py"
 API = runpy.run_path(str(SCRIPT))
 
+MODEM_SCRIPT = """#!/bin/sh
+proto_modemmanager_init_config() {
+\t:
+}
+
+modemmanager_connected_method_dhcp_ipv6() {
+\tlocal interface="$1"
+\tlocal wwan="$2"
+\tlocal metric="$3"
+
+\tproto_init_update "${wwan}" 1
+\tproto_set_keep 1
+\tproto_send_update "${interface}"
+
+\tjson_init
+\tjson_add_string name "${interface}_6"
+\tjson_add_string proto "dhcpv6"
+\tproto_add_dynamic_defaults
+\tjson_close_object
+}
+
+proto_modemmanager_setup() {
+\tlocal bearermethod_ipv6
+\tcase "${bearermethod_ipv6}" in
+\t\t"dhcp")
+\t\t\tmodemmanager_connected_method_dhcp_ipv6 "${interface}" "${beareriface}" "${metric}"
+\t\t\t;;
+\t\t"static")
+\t\t\t: ;;
+\tesac
+}
+"""
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -110,7 +143,7 @@ def make_root(root, modules, release):
     write(root, "usr/bin/dbus-daemon", b"dbus-daemon\n", 0o755)
     write(root, "usr/lib/ModemManager/libmm-plugin-unisoc.so", b"\x7fELFuniscoc\n")
     write(root, "lib/netifd/proto/modemmanager.sh",
-          "#!/bin/sh\nproto_modemmanager_init_config() { :; }\n", 0o755)
+          MODEM_SCRIPT, 0o755)
     write(root, "lib/udev/rules.d/77-mm-unisoc-sipc.rules",
           'SUBSYSTEM=="wwan", DRIVERS=="sprd-spipe", ENV{ID_MM_UNISOC_SIPC}="1"\n'
           'SUBSYSTEM=="net", KERNEL=="sipa_eth0", ENV{ID_MM_UNISOC_SIPC}="1"\n')
@@ -180,7 +213,27 @@ class Integration(unittest.TestCase):
         self.assertIn("lib/udev/rules.d/78-mm-e5-sipc.rules", planned)
         self.assertIn("usr/libexec/e5-mm-report-ports", planned)
         self.assertIn("etc/config/network", planned)
+        self.assertIn("lib/netifd/proto/modemmanager.sh", planned)
         self.assertEqual(snapshot(self.root), before)
+
+    def test_ipv6_dns_patch_adds_bearer_dns_once(self):
+        patched = API["patch_modemmanager_ipv6_dns"](MODEM_SCRIPT)
+        self.assertIn(API["IPV6_DNS_MARKER"], patched)
+        self.assertIn(
+            'dns1=$(modemmanager_get_field "${bearerstatus}" '
+            '"bearer.ipv6-config.dns.value\\[1\\]")',
+            patched,
+        )
+        self.assertIn(
+            'modemmanager_connected_method_dhcp_ipv6 "${interface}" '
+            '"${beareriface}" "${metric}" "${dns1}" "${dns2}"',
+            patched,
+        )
+        self.assertEqual(API["patch_modemmanager_ipv6_dns"](patched), patched)
+        with self.assertRaisesRegex(ValueError, "unknown upstream"):
+            API["patch_modemmanager_ipv6_dns"](
+                "#!/bin/sh\nproto_modemmanager_init_config() { :; }\n"
+            )
 
     def test_all_legacy_owners_and_runtime_markers_block(self):
         for relative in ("etc/rc.d/S19legacy-atd", "etc/rc.d/S18e5-atd",
@@ -424,6 +477,11 @@ config interface 'wan6'
         network = (self.root / "etc/config/network").read_text(encoding="utf-8")
         self.assertIn("option proto 'modemmanager'", network)
         self.assertIn("option device 'unisoc-sipc'", network)
+        proto = (self.root / "lib/netifd/proto/modemmanager.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(API["IPV6_DNS_MARKER"], proto)
+        self.assertIn('proto_add_dns_server "${dns1}"', proto)
         self.assertEqual(
             (self.root / "etc/init.d/e5-sipc-wwan").read_bytes(),
             (API["OVERLAY"] / "etc/init.d/e5-sipc-wwan").read_bytes().replace(b"\r\n", b"\n"))

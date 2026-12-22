@@ -101,9 +101,16 @@ class BuildRegistration(unittest.TestCase):
         self.assertIn("--device-files", source)
         self.assertIn("stage_device_files", source)
         self.assertIn("stage_lts_runtime", source)
+        self.assertIn("stage_ufi_plugin", source)
+        self.assertIn("nx_ufi_openwrt", source)
+        self.assertIn("ucode-mod-socket", source)
         self.assertLess(
             source.index("upstream/stage-root-modules.py"),
             source.index("stage_lts_runtime"),
+        )
+        self.assertLess(
+            source.index("stage_lts_runtime"),
+            source.index("stage_ufi_plugin"),
         )
 
     def test_device_overlay_stages_required_files_and_rejects_unsafe_links(self):

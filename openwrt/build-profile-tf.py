@@ -16,6 +16,8 @@ from pathlib import Path
 import runpy
 import shlex
 import shutil
+import stat
+import struct
 import subprocess
 import tarfile
 import time
@@ -139,6 +141,7 @@ def main():
     nx_profile_stage = None
     nx_device_report = None
     nx_lts_report = None
+    nx_ufi_report = None
     if a.profile == 'nx302j':
         nx_profile_stage = runpy.run_path(
             str(TOP / 'devices/nx302j/stage.py'))
@@ -212,7 +215,7 @@ def main():
             'luci-i18n-ttyd-zh-cn', 'luci-i18n-ttyd-tr', 'iw-full',
             'python3-openssl', 'ca-bundle', 'rpcd-mod-ucode', 'ucode-mod-fs',
             'ucode-mod-ubus', 'ucode-mod-uci', 'ucode-mod-uloop',
-            'ucode-mod-rtnl', 'ucode-mod-nl80211',
+            'ucode-mod-rtnl', 'ucode-mod-nl80211', 'ucode-mod-socket',
         }
         missing = sorted(required - installed_packages(root))
         if missing:
@@ -251,7 +254,7 @@ def main():
             'apk_retry --root /target update >/dev/null && '
             'sh /upgrade-uhttpd.sh /target && '
             'apk_retry --root /target --no-scripts add dnsmasq-full ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn luci-i18n-ttyd-tr iw-full '
-            'python3-openssl ca-bundle rpcd-mod-ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop ucode-mod-rtnl ucode-mod-nl80211 && '
+            'python3-openssl ca-bundle rpcd-mod-ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop ucode-mod-rtnl ucode-mod-nl80211 ucode-mod-socket && '
             'sh /target/usr/libexec/e5-ttyd-bind /target && '
             'ln -sf ../init.d/ttyd /target/etc/rc.d/S99ttyd && '
             'ln -sf ../init.d/ttyd /target/etc/rc.d/K50ttyd && '
@@ -294,6 +297,7 @@ def main():
     runpy.run_path(str(TOP / 'upstream/stage-root-modules.py'))['stage'](a.kernel, root)
     if a.profile == 'nx302j':
         nx_lts_report = nx_profile_stage['stage_lts_runtime'](root, a.kernel)
+        nx_ufi_report = nx_profile_stage['stage_ufi_plugin'](root)
     packages = (root/'lib/apk/db/installed').read_text()
     if not re.search(r'^P:dnsmasq-full$', packages, re.M) or re.search(r'^P:dnsmasq$', packages, re.M):
         raise ValueError('Expected dnsmasq-full without a second reduced provider')
@@ -399,6 +403,7 @@ def main():
             'modemmanager_packages': modem_build['apks'],
             'nx_device_files': nx_device_report,
             'nx_lts_runtime': nx_lts_report,
+            'nx_ufi_openwrt': nx_ufi_report,
             'sources': sources}
     for dest in (root / 'etc/e5/build.json', files / 'BUILD.json'):
         dest.write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n')
@@ -530,7 +535,8 @@ def audit(root, profile, release):
     packages = (root / 'lib/apk/db/installed').read_text()
     assert re.search(r'^P:iw-full$', packages, re.M), 'Full iw capabilities are required'
     for package in ('rpcd-mod-ucode', 'ucode-mod-fs', 'ucode-mod-ubus',
-                    'ucode-mod-uci', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-nl80211'):
+                    'ucode-mod-uci', 'ucode-mod-uloop', 'ucode-mod-rtnl',
+                    'ucode-mod-nl80211', 'ucode-mod-socket'):
         assert re.search(r'^P:' + re.escape(package) + r'$', packages, re.M), package
     for name in ('sbin/block', 'lib/libblkid-tiny.so', 'etc/init.d/fstab',
                  'lib/netifd/hostapd-unisoc.sh', 'usr/share/ucode/wifi/unisoc-sae.uc',
@@ -560,12 +566,29 @@ def audit(root, profile, release):
             'etc/init.d/e5-bt',
             'etc/init.d/e5-sipc-wwan',
             'lib/udev/rules.d/78-mm-e5-sipc.rules',
+            'etc/init.d/ufi-tools',
+            'etc/uci-defaults/95-ufi-tools',
+            'usr/libexec/ufi-tools/daemon.uc',
+            'usr/libexec/ufi-tools/vroot-mgr',
+            'usr/share/ufi-tools/www/cgi-bin/ufi-api',
+            'usr/share/ucode/ufi_tools/router.uc',
         ):
             assert (root / name).stat().st_size, name
+        assert os.access(root / 'etc/init.d/ufi-tools', os.X_OK)
+        assert os.access(root / 'usr/libexec/ufi-tools/daemon.uc', os.X_OK)
+        assert os.access(root / 'usr/share/ufi-tools/www/cgi-bin/ufi-api', os.X_OK)
+        assert stat.S_IMODE((root / 'etc/config/ufi_tools').stat().st_mode) == 0o600
+        assert stat.S_IMODE((root / 'etc/ufi-tools').stat().st_mode) == 0o700
+        vroot = (root / 'usr/bin/ufi-vroot').read_bytes()
+        assert (len(vroot) > 64 and vroot[:4] == b'\x7fELF'
+                and vroot[4] == 2 and vroot[5] == 1
+                and struct.unpack_from('<H', vroot, 18)[0] == 183)
         for name, target in (
             ('S23e5-sipc-wwan', '../init.d/e5-sipc-wwan'),
             ('S61e5-bt', '../init.d/e5-bt'),
             ('S96e5-apn-auto', '../init.d/e5-apn-auto'),
+            ('S92ufi-tools', '../init.d/ufi-tools'),
+            ('K15ufi-tools', '../init.d/ufi-tools'),
         ):
             link = root / 'etc/rc.d' / name
             assert link.is_symlink() and os.readlink(link) == target, name

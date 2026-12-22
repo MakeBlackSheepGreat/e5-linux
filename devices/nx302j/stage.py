@@ -48,6 +48,8 @@ LUCI_SCREEN_STAGE = HERE / 'luci-screen.py'
 HOTSPOT_STAGE = HERE / 'hotspot-compat' / 'stage.py'
 HOTSPOT_UFI_STAGE = HERE / 'hotspot-compat' / 'stage_ufi.py'
 UFI_RUNTIME_STAGE = HERE / 'ufi-compat' / 'runtime-stage.py'
+UFI_OPENWRT_STAGE = HERE / 'ufi-openwrt.py'
+UFI_VROOT_BUILDER = TOP / 'tools' / 'build-ufi-vroot.py'
 BOOT_COMPAT_ROOT = HERE / 'boot-compat' / 'root'
 BOOT_ANDROID_RETURN_ROOT = HERE / 'boot-compat' / 'android-return'
 SCREEN_CONTROLS_STAGE = HERE / 'screen-controls' / 'generate.py'
@@ -88,7 +90,9 @@ RUNTIME_MODULE_REQUIRED = frozenset({
     'spipe.ko',
     'sprd_modem_loader.ko',
     'sipa-core.ko',
+    'sipa-dele.ko',
     'sipa_eth.ko',
+    'sipa_usb.ko',
 })
 
 # OpenWrt's base BusyBox omits these applets.  The full static BusyBox staged
@@ -1110,6 +1114,20 @@ def stage_lts_runtime(root, candidate):
         'mm': mm_report,
         'runtime_modules': modules_report,
     }
+
+
+def stage_ufi_plugin(root, vroot_bin=None):
+    """Install and verify the pinned upstream UFI-TOOLS OpenWrt plugin."""
+    root = Path(root).resolve()
+    marker = root / 'etc/e5/device-profile'
+    if marker.is_symlink() or not marker.is_file():
+        raise ValueError('UFI-TOOLS OpenWrt profile marker is unavailable')
+    if marker.read_text(encoding='utf-8').strip() != 'nx302j':
+        raise ValueError('UFI-TOOLS OpenWrt profile belongs to another board')
+    if vroot_bin is None:
+        vroot_bin = runpy.run_path(str(UFI_VROOT_BUILDER))['build']()
+    implementation = runpy.run_path(str(UFI_OPENWRT_STAGE))
+    return implementation['stage'](root, Path(vroot_bin))
 
 
 def early_module_order(kernel, release):

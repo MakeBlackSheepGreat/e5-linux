@@ -1,3 +1,7 @@
 [submodule "installer"]
 	path = installer
 	url = https://github.com/kanoqwq/openwrt-tools.git
+[submodule "third_party/ufi-tools-openwrt"]
+	path = third_party/ufi-tools-openwrt
+	url = https://github.com/kanoqwq/ufi_tools_openwrt_plugin.git
+	branch = main

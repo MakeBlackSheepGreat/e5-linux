@@ -139,6 +139,58 @@ _OPTION_LINE = re.compile(
 )
 _RC_LINK = re.compile(r"^S\d{2,3}(.+)$")
 
+IPV6_DNS_MARKER = "# nx302j-ipv6-dns:"
+IPV6_DNS_FUNCTION_ANCHOR = """modemmanager_connected_method_dhcp_ipv6() {
+\tlocal interface="$1"
+\tlocal wwan="$2"
+\tlocal metric="$3"
+
+\tproto_init_update "${wwan}" 1
+\tproto_set_keep 1
+\tproto_send_update "${interface}"
+"""
+IPV6_DNS_FUNCTION_PATCH = """modemmanager_connected_method_dhcp_ipv6() {
+\tlocal interface="$1"
+\tlocal wwan="$2"
+\tlocal metric="$3"
+\tlocal dns1="$4"
+\tlocal dns2="$5"
+
+\tproto_init_update "${wwan}" 1
+\tproto_set_keep 1
+\t# nx302j-ipv6-dns: DHCPv6 learns the prefix, while the carrier exposes
+\t# IPv6 DNS only through ModemManager's bearer configuration.
+\t[ -n "${dns1}" ] && proto_add_dns_server "${dns1}"
+\t[ -n "${dns2}" ] && proto_add_dns_server "${dns2}"
+\tproto_send_update "${interface}"
+"""
+IPV6_DNS_CALL_ANCHOR = """\t\t"dhcp")
+\t\t\tmodemmanager_connected_method_dhcp_ipv6 "${interface}" "${beareriface}" "${metric}"
+\t\t\t;;"""
+IPV6_DNS_CALL_PATCH = """\t\t"dhcp")
+\t\t\tdns1=$(modemmanager_get_field "${bearerstatus}" "bearer.ipv6-config.dns.value\\[1\\]")
+\t\t\tdns2=$(modemmanager_get_field "${bearerstatus}" "bearer.ipv6-config.dns.value\\[2\\]")
+\t\t\tmodemmanager_connected_method_dhcp_ipv6 "${interface}" "${beareriface}" "${metric}" "${dns1}" "${dns2}"
+\t\t\t;;"""
+
+
+def patch_modemmanager_ipv6_dns(text):
+    """Carry ModemManager's bearer IPv6 DNS into the netifd WAN state."""
+    crlf = "\r\n" in text
+    normalized = text.replace("\r\n", "\n")
+    if IPV6_DNS_MARKER in normalized:
+        if (IPV6_DNS_FUNCTION_PATCH not in normalized
+                or IPV6_DNS_CALL_PATCH not in normalized):
+            raise ValueError("incomplete NX302J IPv6 DNS patch")
+        return text
+    if (normalized.count(IPV6_DNS_FUNCTION_ANCHOR) != 1
+            or normalized.count(IPV6_DNS_CALL_ANCHOR) != 1):
+        raise ValueError("unknown upstream modemmanager.sh for IPv6 DNS patch")
+    updated = normalized.replace(
+        IPV6_DNS_FUNCTION_ANCHOR, IPV6_DNS_FUNCTION_PATCH, 1
+    ).replace(IPV6_DNS_CALL_ANCHOR, IPV6_DNS_CALL_PATCH, 1)
+    return updated.replace("\n", "\r\n") if crlf else updated
+
 
 def _legacy_owner_service(name):
     lowered = name.lower()
@@ -689,6 +741,19 @@ def _root_assets(root, rc_entries, candidate, blockers):
             text = _read_text(root, relative) or ""
             if "proto_modemmanager_init_config" not in text:
                 blockers.append("invalid-upstream: " + relative)
+            else:
+                try:
+                    updated = patch_modemmanager_ipv6_dns(text)
+                except ValueError as exc:
+                    blockers.append("invalid-upstream: " + relative + " (" + str(exc) + ")")
+                else:
+                    if updated != text:
+                        writes.append({
+                            "path": relative,
+                            "kind": "write",
+                            "mode": 0o755,
+                            "source": "modemmanager-ipv6-dns",
+                        })
 
     plugin = next((relative for relative in PLUGIN_PATHS
                    if _safe_path(root, relative).is_file()
@@ -922,6 +987,9 @@ def _apply_actions(root, actions):
             if action["source"].startswith("openwrt/overlay/"):
                 relative = action["source"][len("openwrt/overlay/"):]
                 data = _normalized((OVERLAY / relative).read_bytes())
+            elif action["source"] == "modemmanager-ipv6-dns":
+                text = path.read_text(encoding="utf-8")
+                data = patch_modemmanager_ipv6_dns(text).encode("utf-8")
             else:
                 text = path.read_text(encoding="utf-8")
                 data = update_network(text)[0].encode("utf-8")

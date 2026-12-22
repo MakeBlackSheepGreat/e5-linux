@@ -327,7 +327,7 @@ apk add dnsmasq-full iwinfo iw-full ip-full bash mount-utils luci-proto-modemman
 apk add pulseaudio-daemon-avahi pulseaudio-tools >/dev/null
 # Reuse the tested Debian hostless FE_ST_VOICE backend for cellular audio.
 apk add --allow-untrusted /in/lpac/lpac-2.3.0-r1001.apk >/dev/null
-apk add python3 python3-openssl glib2 libjson-c5 alsa-lib rpcd-mod-ucode ucode-mod-rtnl ucode-mod-nl80211 >/dev/null
+apk add python3 python3-openssl glib2 libjson-c5 alsa-lib rpcd-mod-ucode ucode-mod-rtnl ucode-mod-nl80211 ucode-mod-socket >/dev/null
 if [ "$CONTAINERS" = 1 ]; then
     # Do not run dockerd post-install scripts inside the build container.
     apk add --no-scripts docker dockerd iptables-nft ip6tables-nft resize2fs >/dev/null
