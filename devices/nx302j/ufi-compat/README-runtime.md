@@ -289,11 +289,12 @@ UFI-TOOLS 三头鉴权。`/api/getOnlyRndisSwitch` 将
 `ufi.fields.usb_network_protocal == "1"` 投影为 `{"result":"true"}`，其余合法
 网络模式投影为 `{"result":"false"}`。该响应结构仍需真实 APK 抓包确认。
 
-NX302J 的 `ui_compat.py` 补丁只回答已由 `nx_ufi` 和 NX302J 设备聚合器映射的热点、
-电池、电流、电压与 USB 网络字段。其余旧浏览器字段直接返回空字符串，避免在
-`/api/ui/fields` 内触发尚未适配的完整 `UiFields.snapshot()` 硬件探测并阻塞 UFI Web
-页面。尚未返回数据的网络、信号和流量字段仍需后续映射，真实 UFI Panel APK 会话与
-写操作合同也仍需抓包验收。
+NX302J 的 `ui_compat.py` 补丁不再调用完整 `UiFields.snapshot()`。热点字段由
+`nx_ufi.hotspot_fields()` 提供，电池、电流、电压与 USB 网络字段由
+`nx_ufi.device_fields()` 提供，网络、信号、流量和电源展示字段由
+`nx_ufi.web_fields()` 从上游 `mu300dash status` 只读映射并短时缓存。读取失败时
+对应字段返回空字符串，避免单个字段阻塞整个 `/api/ui/fields` 请求。真实 UFI Panel
+APK 会话与写操作合同仍需抓包验收。
 
 只读路由模块只注册 GET 路径，不包含 shell、安装、位置、热点写入、USB 写入或
 启动写入入口。`/api/ui/action` 的 `SET_USB_NETWORK_PROTOCAL` 单点映射到现有

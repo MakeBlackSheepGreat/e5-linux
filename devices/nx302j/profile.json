@@ -78,7 +78,7 @@
   "notes": [
     "2026-12-22 真机基线为 3e95f2e 根与启动镜像，并叠加 DPHY PLL 三次重试和已完成 ESD 恢复后的门禁放行增量。boot_a 前 48 MiB 为 ba9166a0...，默认启动保持 OpenWrt，Android B 保留。",
     "普通重启与四轮 Android B 单次启动自动返回已实测。第一轮复现 DPU/TE/DPHY 初始化异常，DPHY 重试阻止 hard lockup 和异常复位，系统稳定通过 180 秒门禁。随后三轮无显示故障，屏幕恢复 25.4 至 27.4 秒完成。",
-    "UFI-TOOLS 已切换到 e5-linux rootfs Python 端口并叠加 NX ufi-compat，/api/ui/fields 返回 Xiaoniu-OpenWrt 热点、电量、充电状态、电流电压和 USB NCM 字段，强令牌生效且 is_weak_token=false。真实 APK 写操作和部分旧 Web 字段仍未验收。",
+    "UFI-TOOLS 已切换到 e5-linux rootfs Python 端口并叠加 NX ufi-compat，/api/ui/fields 返回 Xiaoniu-OpenWrt 热点、电量、充电状态、电流电压、USB NCM、5G 运营商、RSRP、小区参数和流量速率，强令牌生效且 is_weak_token=false。真实 APK 写合同与旧 ucode 路径清理仍未验收。",
     "ModemManager、蜂窝 5G NR IPv4/IPv6 与 DNS、e5-charge 70/80 限充、标准 UCI 热点、LuCI 27 条路由、蓝牙 HCI 与 Panfrost 已实测。稳定帧率、六轮冷启动、正式发行与签名 OTA 仍未验收。"
   ],
   "notes_7_2_8": [

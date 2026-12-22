@@ -50,7 +50,10 @@ DEVICE_ROUTES = "usr/lib/ufi-tools/ufitools/api/nx_ufi_device_routes.py"
 PROFILE = "etc/e5/device-profile"
 
 UPSTREAM_UI_SHA256 = "5dcd4f92c77111e7155fc87dbd7657ec3fcc61dafb963ec96876d2769a0c77d5"
-PATCHED_UI_SHA256 = "7db098e1a5aa79f55550b8410cbea4433d4e0065cb224956891498328c188ce2"
+PATCHED_UI_SHA256 = "7d9d2c9a4a2adf3daf2cf86f3b0fe2f98cad5c16e9fe6b77a5532480893a9838"
+PREVIOUS_EMPTY_FALLBACK_UI_SHA256 = (
+    "7db098e1a5aa79f55550b8410cbea4433d4e0065cb224956891498328c188ce2"
+)
 PREVIOUS_FULL_SNAPSHOT_UI_SHA256 = (
     "9c7aa6267b4658a46f078c280b7c4702f764a6eed5700607cec0c479d5643455"
 )
@@ -77,7 +80,7 @@ REQUIRED_UPSTREAM_SHA256 = {
 }
 TEMPLATE_SHA256 = {
     "nx-ufi-bridge.uc": "f44f513cd3eeef0d172a47745450354fab545d62a764813630827ced8acf7f4e",
-    "nx_ufi.py": "ac77a6385f61c9aabc192967a9f024b6d40881230fa731cf9484334d46c51c95",
+    "nx_ufi.py": "7457d877566648479a6ad1280d93d3f2596081e6d426ca871a2960902d6e865b",
     "nx_ufi_device_routes.py": "7ac0d561c27dbb50ed62d7da2aed9af393cb9f020e351b6cf6f42b02ba61111b",
     "ufi-device.uc": "e9ba7bb2011b91599e8a8006b01fa62e59c4b1d9bd65ea26d1f51d26414374e2",
     "nx_ufi_device.py": "cdb2e0659b6440545eb4031b629267fbe6b200bd5ee91054b99cfcb5591dfe69",
@@ -127,7 +130,10 @@ FIELDS_PATCH = """        payload: Dict[str, Any] = {}
 """
 
 FIELDS_FALLBACK_ANCHOR = '                payload[name] = fields.get_many([name])[name]\n'
-FIELDS_FALLBACK_PATCH = '                payload[name] = ""\n'
+FIELDS_EMPTY_FALLBACK = '                payload[name] = ""\n'
+FIELDS_FALLBACK_PATCH = (
+    '                payload[name] = _nx_ufi.web_fields([name]).get(name, "")\n'
+)
 
 ACTION_ANCHOR = """        try:
             result = _dispatch(app, control, action, form)
@@ -343,6 +349,13 @@ def patch_ui_compat(raw: bytes) -> bytes:
                 if digest == PREVIOUS_FULL_SNAPSHOT_UI_SHA256:
                     text = _replace_once(
                         text, FIELDS_FALLBACK_ANCHOR, FIELDS_FALLBACK_PATCH,
+                        "ui_compat.py fields fallback",
+                    )
+                    if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:
+                        raise ValueError("migrated ui_compat.py hash mismatch")
+                elif digest == PREVIOUS_EMPTY_FALLBACK_UI_SHA256:
+                    text = _replace_once(
+                        text, FIELDS_EMPTY_FALLBACK, FIELDS_FALLBACK_PATCH,
                         "ui_compat.py fields fallback",
                     )
                     if _sha256(text.encode("utf-8")) != PATCHED_UI_SHA256:

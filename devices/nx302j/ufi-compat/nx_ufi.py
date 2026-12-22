@@ -13,6 +13,8 @@ import base64
 import binascii
 import json
 import subprocess
+import threading
+import time
 from typing import Any, Dict, Iterable, List, Optional
 
 
@@ -24,6 +26,9 @@ TIMEOUT_SECONDS = 75.0
 USB_TIMEOUT_SECONDS = 12.0
 MAX_REQUEST_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
+STATUS_TIMEOUT_SECONDS = 4.0
+STATUS_MAX_BYTES = 512 * 1024
+STATUS_CACHE_TTL = 0.75
 
 HOTSPOT_QUERIES = frozenset(("queryWiFiModuleSwitch", "queryAccessPointInfo"))
 HOTSPOT_ACTIONS = frozenset(("switchWiFiModule", "switchWiFiChip", "setAccessPointInfo"))
@@ -62,6 +67,15 @@ USB_NETWORK_MODES = {
     "1": "rndis",
     "2": "ecm",
     "auto": "ncm",
+}
+_STATUS_LOCK = threading.Lock()
+_STATUS_LAST: Optional[tuple[float, int, int]] = None
+_STATUS_CACHE: Dict[str, Any] = {
+    "at": 0.0,
+    "data": None,
+    "rx": 0,
+    "tx": 0,
+    "fields": {},
 }
 
 
@@ -292,6 +306,222 @@ def device_fields(names: Iterable[str]) -> Dict[str, Any]:
             value = fields.get(name)
             result[name] = value if value is not None else ""
     return result
+
+
+def _status_value(mapping: Any, key: str, default: Any = "") -> Any:
+    if not isinstance(mapping, dict):
+        return default
+    value = mapping.get(key)
+    return default if value is None else value
+
+
+def _status_text(value: Any) -> str:
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    return str(value)
+
+
+def _build_web_fields(data: Dict[str, Any], rx_rate: int, tx_rate: int) -> Dict[str, str]:
+    info = data.get("info") if isinstance(data.get("info"), dict) else {}
+    cell = data.get("cell") if isinstance(data.get("cell"), dict) else {}
+    power = info.get("power") if isinstance(info.get("power"), dict) else {}
+    wan = info.get("wan") if isinstance(info.get("wan"), dict) else {}
+    lan = info.get("lan") if isinstance(info.get("lan"), dict) else {}
+    wifi = info.get("wifi") if isinstance(info.get("wifi"), dict) else {}
+    traffic = info.get("traffic") if isinstance(info.get("traffic"), dict) else {}
+    modem = info.get("modem") if isinstance(info.get("modem"), dict) else {}
+    operator = cell.get("operator") if isinstance(cell.get("operator"), dict) else {}
+    reg = cell.get("reg") if isinstance(cell.get("reg"), dict) else {}
+    reg5g = cell.get("reg5g") if isinstance(cell.get("reg5g"), dict) else {}
+    sig = cell.get("sig") if isinstance(cell.get("sig"), dict) else {}
+    nr = cell.get("nr") if isinstance(cell.get("nr"), dict) else {}
+    lte = cell.get("lte") if isinstance(cell.get("lte"), dict) else {}
+    month = traffic.get("month") if isinstance(traffic.get("month"), dict) else {}
+    act = reg5g.get("act")
+    if act is None:
+        act = reg.get("act")
+    try:
+        act = int(act)
+    except (TypeError, ValueError):
+        act = None
+    network_type = {
+        0: "2G", 1: "2G", 2: "3G", 3: "3G", 4: "3G", 5: "3G",
+        6: "3G", 7: "4G", 8: "4G", 9: "4G", 10: "5G", 11: "5G",
+        13: "4G",
+    }.get(act, "")
+    rsrp = nr.get("rsrp") if "rsrp" in nr else sig.get("rsrp")
+    try:
+        rsrp_number = float(rsrp)
+    except (TypeError, ValueError):
+        rsrp_number = None
+    if rsrp_number is None:
+        signalbar = ""
+    elif rsrp_number >= -85:
+        signalbar = "5"
+    elif rsrp_number >= -95:
+        signalbar = "4"
+    elif rsrp_number >= -105:
+        signalbar = "3"
+    elif rsrp_number >= -115:
+        signalbar = "2"
+    else:
+        signalbar = "1"
+    capacity = _status_text(_status_value(power, "capacity"))
+    status = _status_text(_status_value(power, "status"))
+    uptime = _status_text(_status_value(info, "uptime", "0"))
+    imeis = modem.get("imeis") if isinstance(modem.get("imeis"), list) else []
+    imei = ""
+    for item in imeis:
+        if item not in (None, ""):
+            imei = str(item)
+            break
+    fields = {
+        "loginfo": "ok",
+        "Language": "zh",
+        "cr_version": _status_text(_status_value(info, "fw")) or _status_text(_status_value(info, "model")),
+        "battery": capacity,
+        "battery_value": capacity,
+        "battery_vol_percent": capacity,
+        "battery_charging": "1" if status.lower() in ("charging", "full") else "0",
+        "battery_status": status,
+        "imei": imei,
+        "sim_slot": "0",
+        "dual_sim_support": "0",
+        "network_provider": _status_text(_status_value(operator, "name")),
+        "network_type": network_type,
+        "network_information": _status_text(_status_value(operator, "name")) or "E5-LINUX",
+        "network_signalbar": signalbar,
+        "network_rssi": _status_text(rsrp),
+        "rssi": _status_text(rsrp),
+        "Z5g_rsrp": _status_text(_status_value(nr, "rsrp")),
+        "nr_rsrq": _status_text(_status_value(nr, "rsrq")),
+        "Nr_snr": _status_text(_status_value(nr, "sinr")),
+        "Nr_bands": _status_text(_status_value(nr, "band")),
+        "Nr_fcn": _status_text(_status_value(nr, "arfcn")),
+        "Nr_pci": _status_text(_status_value(nr, "pci")),
+        "Nr_cell_id": _status_text(_status_value(nr, "cid")),
+        "Nr_bands_widths": _status_text(_status_value(nr, "bw_mhz")),
+        "lte_rsrp": _status_text(_status_value(lte, "rsrp")),
+        "lte_rsrq": _status_text(_status_value(lte, "rsrq")),
+        "Lte_snr": _status_text(_status_value(lte, "sinr")),
+        "Lte_bands": _status_text(_status_value(lte, "band")),
+        "Lte_fcn": _status_text(_status_value(lte, "arfcn")),
+        "Lte_pci": _status_text(_status_value(lte, "pci")),
+        "Lte_cell_id": _status_text(_status_value(lte, "cid")),
+        "Lte_bands_widths": _status_text(_status_value(lte, "bw_mhz")),
+        "Lte_ca_status": "",
+        "ppp_status": "ppp_connected" if _status_value(wan, "up", 0) in (1, True, "1") else "ppp_disconnected",
+        "ipv4_wan_ipaddr": _status_text(_status_value(wan, "ip4")),
+        "ipv6_wan_ipaddr": _status_text(_status_value(wan, "ip6")),
+        "lan_ipaddr": _status_text(_status_value(lan, "ip")),
+        "lan_netmask": "255.255.255.0",
+        "dhcpEnabled": "1",
+        "realtime_rx_thrpt": str(rx_rate),
+        "realtime_tx_thrpt": str(tx_rate),
+        "realtime_time": uptime,
+        "monthly_rx_bytes": _status_text(_status_value(month, "rx", "0")),
+        "monthly_tx_bytes": _status_text(_status_value(month, "tx", "0")),
+        "monthly_bytes": _status_text(_status_value(traffic, "month_used", "0")),
+        "daily_bytes": _status_text(_status_value(traffic, "today_used", "0")),
+        "monthly_time": uptime,
+        "wifi_access_sta_num": _status_text(_status_value(wifi, "clients_n", "0")),
+        "usb_port_switch": "1" if _status_value(power, "usb", 0) in (1, True, "1") else "0",
+        "net_select": "5G/4G/3G",
+        "is_support_nfc_functions": "0",
+        "web_wifi_nfc_switch": "0",
+        "sms_received_flag": "0",
+        "sms_unread_num": "0",
+        "sms_sim_unread_num": "0",
+        "samba_switch": "0",
+        "indicator_light_switch": "1",
+    }
+    return {key: _status_text(value) for key, value in fields.items()}
+
+
+def _status_snapshot() -> Optional[Dict[str, Any]]:
+    global _STATUS_LAST
+    now = time.monotonic()
+    with _STATUS_LOCK:
+        if (isinstance(_STATUS_CACHE.get("data"), dict)
+                and now - float(_STATUS_CACHE.get("at", 0.0)) < STATUS_CACHE_TTL):
+            return _STATUS_CACHE
+        try:
+            result = subprocess.run(
+                ["/bin/ubus", "-t", "3", "call", "mu300dash", "status"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=STATUS_TIMEOUT_SECONDS,
+                check=False,
+                shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode != 0 or len(result.stdout) > STATUS_MAX_BYTES:
+            return None
+        try:
+            data = json.loads(bytes(result.stdout).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        info = data.get("info") if isinstance(data.get("info"), dict) else {}
+        net = info.get("net") if isinstance(info.get("net"), dict) else {}
+        wan = info.get("wan") if isinstance(info.get("wan"), dict) else {}
+        device = wan.get("device")
+        counters = net.get(device) if isinstance(device, str) else None
+        if not isinstance(counters, dict):
+            counters = net.get("sipa_eth0") if isinstance(net.get("sipa_eth0"), dict) else None
+        rx = tx = 0
+        if isinstance(counters, dict):
+            try:
+                rx = int(counters.get("rx") or 0)
+                tx = int(counters.get("tx") or 0)
+            except (TypeError, ValueError):
+                rx = tx = 0
+        rate_rx = rate_tx = 0
+        if _STATUS_LAST is not None and rx >= _STATUS_LAST[1] and tx >= _STATUS_LAST[2]:
+            elapsed = now - _STATUS_LAST[0]
+            if 0.05 <= elapsed <= 10.0:
+                rate_rx = int((rx - _STATUS_LAST[1]) / elapsed)
+                rate_tx = int((tx - _STATUS_LAST[2]) / elapsed)
+        _STATUS_LAST = (now, rx, tx)
+        _STATUS_CACHE.update({
+            "at": now,
+            "data": data,
+            "rx": rate_rx,
+            "tx": rate_tx,
+            "fields": _build_web_fields(data, rate_rx, rate_tx),
+        })
+        return _STATUS_CACHE
+
+
+def web_fields(names: Iterable[str]) -> Dict[str, Any]:
+    """Return read-only UFI Web fields from the upstream mu300dash status."""
+    requested = []
+    for name in names:
+        if isinstance(name, str) and name and name not in requested:
+            requested.append(name)
+    if not requested:
+        return {}
+    def result_value(name: str, value: Any) -> Any:
+        if name in ("realtime_rx_thrpt", "realtime_tx_thrpt"):
+            try:
+                return max(0, int(value))
+            except (TypeError, ValueError):
+                return 0
+        return _status_text(value)
+
+    snapshot = _status_snapshot()
+    if snapshot is None:
+        return {name: result_value(name, "") for name in requested}
+    fields = snapshot.get("fields")
+    if not isinstance(fields, dict):
+        return {name: result_value(name, "") for name in requested}
+    return {
+        name: result_value(name, fields.get(name))
+        for name in requested
+    }
 
 
 def _usb_state() -> Dict[str, Any]:

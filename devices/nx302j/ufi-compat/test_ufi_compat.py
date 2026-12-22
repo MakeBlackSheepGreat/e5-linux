@@ -442,6 +442,171 @@ class AdapterTests(unittest.TestCase):
                 nx_ufi.hotspot_action(request)
 
 
+class WebFieldsTests(unittest.TestCase):
+    def setUp(self):
+        self.saved_cache = copy.deepcopy(nx_ufi._STATUS_CACHE)
+        self.saved_last = nx_ufi._STATUS_LAST
+        nx_ufi._STATUS_CACHE.update({
+            "at": 0.0, "data": None, "rx": 0, "tx": 0, "fields": {},
+        })
+        nx_ufi._STATUS_LAST = None
+
+    def tearDown(self):
+        nx_ufi._STATUS_CACHE.clear()
+        nx_ufi._STATUS_CACHE.update(self.saved_cache)
+        nx_ufi._STATUS_LAST = self.saved_last
+
+    @staticmethod
+    def status_fixture(rx=2000, tx=4000):
+        return {
+            "info": {
+                "uptime": 1234,
+                "model": "努比亚小牛 NX302J",
+                "fw": "nx302j-test",
+                "power": {
+                    "capacity": 88,
+                    "status": "Charging",
+                    "ua": -120000,
+                    "volt": 4.1,
+                    "usb": 1,
+                },
+                "net": {
+                    "sipa_eth0": {"rx": rx, "tx": tx, "up": 1},
+                },
+                "wan": {
+                    "up": 1,
+                    "device": "sipa_eth0",
+                    "ip4": "10.0.0.1",
+                    "ip6": "2001:db8::1",
+                },
+                "lan": {"ip": "192.168.77.1"},
+                "wifi": {"clients_n": 2},
+                "traffic": {
+                    "today": {"rx": 10, "tx": 20},
+                    "today_used": 30,
+                    "month": {"rx": 1000, "tx": 2000},
+                    "month_used": 3000,
+                },
+                "modem": {"imeis": [None, "123456789012345"]},
+            },
+            "cell": {
+                "operator": {"name": "中国移动"},
+                "reg5g": {"act": 11},
+                "sig": {"rsrp": -87.6},
+                "nr": {
+                    "band": 41,
+                    "arfcn": 504990,
+                    "pci": 11,
+                    "cid": "35196931",
+                    "rsrp": -87.6,
+                    "rsrq": -5.9,
+                    "sinr": 15.2,
+                    "bw_mhz": 100,
+                },
+                "lte": {},
+            },
+        }
+
+    def test_maps_mu300dash_status_and_caches_rates(self):
+        clock = [10.0]
+        calls = []
+
+        def fake_run(argv, **kwargs):
+            calls.append(tuple(argv))
+            if len(calls) == 1:
+                return completed(self.status_fixture(2000, 4000))
+            return completed(self.status_fixture(3000, 6000))
+
+        with mock.patch.object(
+            nx_ufi.subprocess, "run", side_effect=fake_run
+        ), mock.patch.object(
+            nx_ufi.time, "monotonic", side_effect=lambda: clock[0]
+        ):
+            first = nx_ufi.web_fields([
+                "network_provider", "network_type", "network_signalbar",
+                "Z5g_rsrp", "Nr_bands", "Nr_cell_id", "Nr_bands_widths",
+                "ppp_status", "ipv4_wan_ipaddr", "ipv6_wan_ipaddr",
+                "monthly_rx_bytes", "monthly_tx_bytes", "monthly_bytes",
+                "daily_bytes", "wifi_access_sta_num", "usb_port_switch",
+                "battery_value", "battery_charging", "imei",
+                "realtime_rx_thrpt", "realtime_tx_thrpt",
+            ])
+            self.assertEqual(first, {
+                "network_provider": "中国移动",
+                "network_type": "5G",
+                "network_signalbar": "4",
+                "Z5g_rsrp": "-87.6",
+                "Nr_bands": "41",
+                "Nr_cell_id": "35196931",
+                "Nr_bands_widths": "100",
+                "ppp_status": "ppp_connected",
+                "ipv4_wan_ipaddr": "10.0.0.1",
+                "ipv6_wan_ipaddr": "2001:db8::1",
+                "monthly_rx_bytes": "1000",
+                "monthly_tx_bytes": "2000",
+                "monthly_bytes": "3000",
+                "daily_bytes": "30",
+                "wifi_access_sta_num": "2",
+                "usb_port_switch": "1",
+                "battery_value": "88",
+                "battery_charging": "1",
+                "imei": "123456789012345",
+                "realtime_rx_thrpt": 0,
+                "realtime_tx_thrpt": 0,
+            })
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(
+                calls[0],
+                ("/bin/ubus", "-t", "3", "call", "mu300dash", "status"),
+            )
+
+            clock[0] = 10.5
+            cached = nx_ufi.web_fields(["realtime_rx_thrpt", "network_provider"])
+            self.assertEqual(cached, {
+                "realtime_rx_thrpt": 0,
+                "network_provider": "中国移动",
+            })
+            self.assertEqual(len(calls), 1)
+
+            clock[0] = 11.0
+            refreshed = nx_ufi.web_fields([
+                "realtime_rx_thrpt", "realtime_tx_thrpt",
+            ])
+            self.assertEqual(refreshed, {
+                "realtime_rx_thrpt": 1000,
+                "realtime_tx_thrpt": 2000,
+            })
+            self.assertEqual(len(calls), 2)
+
+    def test_status_failure_and_timeout_return_blank_fields(self):
+        for result in (
+            completed_raw(b"", returncode=1),
+            subprocess.TimeoutExpired(["ubus"], 4.0),
+        ):
+            with self.subTest(result=type(result).__name__):
+                nx_ufi._STATUS_CACHE.update({
+                    "at": 0.0, "data": None, "rx": 0, "tx": 0, "fields": {},
+                })
+                nx_ufi._STATUS_LAST = None
+                if isinstance(result, BaseException):
+                    patcher = mock.patch.object(
+                        nx_ufi.subprocess, "run", side_effect=result
+                    )
+                else:
+                    patcher = mock.patch.object(
+                        nx_ufi.subprocess, "run", return_value=result
+                    )
+                with patcher:
+                    self.assertEqual(
+                        nx_ufi.web_fields(["network_provider", "unknown_field"]),
+                        {"network_provider": "", "unknown_field": ""},
+                    )
+                    self.assertEqual(
+                        nx_ufi.web_fields(["realtime_rx_thrpt"]),
+                        {"realtime_rx_thrpt": 0},
+                    )
+
+
 class PatchTests(unittest.TestCase):
     def test_patch_routes_discovery_to_owner(self):
         upstream = (UFI / "api/ui_compat.py").read_bytes()
@@ -452,7 +617,7 @@ class PatchTests(unittest.TestCase):
         self.assertIn("_nx_ufi.HOTSPOT_ACTIONS", text)
         self.assertIn("nx_ufi_device_routes as _nx_ufi_device_routes", text)
         self.assertIn("_nx_ufi_device_routes.register(router)", text)
-        self.assertIn('payload[name] = ""', text)
+        self.assertIn('_nx_ufi.web_fields([name]).get(name, "")', text)
         self.assertNotIn("fields.get_many([name])[name]", text)
         self.assertEqual(stage.patch_ui_compat(patched), patched)
 
@@ -467,6 +632,20 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(
             stage._sha256(previous),
             stage.PREVIOUS_FULL_SNAPSHOT_UI_SHA256,
+        )
+        self.assertEqual(stage.patch_ui_compat(previous), patched)
+
+    def test_previous_empty_fallback_patch_migrates_to_web_fields(self):
+        upstream = (UFI / "api/ui_compat.py").read_bytes()
+        patched = stage.patch_ui_compat(upstream)
+        previous = patched.replace(
+            stage.FIELDS_FALLBACK_PATCH.encode(),
+            stage.FIELDS_EMPTY_FALLBACK.encode(),
+            1,
+        )
+        self.assertEqual(
+            stage._sha256(previous),
+            stage.PREVIOUS_EMPTY_FALLBACK_UI_SHA256,
         )
         self.assertEqual(stage.patch_ui_compat(previous), patched)
 
