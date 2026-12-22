@@ -191,6 +191,26 @@ class CalibrationValidation(unittest.TestCase):
         self.assertFalse(nv.keep_working_copy(path.name, path, True, True))
         self.assertFalse(nv.keep_working_copy(path.name, path, False, False))
 
+    def test_loop_for_waits_for_early_boot_loop_node(self):
+        device = Path(self.directory.name) / 'loop8'
+        device.write_bytes(b'')
+        attempts = []
+
+        def losetup(args, check):
+            attempts.append(args)
+            if len(attempts) == 1:
+                raise nv.subprocess.CalledProcessError(1, args)
+
+        with patch.object(nv.subprocess, 'run', side_effect=losetup), \
+                patch.object(nv, '_find_loop', side_effect=[None, None, device]), \
+                patch.object(nv.time, 'sleep'), \
+                patch.object(nv.os, 'chown'):
+            self.assertEqual(
+                nv.loop_for(Path(self.directory.name) / 'nr_fixnv1_a'),
+                device,
+            )
+        self.assertEqual(len(attempts), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

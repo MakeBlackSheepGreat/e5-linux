@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import time
 
 NAMES = ('nr_fixnv1_a', 'nr_fixnv2_a', 'nr_fixnv1_b', 'nr_fixnv2_b',
          'nr_runtimenv1', 'nr_runtimenv2', 'nr_deltanv_a', 'nr_deltanv_b', 'calinv')
@@ -127,17 +128,31 @@ def validate_nv(path):
         raise RuntimeError('NV checksum failed: ' + path.name)
 
 
+def _find_loop(target):
+    for backing in Path('/sys/class/block').glob('loop*/loop/backing_file'):
+        if backing.read_text().strip() == str(target):
+            return Path('/dev') / backing.parents[1].name
+    return None
+
+
 def loop_for(target):
-    def find():
-        for backing in Path('/sys/class/block').glob('loop*/loop/backing_file'):
-            if backing.read_text().strip() == str(target):
-                return Path('/dev') / backing.parents[1].name
-        return None
-    dev = find()
+    dev = _find_loop(target)
     if dev is None:
-        subprocess.run(['losetup', '-f', str(target)], check=True)
-        dev = find()
-    if dev is None:
+        for attempt in range(40):
+            try:
+                subprocess.run(['losetup', '-f', str(target)], check=True)
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 39:
+                    raise
+                time.sleep(0.05)
+        for attempt in range(40):
+            dev = _find_loop(target)
+            if dev is not None and dev.exists():
+                break
+            if attempt != 39:
+                time.sleep(0.05)
+    if dev is None or not dev.exists():
         raise RuntimeError('Cannot find NV loop device: ' + target.name)
     dev.chmod(0o660)
     os.chown(dev, 1000, 1000)
