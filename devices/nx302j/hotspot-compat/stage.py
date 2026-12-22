@@ -79,6 +79,8 @@ UPSTREAM_COMMON_API_SHA256 = {
         'e5-linux-e12e6b0 base api.uc',
     'b0e9b0170c42193d728015766bf266ba69ba06393ad5dbcd2ef58d1db67f5b4e':
         'devices/common/infoscreen/stage.py staged api.uc',
+    'a821e399dd7132437a3a986942a8b70873c5c5f84f74d274f9e9bf419bd6d77f':
+        'NX302J staged api.uc with screen power paths',
     '69d0ec1139f194ad811c76b4cee55d8596a9d52411c11420dad05c11a68381a3':
         'tools/nx-display/build_native_ui.py staged NX api.uc',
 }
