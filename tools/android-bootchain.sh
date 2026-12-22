@@ -82,14 +82,21 @@ case "$(getprop ro.boot.slot_suffix)" in
     _b) src=b; dst=a ;;
     *) fail 'Android slot unavailable; nothing written' ;;
 esac
-# These two actual stock firmwares boot the verified Linux image while
-# reporting green. Keep this exception scoped to the tested model/board.
+# Tested stock firmwares boot the verified Linux image under scoped board
+# checks. Keep every exception tied to its exact model and device.
 case "$(getprop ro.product.model)" in
     T512N) ;;
     'ZTE 7552N')
         [ "$(getprop ro.product.device)" = P720S20 ] || fail 'unknown Changxing60 board'
         PARTS="$PARTS dtbo vendor_boot" ;;
     'ZTE 7546N') [ "$(getprop ro.product.device)" = P720S11 ] || fail 'unknown 41S board' ;;
+    NX302J)
+        [ "$(getprop ro.product.device)" = NX302J ] || fail 'unknown NX302J board'
+        # NX302J stock Android B reports green under Magisk while the
+        # bootloader remains explicitly unlocked (flash.locked=0).
+        [ "$(getprop ro.boot.verifiedbootstate)" = orange ] ||
+        [ "$(getprop ro.boot.flash.locked)" = 0 ] ||
+            fail 'unlocked bootloader required' ;;
     CP23NV3)
         [ "$(getprop ro.product.device)" = CP23NV3 ] || fail 'unknown Y60 board'
         [ "$(getprop ro.boot.verifiedbootstate)" = orange ] || fail 'unlocked bootloader required'

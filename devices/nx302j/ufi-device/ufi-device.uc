@@ -30,8 +30,10 @@ const ALLOWED_UBUS = {
 const ROLE_POLICIES = ['auto', 'device', 'host'];
 const CURRENT_ROLES = ['host', 'device', 'none'];
 const ROLE_TARGETS = ['auto', 'device', 'host'];
-const CONTROL_LINUX = '5f61000042434142010200002f001e000000000000000000000000001c4994eb';
-const CONTROL_LINUX_CONSUMED = '5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a';
+const CONTROL_LINUX = '5f61000042434142010200002f009e00000000000000000000000000fea6e768';
+const CONTROL_LINUX_CONSUMED = '5f61000042434142010200001f009e000000000000000000000000001de3ff99';
+const CONTROL_LINUX_LEGACY = '5f61000042434142010200002f001e000000000000000000000000001c4994eb';
+const CONTROL_LINUX_LEGACY_CONSUMED = '5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a';
 const CONTROL_ANDROID = '5f62000042434142010200001e009f0000000000000000000000000039be0c19';
 const CONTROL_ANDROID_CONSUMED = '5f62000042434142010200001e008f000000000000000000000000005582be7f';
 const CONTROL_ANDROID_LEGACY = '5f62000042434142010200009e009f00000000000000000000000000cd53f145';
@@ -731,11 +733,13 @@ function bootContractProblem(raw) {
 		return 'boot helper control record invalid';
 
 	let warning = '';
-	if (raw.control_hex == CONTROL_LINUX) {
+	if (raw.control_hex == CONTROL_LINUX ||
+	    raw.control_hex == CONTROL_LINUX_LEGACY) {
 		if (raw.next_boot != 'openwrt' || raw.warning != 'none')
 			return 'boot helper control contract mismatch';
 	}
-	else if (raw.control_hex == CONTROL_LINUX_CONSUMED) {
+	else if (raw.control_hex == CONTROL_LINUX_CONSUMED ||
+	         raw.control_hex == CONTROL_LINUX_LEGACY_CONSUMED) {
 		if (raw.next_boot != 'android' || raw.warning != 'linux_trial_consumed')
 			return 'boot helper control contract mismatch';
 		warning = 'linux_trial_consumed';

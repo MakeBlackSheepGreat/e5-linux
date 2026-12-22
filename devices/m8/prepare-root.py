@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -19,6 +20,21 @@ def ensure_ttyd_config(root):
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text("config ttyd\n option interface '@lan'\n option command '/bin/login'\n")
         config.chmod(0o644)
+
+
+def ensure_usb_console(root):
+    """Match build-rootfs.sh by enabling the USB gadget serial console."""
+
+    path = Path(root) / 'etc/inittab'
+    if path.is_symlink() or not path.is_file():
+        return
+    text = path.read_text(encoding='utf-8')
+    if re.search(r'^ttyGS0:', text, re.M):
+        return
+    if text and not text.endswith('\n'):
+        text += '\n'
+    text += 'ttyGS0::askfirst:/usr/libexec/login.sh\n'
+    path.write_text(text, encoding='utf-8', newline='\n')
 
 
 def prepare(base, root, defaults, profile='m8'):
@@ -71,6 +87,7 @@ def prepare(base, root, defaults, profile='m8'):
     # apk add sees it as installed and will not recreate the missing conffile.
     # Match the package defaults, and preserve any explicit defaults supplied.
     ensure_ttyd_config(root)
+    ensure_usb_console(root)
     for p in (TOP / 'openwrt/overlay').rglob('*'):
         if p.is_file() and '__pycache__' not in p.parts:
             name = p.relative_to(TOP / 'openwrt/overlay').as_posix()

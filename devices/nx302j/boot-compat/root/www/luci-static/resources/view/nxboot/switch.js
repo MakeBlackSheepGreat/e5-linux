@@ -15,8 +15,10 @@ var callAct = rpc.declare({
 	nobatch: true
 });
 
-var LINUX_HEX = '5f61000042434142010200002f001e000000000000000000000000001c4994eb';
-var LINUX_CONSUMED_HEX = '5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a';
+var LINUX_HEX = '5f61000042434142010200002f009e00000000000000000000000000fea6e768';
+var LINUX_CONSUMED_HEX = '5f61000042434142010200001f009e000000000000000000000000001de3ff99';
+var LINUX_LEGACY_HEX = '5f61000042434142010200002f001e000000000000000000000000001c4994eb';
+var LINUX_LEGACY_CONSUMED_HEX = '5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a';
 var ANDROID_HEX = '5f62000042434142010200001e009f0000000000000000000000000039be0c19';
 var ANDROID_CONSUMED_HEX = '5f62000042434142010200001e008f000000000000000000000000005582be7f';
 var ANDROID_LEGACY_HEX = '5f62000042434142010200009e009f00000000000000000000000000cd53f145';
@@ -68,11 +70,13 @@ function statusProblem(data) {
 		return '默认意图与启动目标不一致';
 	if (data.next_boot !== 'openwrt' && data.next_boot !== 'android')
 		return '下次启动目标无效';
-	if (data.control_hex === LINUX_HEX) {
+	if (data.control_hex === LINUX_HEX ||
+	    data.control_hex === LINUX_LEGACY_HEX) {
 		if (data.next_boot !== 'openwrt' || data.warning !== 'none')
 			return '固定 Linux A 控制记录与启动状态不一致';
 	}
-	else if (data.control_hex === LINUX_CONSUMED_HEX) {
+	else if (data.control_hex === LINUX_CONSUMED_HEX ||
+	         data.control_hex === LINUX_LEGACY_CONSUMED_HEX) {
 		if (data.next_boot !== 'android' || data.warning !== 'linux_trial_consumed')
 			return 'Linux A 消耗记录与启动状态不一致';
 	}

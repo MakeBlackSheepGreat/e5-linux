@@ -196,7 +196,7 @@ def recovery_state(key: str) -> dict:
         state["default"] = "openwrt"
         state["default_intent"] = "linux"
         state["control_hex"] = (
-            "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
+            "5f61000042434142010200002f009e00000000000000000000000000fea6e768"
             if key == "system.default_boot"
             else "5f62000042434142010200001e009f0000000000000000000000000039be0c19"
         )

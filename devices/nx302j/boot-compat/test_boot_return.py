@@ -17,8 +17,10 @@ GUARD = HERE / "root/usr/libexec/nx-boot-compat/nx-trial-guard"
 SYNC = HERE / "root/usr/libexec/nx-boot-compat/nx-handoff-sync"
 ANDROID_RETURN = HERE / "android-return/nx-android-return.sh"
 
-LINUX_HEX = "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
-LINUX_CONSUMED_HEX = "5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a"
+LINUX_HEX = "5f61000042434142010200002f009e00000000000000000000000000fea6e768"
+LINUX_CONSUMED_HEX = "5f61000042434142010200001f009e000000000000000000000000001de3ff99"
+LINUX_LEGACY_HEX = "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
+LINUX_LEGACY_CONSUMED_HEX = "5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a"
 ANDROID_HEX = "5f62000042434142010200001e009f0000000000000000000000000039be0c19"
 BOOT_ID = "26b05348-7e51-49d7-9f9a-f196e75a1a30"
 FILL = bytes((index * 37 + 11) & 0xFF for index in range(4096))
@@ -420,6 +422,7 @@ class AndroidReturnTests(unittest.TestCase):
         for case, block in (
             ("unknown", "00" * 32),
             ("consumed_linux", LINUX_CONSUMED_HEX),
+            ("consumed_legacy_linux", LINUX_LEGACY_CONSUMED_HEX),
         ):
             with self.subTest(case=case), local_temp("nx-android-return-") as root:
                 _e5root, state, env = self.setup_root(root)
@@ -468,7 +471,7 @@ class StaticSafetyTests(unittest.TestCase):
             self.assertNotIn(forbidden, text)
         self.assertNotIn('of="$CONF"', text)
         self.assertNotIn('> "$CONF"', text)
-        self.assertIn("LINUX_HEX=5f61000042434142010200002f001e", text)
+        self.assertIn("LINUX_HEX=5f61000042434142010200002f009e", text)
         self.assertIn("ANDROID_LEGACY_HEX", text)
         self.assertIn("misc readback mismatch; original page restored", text)
         self.assertIn(

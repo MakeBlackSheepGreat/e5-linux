@@ -424,15 +424,15 @@ UNSAFE_UPSTREAM_DEFAULTS = {
 
 BOOT_COMPAT_FILES = {
     'usr/libexec/nx-boot-compat/nx-next-boot': (
-        'cb53eb10cfe3191fda5d5c486847a2797c2e9e22ee7d5ec2c189ba2a98107e67',
+        '709fc57cac2ccc66223ac7ad1293ccccca692d9271a10b554c0eae5adfa8a8a1',
         0o755,
     ),
     'usr/libexec/nx-boot-compat/nxboot.uc': (
-        '0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127',
+        '618b7127b92a44e46ea1e811802162c3689f563530c93452e3c0cd3ea7e6196d',
         0o644,
     ),
     'etc/init.d/e5-boot-ok': (
-        'f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f',
+        'baa57950d13f7b62063bc5556487a5d9e2eb4d9442218299601e6976f2ff2530',
         0o755,
     ),
     'usr/libexec/rpcd/nxboot': (
@@ -448,11 +448,11 @@ BOOT_COMPAT_FILES = {
         0o644,
     ),
     'www/luci-static/resources/view/nxboot/switch.js': (
-        '7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353',
+        'cce4222de2ac41c0aa6fc11c5e6a898a03d131fc279e3acc75431ca6787f9698',
         0o644,
     ),
     'usr/libexec/nx-boot-compat/nx-trial-guard': (
-        '219665c66834a7b394a69f4e83433a6d7862399fe24639a806134693de8e17ac',
+        'a7e2a5cb3fb8c17407164275eaf7d7ae76baedbc662ab09df03ba9f6a60fabef',
         0o755,
     ),
     'etc/init.d/nx-trial-guard': (
@@ -480,7 +480,7 @@ BOOT_COMPAT_FILES = {
         0o755,
     ),
     'usr/share/nx302j/android-return/nx-android-return.sh': (
-        '743d487fc384196712777b0622eea710e813ca9d8c7afa395247c79cabb42535',
+        '47e6f4dcef803293961ef207688d94ea7afb1cf3f42333270c7c1943521333dd',
         0o755,
     ),
 }

@@ -11,7 +11,8 @@ TOP = Path(__file__).resolve().parents[2]
 
 
 class Chain(unittest.TestCase):
-    def exercise(self, android, fault=False, bad_crc=False, y60=False):
+    def exercise(self, android, fault=False, bad_crc=False, y60=False,
+                 model=None, verified='orange', flash_locked=None):
         linux = 'b' if android == 'a' else 'a'
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); by = root/'by'; by.mkdir(); stubs = root/'bin'; stubs.mkdir()
@@ -33,8 +34,15 @@ class Chain(unittest.TestCase):
             text = text.replace('settle() { sync && blockdev --flushbufs "$1"; }','settle() { :; }')
             text = text.replace('\nsync || fail', '\n: || fail')
             script = root/'chain.sh'; script.write_text(text)
-            model = 'CP23NV3' if y60 else 'E5'
-            (stubs/'getprop').write_text('#!/bin/sh\ncase "$1" in ro.boot.slot_suffix) echo _'+android+';; ro.product.model|ro.product.device) echo '+model+';; ro.boot.verifiedbootstate) echo orange;; esac\n')
+            model = model or ('CP23NV3' if y60 else 'E5')
+            flash = '' if flash_locked is None else flash_locked
+            (stubs/'getprop').write_text(
+                '#!/bin/sh\ncase "$1" in '
+                'ro.boot.slot_suffix) echo _'+android+';; '
+                'ro.product.model|ro.product.device) echo '+model+';; '
+                'ro.boot.verifiedbootstate) echo '+verified+';; '
+                'ro.boot.flash.locked) echo "'+flash+'" ;; '
+                'esac\n')
             (stubs/'id').write_text('#!/bin/sh\necho 0\n')
             if fault:
                 (stubs/'dd').write_text('#!/bin/sh\ncase " $* " in *" of='+str(by/('trustos_'+linux))+' "*)\n'
@@ -77,6 +85,9 @@ class Chain(unittest.TestCase):
     def test_y60_sync_failure_restores_its_whole_cohort(self):
         for slot in ('a', 'b'):
             with self.subTest(slot=slot): self.exercise(slot, y60=True, fault=True)
+
+    def test_nx302j_green_with_flash_unlocked_is_accepted(self):
+        self.exercise('b', model='NX302J', verified='green', flash_locked='0')
 
 
 if __name__ == '__main__': unittest.main()

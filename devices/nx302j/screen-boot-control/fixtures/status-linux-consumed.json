@@ -15,7 +15,7 @@
   "default": "openwrt",
   "default_intent": "linux",
   "next_boot": "android",
-  "control_hex": "5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a",
+  "control_hex": "5f61000042434142010200001f009e000000000000000000000000001de3ff99",
   "warning": "linux_trial_consumed",
   "linux_slot": "a",
   "android_slot": "b",

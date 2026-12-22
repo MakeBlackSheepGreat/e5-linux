@@ -51,10 +51,10 @@ RETURN_AGENT_MODULE = "/data/adb/modules/nx302j_boot_return"
 RETURN_AGENT_STATE = "/data/adb/nx302j-boot-return"
 
 LINUX_TRIAL_HEX = (
-    "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
+    "5f61000042434142010200002f009e00000000000000000000000000fea6e768"
 )
 LINUX_CONSUMED_HEX = (
-    "5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a"
+    "5f61000042434142010200001f009e000000000000000000000000001de3ff99"
 )
 ANDROID_TEMPLATE_HEX = (
     "5f62000042434142010200001e009f0000000000000000000000000039be0c19"
@@ -81,11 +81,11 @@ EXPECTED_BOOT_A_PREFIX48_SHA256 = (
 EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     "/usr/libexec/nx-boot-compat/nx-next-boot": (
         "sha256",
-        "cb53eb10cfe3191fda5d5c486847a2797c2e9e22ee7d5ec2c189ba2a98107e67",
+        "709fc57cac2ccc66223ac7ad1293ccccca692d9271a10b554c0eae5adfa8a8a1",
     ),
     "/usr/libexec/nx-boot-compat/nxboot.uc": (
         "sha256",
-        "0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127",
+        "618b7127b92a44e46ea1e811802162c3689f563530c93452e3c0cd3ea7e6196d",
     ),
     "/usr/libexec/unisoc-boot-default": (
         "sha256",
@@ -101,7 +101,7 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     ),
     "/etc/init.d/e5-boot-ok": (
         "sha256",
-        "f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f",
+        "baa57950d13f7b62063bc5556487a5d9e2eb4d9442218299601e6976f2ff2530",
     ),
     "/usr/libexec/rpcd/nxboot": (
         "sha256",
@@ -117,11 +117,11 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     ),
     "/www/luci-static/resources/view/nxboot/switch.js": (
         "sha256",
-        "7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353",
+        "cce4222de2ac41c0aa6fc11c5e6a898a03d131fc279e3acc75431ca6787f9698",
     ),
     "/usr/libexec/nx-boot-compat/nx-trial-guard": (
         "sha256",
-        "219665c66834a7b394a69f4e83433a6d7862399fe24639a806134693de8e17ac",
+        "a7e2a5cb3fb8c17407164275eaf7d7ae76baedbc662ab09df03ba9f6a60fabef",
     ),
     "/etc/init.d/nx-trial-guard": (
         "sha256",
@@ -149,7 +149,7 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     ),
     "/usr/share/nx302j/android-return/nx-android-return.sh": (
         "sha256",
-        "743d487fc384196712777b0622eea710e813ca9d8c7afa395247c79cabb42535",
+        "47e6f4dcef803293961ef207688d94ea7afb1cf3f42333270c7c1943521333dd",
     ),
     "/etc/rc.d/S99e5-boot-ok": ("link", "../init.d/e5-boot-ok"),
     "/etc/rc.d/S20nx-trial-guard": ("link", "../init.d/nx-trial-guard"),
@@ -1438,7 +1438,7 @@ def evaluate_openwrt_ready(snapshot: dict[str, Any]) -> dict[str, Any]:
 
     page_hex = snapshot.get("control_hex")
     if page_hex != LINUX_TRIAL_HEX:
-        reasons.append("misc control page is not the reviewed Linux trial template 2f/1e")
+        reasons.append("misc control page is not the reviewed Linux trial template 2f/9e")
     if isinstance(status, dict) and status.get("control_hex") != page_hex:
         reasons.append("helper status control_hex differs from independent misc read")
     control = decode_control(page_hex)
@@ -1453,16 +1453,16 @@ def evaluate_openwrt_ready(snapshot: dict[str, Any]) -> dict[str, Any]:
             and control["suffix"] == "_a"
             and control["a"]["successful"] is False
             and control["a"]["tries"] == 2
-            and control["b"]["successful"] is False
+            and control["b"]["successful"] is True
             and control["b"]["tries"] == 1
             and control["a"]["priority"] > control["b"]["priority"]
         ):
             reasons.append("decoded Linux trial control invariants failed")
         if (
             control["a"]["raw_hex"] == "2f"
-            and control["b"]["raw_hex"] == "1e"
+            and control["b"]["raw_hex"] == "9e"
         ) is False:
-            reasons.append("Linux trial control bytes are not the fixed 2f/1e pair")
+            reasons.append("Linux trial control bytes are not the fixed 2f/9e pair")
 
     reviewed = reviewed_deployed_files(snapshot)
     if not reviewed["ok"]:

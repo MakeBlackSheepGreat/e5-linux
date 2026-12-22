@@ -36,14 +36,18 @@ SERVICE_FILE = HERE / "root/etc/init.d/e5-boot-ok"
 STAGE_PATH = HERE.parent / "stage.py"
 NODE = shutil.which("node")
 
-LINUX_HEX = "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
-LINUX_CONSUMED_HEX = "5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a"
+LINUX_HEX = "5f61000042434142010200002f009e00000000000000000000000000fea6e768"
+LINUX_CONSUMED_HEX = "5f61000042434142010200001f009e000000000000000000000000001de3ff99"
+LINUX_LEGACY_HEX = "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
+LINUX_LEGACY_CONSUMED_HEX = "5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a"
 ANDROID_HEX = "5f62000042434142010200001e009f0000000000000000000000000039be0c19"
 ANDROID_CONSUMED_HEX = "5f62000042434142010200001e008f000000000000000000000000005582be7f"
 ANDROID_LEGACY_HEX = "5f62000042434142010200009e009f00000000000000000000000000cd53f145"
 
 LINUX_BLOCK = bytes.fromhex(LINUX_HEX)
 LINUX_CONSUMED_BLOCK = bytes.fromhex(LINUX_CONSUMED_HEX)
+LINUX_LEGACY_BLOCK = bytes.fromhex(LINUX_LEGACY_HEX)
+LINUX_LEGACY_CONSUMED_BLOCK = bytes.fromhex(LINUX_LEGACY_CONSUMED_HEX)
 ANDROID_BLOCK = bytes.fromhex(ANDROID_HEX)
 ANDROID_CONSUMED_BLOCK = bytes.fromhex(ANDROID_CONSUMED_HEX)
 ANDROID_LEGACY_BLOCK = bytes.fromhex(ANDROID_LEGACY_HEX)
@@ -439,10 +443,10 @@ class RuntimeTransactionTests(unittest.TestCase):
     def test_fixed_templates_roles_crc_and_snapshot_hashes(self) -> None:
         expected = {
             LINUX_BLOCK: {
-                "sha256": "019c377fa800290f463051e2ff84355e5eb89bc98d015c8df23806574ca91146",
+                "sha256": "4c650f02ad8f03d9d1e0c66394e9c4cbfa446dbe149839e0df3de875e454cb57",
                 "suffix": b"_a\0\0",
                 "a": (15, 2, False),
-                "b": (14, 1, False),
+                "b": (14, 1, True),
             },
             ANDROID_BLOCK: {
                 "sha256": "cf29ebec91771bb24f6acc83f76535dced2eb3c6e80370b7083eee32525ba30e",
@@ -467,12 +471,15 @@ class RuntimeTransactionTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(block).hexdigest(), want["sha256"])
 
         self.assertEqual(decode_block(LINUX_BLOCK)["a_raw"], slot_byte(15, 2, False))
-        self.assertEqual(decode_block(LINUX_BLOCK)["b_raw"], slot_byte(14, 1, False))
+        self.assertEqual(decode_block(LINUX_BLOCK)["b_raw"], slot_byte(14, 1, True))
         self.assertEqual(decode_block(ANDROID_BLOCK)["a_raw"], slot_byte(14, 1, False))
         self.assertEqual(decode_block(ANDROID_BLOCK)["b_raw"], slot_byte(15, 1, True))
         self.assertEqual(LINUX_CONSUMED_BLOCK[12], slot_byte(15, 1, False))
+        self.assertEqual(LINUX_CONSUMED_BLOCK[14], slot_byte(14, 1, True))
         self.assertEqual(ANDROID_CONSUMED_BLOCK[14], slot_byte(15, 0, True))
         self.assertTrue(decode_block(LINUX_CONSUMED_BLOCK)["crc_ok"])
+        self.assertTrue(decode_block(LINUX_LEGACY_BLOCK)["crc_ok"])
+        self.assertTrue(decode_block(LINUX_LEGACY_CONSUMED_BLOCK)["crc_ok"])
         self.assertTrue(decode_block(ANDROID_CONSUMED_BLOCK)["crc_ok"])
         self.assertTrue(decode_block(ANDROID_LEGACY_BLOCK)["crc_ok"])
 
@@ -2182,6 +2189,9 @@ exec /usr/bin/dd "$@"
             LINUX_BLOCK: (LINUX_HEX, "openwrt", "none"),
             LINUX_CONSUMED_BLOCK: (
                 LINUX_CONSUMED_HEX, "android", "linux_trial_consumed"),
+            LINUX_LEGACY_BLOCK: (LINUX_LEGACY_HEX, "openwrt", "none"),
+            LINUX_LEGACY_CONSUMED_BLOCK: (
+                LINUX_LEGACY_CONSUMED_HEX, "android", "linux_trial_consumed"),
             **android_templates,
         }
         for intent in ("linux", "android"):
@@ -2241,6 +2251,8 @@ exec /usr/bin/dd "$@"
         for index, block in enumerate((
             LINUX_BLOCK,
             LINUX_CONSUMED_BLOCK,
+            LINUX_LEGACY_BLOCK,
+            LINUX_LEGACY_CONSUMED_BLOCK,
             ANDROID_BLOCK,
             ANDROID_CONSUMED_BLOCK,
             ANDROID_LEGACY_BLOCK,
@@ -2326,7 +2338,7 @@ exec /usr/bin/dd "$@"
                 decoded = decode_block(LINUX_BLOCK)
                 self.assertEqual(decoded["a"]["tries"], 2, index)
                 self.assertFalse(decoded["a"]["successful"])
-                self.assertFalse(decoded["b"]["successful"])
+                self.assertTrue(decoded["b"]["successful"])
 
 
 @unittest.skipIf(NODE is None or SHELL is None,
@@ -2988,8 +3000,9 @@ class PolicyAndStaticContractTests(unittest.TestCase):
         self.assertTrue(trial["ready"], trial["reasons"])
         self.assertEqual(trial["status"], "trial_ready")
         self.assertEqual(trial["slots"]["a"]["raw_hex"], "2f")
-        self.assertEqual(trial["slots"]["b"]["raw_hex"], "1e")
+        self.assertEqual(trial["slots"]["b"]["raw_hex"], "9e")
         self.assertFalse(trial["slots"]["a"]["successful"])
+        self.assertTrue(trial["slots"]["b"]["successful"])
 
         android = self.policy.preflight_android_template(ANDROID_BLOCK, board="nx302j")
         self.assertTrue(android["ready"], android["reasons"])

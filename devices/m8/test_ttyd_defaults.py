@@ -5,6 +5,9 @@ import tempfile
 import unittest
 
 ensure = runpy.run_path(str(Path(__file__).with_name('prepare-root.py')))['ensure_ttyd_config']
+ensure_usb_console = runpy.run_path(
+    str(Path(__file__).with_name('prepare-root.py'))
+)['ensure_usb_console']
 
 
 class TtydDefaultsTest(unittest.TestCase):
@@ -35,6 +38,30 @@ class TtydDefaultsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             ensure(directory)
             self.assertFalse((Path(directory) / 'etc/config/ttyd').exists())
+
+
+class UsbConsoleDefaultsTest(unittest.TestCase):
+    def test_missing_ttygs0_console_is_added(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inittab = root / 'etc/inittab'
+            inittab.parent.mkdir(parents=True)
+            inittab.write_text("::sysinit:/etc/init.d/rcS\n", encoding='utf-8')
+            ensure_usb_console(root)
+            self.assertIn(
+                'ttyGS0::askfirst:/usr/libexec/login.sh\n',
+                inittab.read_text(encoding='utf-8'),
+            )
+
+    def test_existing_ttygs0_configuration_is_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inittab = root / 'etc/inittab'
+            inittab.parent.mkdir(parents=True)
+            original = 'ttyGS0::askfirst:/custom/login\n'
+            inittab.write_text(original, encoding='utf-8')
+            ensure_usb_console(root)
+            self.assertEqual(inittab.read_text(encoding='utf-8'), original)
 
 
 if __name__ == '__main__':

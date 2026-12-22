@@ -339,7 +339,7 @@ def _form_body(values: dict[str, object]) -> bytes:
 
 
 DEVICE_LINUX_HEX = (
-    "5f61000042434142010200002f001e000000000000000000000000001c4994eb"
+    "5f61000042434142010200002f009e00000000000000000000000000fea6e768"
 )
 DEVICE_DF_OUTPUT = (
     "Filesystem 1024-blocks Used Available Capacity Mounted on\n"

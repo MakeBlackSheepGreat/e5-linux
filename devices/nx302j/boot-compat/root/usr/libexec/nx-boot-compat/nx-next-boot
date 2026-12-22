@@ -37,8 +37,10 @@ TX_COMMITTED=false
 PAGE_ROLLBACK_NEEDED=false
 ONCE_ROLLBACK_NEEDED=false
 
-LINUX_HEX=5f61000042434142010200002f001e000000000000000000000000001c4994eb
-LINUX_CONSUMED_HEX=5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a
+LINUX_HEX=5f61000042434142010200002f009e00000000000000000000000000fea6e768
+LINUX_CONSUMED_HEX=5f61000042434142010200001f009e000000000000000000000000001de3ff99
+LINUX_LEGACY_HEX=5f61000042434142010200002f001e000000000000000000000000001c4994eb
+LINUX_LEGACY_CONSUMED_HEX=5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a
 ANDROID_HEX=5f62000042434142010200001e009f0000000000000000000000000039be0c19
 ANDROID_CONSUMED_HEX=5f62000042434142010200001e008f000000000000000000000000005582be7f
 ANDROID_LEGACY_HEX=5f62000042434142010200009e009f00000000000000000000000000cd53f145
@@ -138,7 +140,7 @@ intent_read() {
 emit_template() {
     case "$1" in
         linux)
-            printf '%b' '\137\141\000\000\102\103\101\102\001\002\000\000\057\000\036\000\000\000\000\000\000\000\000\000\000\000\000\000\034\111\224\353'
+            printf '%b' '\137\141\000\000\102\103\101\102\001\002\000\000\057\000\236\000\000\000\000\000\000\000\000\000\000\000\000\000\376\246\347\150'
             ;;
         android)
             printf '%b' '\137\142\000\000\102\103\101\102\001\002\000\000\036\000\237\000\000\000\000\000\000\000\000\000\000\000\000\000\071\276\014\031'
@@ -206,7 +208,7 @@ validate_current_page() {
         return 1
     }
     case "$raw" in
-        "$LINUX_HEX"|"$LINUX_CONSUMED_HEX"|"$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX")
+        "$LINUX_HEX"|"$LINUX_CONSUMED_HEX"|"$LINUX_LEGACY_HEX"|"$LINUX_LEGACY_CONSUMED_HEX"|"$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX")
             return 0
             ;;
         *)
@@ -725,7 +727,7 @@ cmd_android_once() {
                 cleanup_work
                 return 1
                 ;;
-            "$LINUX_HEX"|"$LINUX_CONSUMED_HEX")
+            "$LINUX_HEX"|"$LINUX_CONSUMED_HEX"|"$LINUX_LEGACY_HEX"|"$LINUX_LEGACY_CONSUMED_HEX")
                 # A marker paired with a Linux control page is stale from an
                 # interrupted rollback or an earlier handoff. Clear it before
                 # starting a fresh one-shot request.
@@ -812,7 +814,7 @@ cmd_rearm() {
         marker_state=$(once_marker_state)
         cleanup_work
         case "$raw" in
-            "$LINUX_HEX"|"$LINUX_CONSUMED_HEX")
+            "$LINUX_HEX"|"$LINUX_CONSUMED_HEX"|"$LINUX_LEGACY_HEX"|"$LINUX_LEGACY_CONSUMED_HEX")
                 if [ "$marker_state" = invalid ]; then
                     remove_once_marker || {
                         say_err "android once cleanup failed; invalid marker; boot control unchanged"
@@ -919,10 +921,10 @@ cmd_status() {
     next=unknown
     warning=none
     case "$raw" in
-        "$LINUX_HEX")
+        "$LINUX_HEX"|"$LINUX_LEGACY_HEX")
             next=openwrt
             ;;
-        "$LINUX_CONSUMED_HEX")
+        "$LINUX_CONSUMED_HEX"|"$LINUX_LEGACY_CONSUMED_HEX")
             next=android
             warning=linux_trial_consumed
             ;;
@@ -996,9 +998,9 @@ cmd_next() {
     }
     cleanup_work
     case "$raw" in
-        "$LINUX_HEX") printf 'openwrt\n' ;;
+        "$LINUX_HEX"|"$LINUX_LEGACY_HEX") printf 'openwrt\n' ;;
         "$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX") printf 'android\n' ;;
-        "$LINUX_CONSUMED_HEX") printf 'android\n' ;;
+        "$LINUX_CONSUMED_HEX"|"$LINUX_LEGACY_CONSUMED_HEX") printf 'android\n' ;;
         *) printf 'unknown\n'; return 1 ;;
     esac
 }

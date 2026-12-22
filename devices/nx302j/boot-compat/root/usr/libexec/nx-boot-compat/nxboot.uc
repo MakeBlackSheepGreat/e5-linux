@@ -14,8 +14,10 @@ const ops = {
 	android_switch: 'android-switch',
 };
 
-const LINUX_HEX = '5f61000042434142010200002f001e000000000000000000000000001c4994eb';
-const LINUX_CONSUMED_HEX = '5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a';
+const LINUX_HEX = '5f61000042434142010200002f009e00000000000000000000000000fea6e768';
+const LINUX_CONSUMED_HEX = '5f61000042434142010200001f009e000000000000000000000000001de3ff99';
+const LINUX_LEGACY_HEX = '5f61000042434142010200002f001e000000000000000000000000001c4994eb';
+const LINUX_LEGACY_CONSUMED_HEX = '5f61000042434142010200001f001e00000000000000000000000000ff0c8c1a';
 const ANDROID_HEX = '5f62000042434142010200001e009f0000000000000000000000000039be0c19';
 const ANDROID_CONSUMED_HEX = '5f62000042434142010200001e008f000000000000000000000000005582be7f';
 const ANDROID_LEGACY_HEX = '5f62000042434142010200009e009f00000000000000000000000000cd53f145';
@@ -151,11 +153,13 @@ function status_contract_error(result) {
 		return 'boot helper status contract mismatch';
 	if (result.android_b_preserved !== true)
 		return 'boot helper Android fallback claim rejected';
-	if (result.control_hex === LINUX_HEX) {
+	if (result.control_hex === LINUX_HEX ||
+	    result.control_hex === LINUX_LEGACY_HEX) {
 		if (result.next_boot !== 'openwrt' || result.warning !== 'none')
 			return 'boot helper control contract mismatch';
 	}
-	else if (result.control_hex === LINUX_CONSUMED_HEX) {
+	else if (result.control_hex === LINUX_CONSUMED_HEX ||
+	         result.control_hex === LINUX_LEGACY_CONSUMED_HEX) {
 		if (result.next_boot !== 'android' || result.warning !== 'linux_trial_consumed')
 			return 'boot helper control contract mismatch';
 	}

@@ -131,6 +131,14 @@ class ScreenBootReadTests(unittest.TestCase):
             sbc.validate_status(status)
         self.assertEqual(raised.exception.code, "boot_control_contract_invalid")
 
+    def test_legacy_linux_control_hex_values_remain_accepted(self):
+        openwrt = fixture("status-openwrt.json")
+        openwrt["control_hex"] = sbc.LINUX_LEGACY_HEX
+        self.assertTrue(sbc.validate_status(openwrt)["ok"])
+        consumed = fixture("status-linux-consumed.json")
+        consumed["control_hex"] = sbc.LINUX_LEGACY_CONSUMED_HEX
+        self.assertTrue(sbc.validate_status(consumed)["ok"])
+
 
 class ScreenBootWriteTests(unittest.TestCase):
     def test_default_openwrt_uses_fixed_command_and_reads_back(self):

@@ -55,4 +55,14 @@ start_service() {
     procd_set_param stdout 1
     procd_set_param stderr 1
     procd_close_instance
+
+    # The initramfs first-boot marker protects only the initial transition to
+    # an internal partition. Once S99 runs in userspace, clear it as upstream
+    # e5-boot-ok does; the 180-second screen-health guard still owns fallback.
+    for marker in /etc/e5/sd-trial /etc/e5/part-trial; do
+        if [ -f "$marker" ]; then
+            rm -f "$marker" && sync
+            log_message "first boot reached userspace; cleared $marker"
+        fi
+    done
 }
