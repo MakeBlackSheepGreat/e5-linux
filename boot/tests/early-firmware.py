@@ -81,7 +81,7 @@ log() { echo "$*"; }
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(value.encode('utf-8'))
                 return path
-            def ext4_super(label=b'mu300root', magic=b'\x53\xef', size=4096):
+            def ext4_super(label=b'e5-openwrt', magic=b'\x53\xef', size=4096):
                 data = bytearray(size)
                 if size >= 1082:
                     data[1080:1082] = magic
@@ -104,6 +104,8 @@ log() { echo "$*"; }
                         superblock = ext4_super(magic=b'\x00\x00')
                     elif invalid_mu300root == 'wrong-label':
                         superblock = ext4_super(label=b'otherroot')
+                    elif invalid_mu300root == 'legacy-label':
+                        superblock = ext4_super(label=b'mu300root')
                     else:
                         superblock = ext4_super()
                     (root / 'dev' / node).write_bytes(superblock)
@@ -271,7 +273,7 @@ early_device_firmware
         self.assertNotIn('stage=device-firmware-source mu300root', trace)
 
     def test_wrong_mu300root_filesystem_is_not_mounted(self):
-        for invalid in ('short-read', 'bad-magic', 'wrong-label'):
+        for invalid in ('short-read', 'bad-magic', 'wrong-label', 'legacy-label'):
             with self.subTest(invalid=invalid):
                 value, trace, state = self.run_boot(
                     partitions=('mu300root',),

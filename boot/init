@@ -301,7 +301,8 @@ early_userdata_firmware() {
 
 # The upstream internal root is e5root. NX302J keeps its OpenWrt root on the
 # existing mu300root partition, so only allow that fallback on an NX302J kernel.
-# The filesystem label check rejects an unrelated partition reusing the GPT name.
+# Upstream images label the filesystem e5-openwrt; require that exact label so
+# an unrelated partition reusing the GPT name is rejected.
 e5_root_partition_names() {
     printf '%s\n' e5root
     case "$(uname -r 2>/dev/null)" in
@@ -309,8 +310,8 @@ e5_root_partition_names() {
     esac
 }
 
-e5_is_mu300root_fs() {
-    local super=/tmp/.e5-mu300root-super magic label
+e5_is_nx302j_root_fs() {
+    local super=/tmp/.e5-nx302j-root-super magic label
     rm -f "$super"
     dd if="$1" of="$super" bs=4096 count=1 2>/dev/null || {
         rm -f "$super"
@@ -323,7 +324,7 @@ e5_is_mu300root_fs() {
     magic=$(od -A n -t x1 -j 1080 -N 2 "$super" 2>/dev/null | tr -d ' \n')
     label=$(dd if="$super" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')
     rm -f "$super"
-    [ "$magic" = 53ef ] && [ "$label" = mu300root ]
+    [ "$magic" = 53ef ] && [ "$label" = e5-openwrt ]
 }
 
 early_device_firmware() {
@@ -352,7 +353,7 @@ early_device_firmware() {
             grep -qx "PARTNAME=$label" "$u" 2>/dev/null || continue
             node=${u%/uevent}; node=${node##*/}
             partdev=/dev/$node
-            if [ "$label" = mu300root ] && ! e5_is_mu300root_fs "$partdev"; then
+            if [ "$label" = mu300root ] && ! e5_is_nx302j_root_fs "$partdev"; then
                 continue
             fi
             if mount -t ext4 -o ro,noload "$partdev" /tmp/part-fw; then
@@ -765,7 +766,7 @@ part_root() {
             grep -qx "PARTNAME=$label" "$u" 2>/dev/null || continue
             node=${u%/uevent}; node=${node##*/}
             dev=/dev/$node
-            if [ "$label" = mu300root ] && ! e5_is_mu300root_fs "$dev"; then
+            if [ "$label" = mu300root ] && ! e5_is_nx302j_root_fs "$dev"; then
                 continue
             fi
             mount -t ext4 -o ro,noload,noatime "$dev" /sdtry 2>/dev/null || continue

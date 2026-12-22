@@ -60,7 +60,7 @@ fi
 '''
 
 
-def ext4_super(label=b'mu300root', magic=b'\x53\xef', size=4096):
+def ext4_super(label=b'e5-openwrt', magic=b'\x53\xef', size=4096):
     data = bytearray(size)
     if size >= 1082:
         data[1080:1082] = magic
@@ -231,11 +231,12 @@ if part_autoboot; then echo AUTO-PART; else echo NO-AUTO; fi
         self.assertIn('NOTFOUND', out)
         self.assertEqual(activity, '')
 
-    def test_mu300root_requires_matching_ext4_magic_and_label(self):
+    def test_nx302j_root_requires_upstream_ext4_magic_and_label(self):
         cases = {
             'short-read': ext4_super(size=2048),
             'bad-magic': ext4_super(magic=b'\x00\x00'),
             'wrong-label': ext4_super(label=b'otherroot'),
+            'legacy-label': ext4_super(label=b'mu300root'),
         }
         for name, superblock in cases.items():
             with self.subTest(name=name):
