@@ -42,8 +42,8 @@
     "battery_charging": true
   },
   "trial": {
-    "candidate": "nx302j-r20261222.103536-g406c9cc4-se988685e",
-    "boot_head48_sha256": "ba9166a0605253ae84d0342c8f058a386d453864bade493d60ee44442780d721",
+    "candidate": "nx302j-r20261222.112820-g27c41793-sac1c38d4",
+    "boot_head48_sha256": "82066931743c0eb8406758554622685b6cef82faa4df7cabfe451268f368bf3f",
     "root": "sda77:/",
     "android_control_restored": true,
     "timed_reboot_verified": true,
@@ -77,10 +77,10 @@
     "battery_charging": true
   },
   "notes": [
-    "2026-12-22 真机已通过官方安装器部署干净候选 406c9cc4，根文件系统卷标 e5-openwrt，boot_a 前 48 MiB 为 ba9166a0...，默认启动 OpenWrt，Android B 保留，Linux A 不标记成功。",
+    "2026-12-22 真机已通过官方安装器部署干净候选 27c41793，根文件系统卷标 e5-openwrt，boot_a 前 48 MiB 为 82066931...，默认启动 OpenWrt，Android B 保留，Linux A 不标记成功。",
     "上游 S95e5-infoscreen 已恢复为图形主入口，S99nx-screen-recovery 作为板级健康门禁钩子。冷启动、普通重启及一轮 Android B 单次启动自动返回均由 e5-infoscreen 服务完成，健康确认约 14.3 至 27.4 秒，无 IRQ 54、hard lockup 或显示故障。DPHY PLL 三次重试继续保留。",
-    "整机镜像已改用 e5-linux 自带 Python UFI-TOOLS 加 NX ufi-compat，旧 ucode 插件与 ufi-vroot 不再安装；强口令摘要通过构建环境注入，配置目录 0700、配置 0600，未认证 401，is_weak_token=false，/api/ui/fields 返回热点、电量、USB、5G 信号与流量字段。",
-    "ModemManager 5G NR、动态 wan_6 IPv6 地址和前缀、LAN SLAAC、IPv6 DNS、e5-charge 70/80 限充、标准 UCI 热点 Xiaoniu-OpenWrt 信道 149、短信、LuCI、蓝牙 HCI 与 Panfrost 均已回读。USB Host 外设、完整充电周期、蓝牙外设、GPU 帧率与触摸延迟量化、签名 OTA 和长期冷启动稳定性仍未验收。"
+    "整机镜像使用 e5-linux 自带 Python UFI-TOOLS 加 NX ufi-compat，旧 ucode 插件与 ufi-vroot 不再安装；强口令摘要通过构建环境注入，配置目录 0700、配置 0600，未认证 401，is_weak_token=false。状态刷新失败时保留上次有效字段，首次蜂窝小区快照到达前网络字段仍可能短暂为空。",
+    "ModemManager 5G NR、动态 wan_6 IPv6 地址和前缀、LAN SLAAC、IPv6 DNS、e5-charge 70/80 限充、标准 UCI 热点 Xiaoniu-OpenWrt 信道 149、短信、LuCI、蓝牙 HCI 与 Panfrost 均已回读。e5-at、蓝牙地址、网络启动和 NV 只读已改为 profile 策略 marker，并在 27c41793 真机回读。USB Host 外设、完整充电周期、蓝牙外设、签名 OTA 和长期冷启动稳定性仍未验收。"
   ],
   "notes_7_2_8": [
     "TD4160 在 DSI-1 输出 720×1612，触摸设备为 omnivision_tcm_touch。",
