@@ -14,7 +14,12 @@
 
 ## 安装
 
-当前共享安装器尚未包含此模块。离线候选集成后，可在 Android root shell 中把模块目录复制到 Magisk 模块路径后重启：
+正式 NX302J 安装包会把本目录打包为 `files/nx302j-boot-return.zip`。通过
+`OpenWrt-Installer.py --part` 或 `--reinstall-part` 安装时，安装器在 Android
+root 阶段调用 Magisk 的 `--install-module` 自动安装返回模块，后续 Android B
+启动会自动执行 `service.sh`。更新 Linux 根不会修改 Android 用户数据中的模块。
+
+调试时仍可在 Android root shell 中手工安装模块目录后重启：
 
 ```sh
 dest=/data/adb/modules/nx302j_boot_return

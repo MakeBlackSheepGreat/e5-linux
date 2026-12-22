@@ -129,7 +129,7 @@ EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     ),
     "/usr/libexec/nx-boot-compat/nx-handoff-sync": (
         "sha256",
-        "c94f286c44d2eab4ed66a0562b5c75bb7c17763bb0a707f0cd6f8eabc3731a05",
+        "19273ee625503b33b998a3043c086204395bab05bd2e08a9ecd1a23257e9e7bb",
     ),
     "/etc/init.d/nx-handoff-sync": (
         "sha256",

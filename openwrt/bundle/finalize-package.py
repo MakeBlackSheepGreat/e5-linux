@@ -41,12 +41,47 @@ def add_diff_studio(package):
     return runpy.run_path(str(HERE.parents[1] / 'tools/package-diff-studio.py'))['attach'](package)
 
 
+def add_nx302j_return_module(package, profile):
+    """Bundle the NX302J Android B auto-return Magisk module for the installer."""
+    target = Path(package) / 'files/nx302j-boot-return.zip'
+    if profile != 'nx302j':
+        target.unlink(missing_ok=True)
+        return None
+    source = HERE.parents[1] / 'devices/nx302j/boot-compat/android-return'
+    members = {
+        'module.prop': 0o644,
+        'customize.sh': 0o755,
+        'service.sh': 0o755,
+        'nx-android-return.sh': 0o755,
+    }
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for name, mode in members.items():
+            path = source / name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError('missing NX302J Android return module source: ' + name)
+            data = path.read_bytes().replace(b'\r\n', b'\n')
+            if not data or b'\x00' in data:
+                raise ValueError('invalid NX302J Android return module source: ' + name)
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o100000 | mode) << 16
+            archive.writestr(info, data)
+    with zipfile.ZipFile(target) as archive:
+        if sorted(archive.namelist()) != sorted(members):
+            raise ValueError('NX302J Android return module archive layout mismatch')
+        if archive.testzip() is not None:
+            raise ValueError('NX302J Android return module archive CRC failure')
+    return digest(target)
+
+
 def finalize(package, profile, bootctl):
     package, bootctl = Path(package), Path(bootctl)
     add_android_switcher(package)
     if os.environ.get('OPENWRT_GUI_OPTIONAL') != '1':
         add_diff_studio(package)
     files = package / 'files'
+    add_nx302j_return_module(package, profile)
     for name in ('OpenWrt-Installer.py', 'START-HERE.md', 'files/android-bootchain.sh',
                  'scripts/installer/boot-slots.py', 'scripts/installer/storage-api.py', 'scripts/installer/storage-lib.sh', 'scripts/installer/gpt-api.py', 'files/storage.sh',
                  'files/collect-device-files.sh', 'files/android-loop.sh', 'files/ext4-tools.tar', 'files/install-lock-tools.tar', 'files/busybox', 'scripts/tools/sprd-bt-config.py',

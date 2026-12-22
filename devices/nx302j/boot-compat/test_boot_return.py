@@ -184,6 +184,60 @@ class HandoffSyncTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(persistent.exists())
 
+    def test_default_poll_interval_uses_integer_sleep_for_busybox(self) -> None:
+        with local_temp("nx-handoff-") as root:
+            env = self.setup_fixture(root)
+            env.pop("NX_HANDOFF_ONCE")
+            env.pop("NX_HANDOFF_REQUEST_ID")
+            bindir = root / "bin"
+            bindir.mkdir()
+            fake_sleep = bindir / "sleep"
+            fake_sleep.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" > "$NX_SLEEP_LOG"\nexit 1\n',
+                encoding="ascii",
+                newline="\n",
+            )
+            try:
+                fake_sleep.chmod(0o755)
+            except OSError:
+                pass
+            sleep_log = root / "sleep.log"
+            env["NX_SLEEP_LOG"] = shell_path(sleep_log)
+            fake_flock = bindir / "flock"
+            fake_flock.write_text(
+                '#!/bin/sh\nexit 0\n',
+                encoding="ascii",
+                newline="\n",
+            )
+            try:
+                fake_flock.chmod(0o755)
+            except OSError:
+                pass
+            merged = dict(os.environ)
+            merged.update(env)
+            merged["PATH"] = os.pathsep.join(
+                part
+                for part in (
+                    shell_path(bindir),
+                    str(POSIX_BIN) if POSIX_BIN else "",
+                    merged.get("PATH", ""),
+                )
+                if part
+            )
+            assert SHELL is not None
+            result = subprocess.run(
+                [SHELL, str(SYNC)],
+                cwd=SYNC.parent,
+                env=merged,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(sleep_log.read_text(encoding="ascii").strip(), "1")
+
 
 @unittest.skipIf(SHELL is None, "requires a POSIX shell")
 class TrialGuardTests(unittest.TestCase):

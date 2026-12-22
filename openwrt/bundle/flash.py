@@ -531,6 +531,35 @@ def install_preflight():
     bootchain('check')
 
 
+def install_nx302j_return_module():
+    """Install the Android B auto-return service from the NX302J package."""
+    profile = package_profile() or {}
+    if profile.get('profile') != 'nx302j':
+        return False
+    module = os.path.join(F, 'nx302j-boot-return.zip')
+    if not os.path.isfile(module):
+        die('NX302J package lacks the Android return module; rebuild the package')
+    remote = TMP + '/nx302j-boot-return.zip'
+    push(module, remote, 'NX302J Android return module')
+    command = (
+        f'Z={shlex.quote(remote)}; '
+        'M=$(command -v magisk 2>/dev/null || true); '
+        '[ -n "$M" ] || M=/data/adb/magisk/magisk; '
+        '[ -x "$M" ] || { echo "Magisk CLI unavailable" >&2; exit 1; }; '
+        '"$M" --install-module "$Z"; '
+        'R=/data/adb/modules_update/nx302j_boot_return; '
+        '[ -f "$R/module.prop" ] && [ -x "$R/service.sh" ] && '
+        '[ -x "$R/nx-android-return.sh" ] || '
+        '{ echo "NX302J Android return module verification failed" >&2; exit 1; }; '
+        'rm -f "$Z"'
+    )
+    su_checked(
+        '安装 NX302J Android 返回模块 / installing NX302J Android return module',
+        command,
+    )
+    return True
+
+
 def android_checks():
     global SU, SERIAL, ANDROID_BUSYBOX, ANDROID_SLOT, LINUX_SLOT
     SU = ANDROID_BUSYBOX = None
@@ -1457,6 +1486,7 @@ def install_part(a):
     if not ok:
         die('target Linux boot did not verify; Android stays as it is')
     su(f'rm -f {TMP}/e5-boot.img')
+    install_nx302j_return_module()
     su_checked('记录分区启动目标 / recording the partition boot target',
                f'rm -f {D}/boot-os-next; echo part > {D}/boot-os; sync')
     arm_slot_b()

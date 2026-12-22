@@ -602,6 +602,9 @@ def finish(g, a, path, state):
     final_boot.write_bytes(boot_command((files/'boot.img').read_bytes(), 'e5.root=part'))
     g['bootchain']('sync')
     flash_boot(g, final_boot)
+    install_return = g.get('install_nx302j_return_module')
+    if callable(install_return):
+        install_return()
     g['arm_slot_b']()
     state['phase'] = 'complete'; save(path, state)
     print('安装及容量校验完成。请手动重启进入 OpenWrt；Android userdata 不再修改。')

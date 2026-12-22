@@ -79,6 +79,16 @@ class Package(unittest.TestCase):
                 self.assertEqual(len(list(package.rglob('*.ext4.gz'))), 1)
                 self.assertIn('files/busybox', hashes)
                 self.assertTrue(all(p.name.isascii() for p in package.rglob('*')))
+                return_zip = package / 'files/nx302j-boot-return.zip'
+                self.assertEqual(return_zip.is_file(), profile == 'nx302j')
+                if profile == 'nx302j':
+                    with zipfile.ZipFile(return_zip) as module_zip:
+                        self.assertEqual(
+                            sorted(module_zip.namelist()),
+                            sorted(('module.prop', 'customize.sh',
+                                    'service.sh', 'nx-android-return.sh')),
+                        )
+                        self.assertIsNone(module_zip.testzip())
                 self.assertNotIn('@MODEL@', (package / 'START-HERE.md').read_text(encoding='utf-8'))
                 self.assertIn(f'ANDROID_MODEL=', (package / 'files/tf-install.env').read_text())
                 self.assertEqual(hashes, {line.split(None, 1)[1]: line.split(None, 1)[0]

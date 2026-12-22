@@ -87,13 +87,17 @@ class TwoStage(unittest.TestCase):
                     su=lambda _:hashlib.sha256(remote[0]).hexdigest()+'  remote',
                     read_boot_control=lambda: bytes(32) if fault=='control' else bc,
                     install_preflight=lambda:events.append('preflight'),
+                    install_nx302j_return_module=lambda:events.append('return-module'),
                     arm_slot_b=lambda:events.append('arm'))
                 with patch.dict(api['finish'].__globals__,probe=lambda _:rows,flash_boot=flash,
                                 wait_android=lambda *args:events.append('wait'),
                                 gpt_ranges=lambda *args:('mmcblk0',20000000,[('gpt-primary.bin',0,34),('gpt-backup.bin',20000000-33,33)])):
                     if fault in ('none','rearming'):
                         api['finish'](g,SimpleNamespace(),path,state)
-                        self.assertEqual(events,['preflight','boot','arm','reboot','wait'])
+                        self.assertEqual(
+                            events,
+                            ['preflight','boot','arm','reboot','wait'],
+                        )
                         self.assertEqual(state['phase'],'awaiting-android')
                         events.clear()
                         with self.assertRaises(ValueError): api['finish'](g,SimpleNamespace(),path,state)
@@ -105,6 +109,37 @@ class TwoStage(unittest.TestCase):
                         if fault != 'flash': self.assertNotIn('boot',events)
                 for name, contents in original.items():
                     if (root/name).exists(): self.assertEqual((root/name).read_bytes(),contents)
+
+    def test_nx302j_return_module_installer_is_scoped_and_verified(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            files = root / 'files'
+            files.mkdir()
+            module = files / 'nx302j-boot-return.zip'
+            module.write_bytes(b'fixture module zip')
+            calls = []
+            with patch.object(flash, 'F', str(files)), \
+                    patch.object(flash, 'package_profile',
+                                 return_value={'profile': 'nx302j'}), \
+                    patch.object(flash, 'push',
+                                 lambda local, remote, label:
+                                     calls.append(('push', local, remote, label))), \
+                    patch.object(flash, 'su_checked',
+                                 lambda stage, command, **kwargs:
+                                     calls.append(('su', stage, command))):
+                self.assertTrue(flash.install_nx302j_return_module())
+            self.assertEqual(calls[0][0], 'push')
+            self.assertEqual(calls[0][1], str(module))
+            self.assertEqual(calls[1][0], 'su')
+            command = calls[1][2]
+            self.assertIn('--install-module', command)
+            self.assertIn('/data/adb/modules_update/nx302j_boot_return', command)
+            self.assertIn('nx-android-return.sh', command)
+            calls.clear()
+            with patch.object(flash, 'package_profile',
+                              return_value={'profile': 'changxing60'}):
+                self.assertFalse(flash.install_nx302j_return_module())
+            self.assertEqual(calls, [])
 
     def test_recovery_request_classification_is_exact_and_fail_closed(self):
         self.assertEqual(api['recovery_message_kind'](bytes(2048)), 'empty')

@@ -12,9 +12,14 @@ RUNTIME_MARKER=${NX_HANDOFF_RUNTIME_MARKER:-/run/e5linux/android-once}
 PERSISTENT_MARKER=${NX_HANDOFF_PERSISTENT_MARKER:-/etc/e5linux/android-once}
 CONF=${NX_HANDOFF_CONF:-/etc/e5linux/default-boot}
 LOCK=${NX_HANDOFF_LOCK:-/run/nx-android-handoff-sync.lock}
-INTERVAL=${NX_HANDOFF_INTERVAL:-0.5}
+INTERVAL=${NX_HANDOFF_INTERVAL:-1}
 ONCE=${NX_HANDOFF_ONCE:-0}
 TAG=nx-android-handoff-sync
+
+case "$INTERVAL" in
+    ''|*[!0-9]*) INTERVAL=1 ;;
+esac
+[ "$INTERVAL" -ge 1 ] || INTERVAL=1
 
 log() {
     if command -v logger >/dev/null 2>&1; then

@@ -218,4 +218,4 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 3. 单独授权验证 `default_openwrt`、`android_once` 和 `android_switch`。每次操作只接受允许的控制记录，RPC 只返回 `reboot_required`，不能自行重启或永久切 A。
 4. 单独授权验证 WebUI 的 rpcd stdin、ubus ACL、LuCI 菜单和浏览器渲染。离线 Node/DOM 夹具不能替代这项验收。
 5. 单独授权验证 e5 上游试运行回退、S99 重新武装和 Android B 控制记录，确认 A 槽未设成功位且失败路径仍回到 Android B。
-6. 合并 `stage_extra.py` 到正式 staging，部署 `nx-trial-guard`、`nx-handoff-sync` 和 Android Magisk 模块后，单独授权跨 Android 自动返回与 180 秒健康门禁故障试验。未取得真实设备返回证据前，仍不能把单次 Android 请求报告为已验收往返。
+6. `nx-trial-guard`、`nx-handoff-sync` 与 Android Magisk 模块已进入正式 staging 和安装包。2026-12-22 已修复 `nx-handoff-sync` 在 BusyBox 上使用小数 `sleep` 导致服务退出的问题，并在真机完成 Android B 自动返回与持久请求清理实测。180 秒健康门禁到点回退仍需在真机执行单变量验收。
