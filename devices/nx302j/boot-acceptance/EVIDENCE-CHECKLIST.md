@@ -13,7 +13,7 @@
 | A05 | boot ID | `/proc/sys/kernel/random/boot_id` | 每次启动唯一，重启后必须变化 | 本轮 `26b05348-7e51-49d7-9f9a-f196e75a1a30` |
 | A06 | `nxboot status` | `ubus call nxboot status '{}'` | `ok=1`、profile 为 `nx302j`、字段合规 | 通过 |
 | A07 | helper 状态 | `nx-boot-compat/nx-next-boot status --json` | 与 ubus 关键字段一致 | 通过 |
-| A08 | 独立控制页 | `dd if=$misc bs=4096 count=1 ... od -j 2048 -N 32` | BCAB、版本 1、双槽、CRC32、固定模板或允许的消耗态 | 本轮 `2f/1e`，CRC 通过 |
+| A08 | 独立控制页 | `dd if=$misc bs=4096 count=1 ... od -j 2048 -N 32` | BCAB、版本 1、双槽、CRC32、固定模板或允许的消耗态 | 本轮 `2f/9e`，CRC 通过 |
 | A09 | slot | `/etc/e5/linux-slot`、`/proc/cmdline` | OpenWrt 运行态为 A；Android 运行态由 ADB slot 证明 | 本轮 A |
 | A10 | `misc` 设备身份 | `/run/e5linux/misc-dev` 与 by-name 链接 | 路径为块设备，目标一致 | `/dev/sda3` |
 | A11 | Android B image | `boot_b` 前 48 MiB `dd bs=4096 count=12288` | 摘要等于本机备份，B 分区未变 | `60340ff1...403ea` |
@@ -48,7 +48,7 @@
 | B02 | 默认启动 | ubus/helper `default=openwrt`、`default_intent=linux` |
 | B03 | 下次启动 | `next_boot=openwrt` |
 | B04 | 待执行 Android | `pending_android_once=false` |
-| B05 | 控制页 | `5f61000042434142010200002f001e000000000000000000000000001c4994eb` |
+| B05 | 控制页 | `5f61000042434142010200002f009e00000000000000000000000000fea6e768` |
 | B06 | A 槽 | `successful=false`、`tries=2`、`priority=15` |
 | B07 | B 槽 | 回退页存在、`boot_b` 摘要匹配、`android_b_preserved=true` |
 | B08 | Linux 成功位 | `linux_successful=false` |
@@ -67,7 +67,7 @@
 | B14 | 可达性 | USB NCM 或已验证 Wi-Fi 备用 SSH 到达 OpenWrt |
 | B15 | 默认启动 | 仍为 `openwrt/linux` |
 | B16 | 下次启动 | `next_boot=openwrt` |
-| B17 | 控制页重武装 | 新启动到达 S99 后重新为 `2f/1e` |
+| B17 | 控制页重武装 | 新启动到达 S99 后重新为 `2f/9e` |
 | B18 | Linux 成功位 | 仍为 `false` |
 | B19 | Android B | `boot_b` 前 48 MiB 摘要不变 |
 | B20 | S99/rearm | 服务或日志能证明 `--rearm` 执行且没有补设 A 成功位 |
@@ -83,7 +83,7 @@
 |---|---|---|
 | C01 | 默认 OpenWrt 前置 | B01 至 B13 的前置字段全部通过 |
 | C02 | 当前无单次请求 | `pending_android_once=false` |
-| C03 | 控制页 | Linux A `2f/1e` |
+| C03 | 控制页 | Linux A `2f/9e` |
 | C04 | A 成功位 | `successful=false` |
 
 ### C2. 武装后，重启前
@@ -112,9 +112,9 @@
 | C19 | 设备身份 | model/build 含 `NX302J` |
 | C20 | Android B 控制页 | 只读首页允许 `1e/9f`、`1e/8f` 或历史 `9e/9f` |
 | C21 | 历史页警告 | 若为 `9e/9f`，记录 A `successful=1` 警告，后续 OpenWrt 试验前先清零 |
-| C22 | 自动返回 | Android `sys.boot_completed=1` 后由返回代理写回 Linux A `2f/1e` 并重启；未观察到返回时记录 `ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN` |
+| C22 | 自动返回 | Android `sys.boot_completed=1` 后由返回代理写回 Linux A `2f/9e` 并重启；未观察到返回时记录 `ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN` |
 | C23 | 用户可用性 | 人工检查解锁、显示、触控、通信等范围 |
-| C24 | 返回 OpenWrt | 新 boot ID、持久标记清理、控制页 `2f/1e`、A `successful=0`、B 摘要不变、代理已安装 |
+| C24 | 返回 OpenWrt | 新 boot ID、持久标记清理、控制页 `2f/9e`、A `successful=0`、B `successful=1`、B 摘要不变、代理已安装 |
 | C25 | 返回超时/失败 | 180 秒健康门禁超时后写入 Android B 并重启；`/run/.trial-guard/cancelled` 记录 `health_timeout` 或 `fallback_failed` |
 
 工具完整成功结果为 `PASS_ANDROID_ONCE_AUTO_RETURN`，同时要求 Android B 启动、slot、身份、只读控制页、`sys.boot_completed=1`、代理安装和自动回到新 OpenWrt boot ID。单纯看到 Android B 只作为中间证据，不能判定完整往返通过。
@@ -124,7 +124,7 @@
 | 层级或场景 | 期望证据 | 不足时的动作 |
 |---|---|---|
 | LK 次数回退 | `uboot_log` 中 `Booting slot_a`、失败计数、`jump to kernel` 和下一次 `Booting slot_b` 能形成时序 | 停止重复试启动，保留日志，人工判断 |
-| S99 `--rearm` | 普通 OpenWrt 启动到达 S99，控制页回到 `2f/1e`，Linux success 仍为 0 | 不补写成功位，不手工增 tries |
+| S99 `--rearm` | 普通 OpenWrt 启动到达 S99，控制页回到 `2f/9e`，Linux success 仍为 0 | 不补写成功位，不手工增 tries |
 | 180 秒健康门禁 | `NX302J_HEALTH_GUARD_V2` 存活进程、当前 boot ID 的 health marker、`/run/stay`、取消记录和一次真实重启 | 真机尚未部署；必须另立单变量试验，不能只看 sleep 进程 |
 | Android B 实际回退 | Android `_b`、身份、允许的控制页和用户可见启动 | 保留 pstore/串口/USB 证据 |
 | Wi-Fi 备用管理 | 独立源地址 SSH 与同一 boot ID；重启后仍可再次取得完整快照 | 人工改用串口，禁止盲重启 |

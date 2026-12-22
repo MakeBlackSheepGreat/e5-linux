@@ -25,7 +25,7 @@
 
 - `reviewed_deployed_files` 新增核对 `nx-trial-guard`、`nx-handoff-sync`、两个 init 脚本、两个自启链接及 `/usr/share/nx302j/android-return/` 下的 Magisk 模块源。
 - `arm android-once` 执行后等待最多 5 秒核对持久 handoff；缺少 `/etc/e5linux/android-once`、`request_id` 格式错误或清理失败都返回 `POSTCONDITION_NOT_VERIFIED`。
-- `reboot android-once` 观察到 ADB Android B 后，立即停止隔离 ADB server，继续等待 OpenWrt 新 boot ID；最终结果为 `PASS_ANDROID_ONCE_AUTO_RETURN` 时，必须同时满足 Android `sys.boot_completed=1`、返回代理已安装、持久请求已清理、控制页恢复 `2f/1e`、Linux A 仍 `successful=0` 和 `boot_b` 摘要不变。
+- `reboot android-once` 观察到 ADB Android B 后，立即停止隔离 ADB server，继续等待 OpenWrt 新 boot ID；最终结果为 `PASS_ANDROID_ONCE_AUTO_RETURN` 时，必须同时满足 Android `sys.boot_completed=1`、返回代理已安装、持久请求已清理、控制页恢复 `2f/9e`、Linux A 仍 `successful=0`、Android B 保留 `successful=1` 和 `boot_b` 摘要不变。
 - 超时结果区分 `ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN`、`ANDROID_B_VISIBLE_BOOT_COMPLETION_UNPROVEN` 与 `INCONCLUSIVE_OBSERVATION_TIMEOUT`；任何结果都不能单独替代开发者对屏幕和 Android 页面的现场核对。
 - 健康门禁检查识别 `NX302J_HEALTH_GUARD_V2`：必须有存活进程、当前 boot ID 的 `health-ok`、匹配的 `boot-id` 和固定回退脚本；旧式只 `sleep 180` 的守卫不算通过。
 
@@ -79,7 +79,7 @@ Wi-Fi 源地址会在只有一个独立 Wi-Fi 适配器匹配时自动选择。�
 | 当前 boot ID | `26b05348-7e51-49d7-9f9a-f196e75a1a30` | 重启前基线 |
 | `ubus call nxboot status '{}'` | `ok=1`、`default=openwrt`、`next_boot=openwrt`、`linux_successful=false`、`android_b_preserved=true`、`pending_android_once=false`、`reboot_scheduled=false` | 与 helper `status --json` 一致 |
 | helper 独立调用 | 主快照后再次执行 `nx-next-boot status --json` | 返回有效 JSON，关键合同一致 |
-| 控制块 `misc[0x800:0x820]` | `5f61000042434142010200002f001e000000000000000000000000001c4994eb` | BCAB、CRC 有效，后缀 `_a`，A=`2f`（successful=0 tries=2 priority=15），B=`1e`（successful=0 tries=1 priority=14） |
+| 控制块 `misc[0x800:0x820]` | `5f61000042434142010200002f009e00000000000000000000000000fea6e768` | BCAB、CRC 有效，后缀 `_a`，A=`2f`（successful=0 tries=2 priority=15），B=`9e`（successful=1 tries=1 priority=14） |
 | 运行槽与设备 | `/etc/e5/linux-slot=a`，`/run/e5linux/misc-dev=/dev/sda3`，`misc -> /dev/sda3`，`boot_a -> /dev/sda39`，`boot_b -> /dev/sda40` | Linux A 运行，Android B 保留 |
 | `boot_a` 前 48 MiB | `c8c6eb2d57d94145ca92aa9039aca6bc59c6deb8d873bc023925dd503c7a08cd` | 与本地候选基线一致 |
 | `boot_b` 前 48 MiB | `60340ff170c3379bfd23d93efe140e9057fe149097f686d915a5897ceff403ea` | 与 `backup/nx-c13v3-session6-1217/boot_b.bin` 相同 |
@@ -99,26 +99,26 @@ Wi-Fi 源地址会在只有一个独立 Wi-Fi 适配器匹配时自动选择。�
 ### 默认 OpenWrt
 
 1. 运行 `inspect --scenario all --json` 保存重启前证据，核对 boot ID、`nxboot status`、独立控制块、slot、`boot_a`/`boot_b` 摘要、已部署文件摘要、Wi-Fi 或串口备用管理、救援素材。
-2. 单独取得重启授权。确认设备当前为普通默认 OpenWrt，内核命令行不含 `e5.openwrt=`，控制页为 `2f/1e`，`default=openwrt`、`next_boot=openwrt`、`pending_android_once=false`。
+2. 单独取得重启授权。确认设备当前为普通默认 OpenWrt，内核命令行不含 `e5.openwrt=`，控制页为 `2f/9e`，`default=openwrt`、`next_boot=openwrt`、`pending_android_once=false`。
 3. 用 `reboot default-openwrt` 的受控入口执行。脚本会在发送前再次核对状态和备用管理 boot ID，然后只发送一次 `sync; reboot`。
-4. 在新 boot ID 上观察有界结果。通过条件包括新 boot ID、USB NCM 或 Wi-Fi 备用 SSH 可达 OpenWrt、S99 已把控制页恢复为 `2f/1e`、`nxboot status` 仍报告 `default=openwrt`、`next_boot=openwrt`、`linux_successful=false`、`android_b_preserved=true`、`reboot_scheduled=false`、A 槽 `successful=0`，且 `boot_b` 摘要未变。
+4. 在新 boot ID 上观察有界结果。通过条件包括新 boot ID、USB NCM 或 Wi-Fi 备用 SSH 可达 OpenWrt、S99 已把控制页恢复为 `2f/9e`、`nxboot status` 仍报告 `default=openwrt`、`next_boot=openwrt`、`linux_successful=false`、`android_b_preserved=true`、`reboot_scheduled=false`、A 槽 `successful=0`、B 槽 `successful=1`，且 `boot_b` 摘要未变。
 5. 若 300 秒硬上限内未得到新 boot ID 的完整合同，记录 `INCONCLUSIVE_OBSERVATION_TIMEOUT`。停止自动动作，通过已确认的 Wi-Fi/串口管理通道人工查看；确认卡死且常规通道失联后，才由人工按 BROM SOP 处理。
 
 S99 重武装后的完整 trial 页和“自动回退已端到端发生”是两项独立证据。完成本步骤证明默认 OpenWrt 跨一次重启仍可达且页面重新武装，180 秒到点回退须另行做单变量试验。
 
 ### Android 单次启动
 
-1. 先完成默认 OpenWrt 基线检查，确认持久意图 `/etc/e5linux/default-boot=linux`、页面 `2f/1e`、无待执行单次请求。
+1. 先完成默认 OpenWrt 基线检查，确认持久意图 `/etc/e5linux/default-boot=linux`、页面 `2f/9e`、无待执行单次请求。
 2. 单独授权 `arm android-once`。执行后必须读到 `default=openwrt`、`default_intent=linux`、`next_boot=android`、`pending_android_once=true`、`return_contract=android_handoff_required`、`automatic_return=false`、`linux_successful=false`、`android_b_preserved=true`，独立控制页为 Android B `1e/9f`，tmpfs 标记 `/run/e5linux/android-once` 为普通文件，Linux 根持久请求 `/etc/e5linux/android-once` 含合法 `request_id`，Linux A 仍 `successful=0`。
 3. 单独授权 `reboot android-once`。发送前仍要求 Wi-Fi 或串口备用管理可用，且 boot ID 与主通道一致。
 4. 启动后通过只读 ADB 证据核对 `ro.boot.slot_suffix=_b`、型号或构建包含 `NX302J`、`sys.boot_completed=1`、模块 `/data/adb/modules/nx302j_boot_return` 已安装，并尝试用 root 只读 `dd bs=4096 count=1` 取 `misc` 首页。允许的 Android B 记录包括 `1e/9f`、消耗态 `1e/8f` 和历史 `9e/9f`。历史 `9e/9f` 含 A `successful=1`，工具会保留警告；任何后续 OpenWrt 试启动前都必须先清零双槽成功位。
 5. 若 ADB 未授权、未出现在观察窗口内或无法只读取得控制页，结论保持未完成，转人工用串口/屏幕/Android 工具取证。不能把 OpenWrt SSH 消失单独当作 Android B 成功。
-6. Android 返回代理读取持久请求后，写入 Linux A `2f/1e` 并记录 `request_id` 到 `/data/adb/nx302j-boot-return/consumed`，随后重启。只有观察到新 boot ID 的 OpenWrt、持久请求被清理且控制器恢复 `2f/1e`，才判定 `PASS_ANDROID_ONCE_AUTO_RETURN`。如果 Android 停在桌面不再返回，结论为 `ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN`；如果持久请求未生成，前置检查直接阻止重启。
+6. Android 返回代理读取持久请求后，写入 Linux A `2f/9e` 并记录 `request_id` 到 `/data/adb/nx302j-boot-return/consumed`，随后重启。只有观察到新 boot ID 的 OpenWrt、持久请求被清理且控制器恢复 `2f/9e`，才判定 `PASS_ANDROID_ONCE_AUTO_RETURN`。如果 Android 停在桌面不再返回，结论为 `ANDROID_B_OBSERVED_NO_AUTOMATIC_RETURN`；如果持久请求未生成，前置检查直接阻止重启。
 7. Android 侧模块安装、延迟设置（`/data/adb/nx302j-boot-return/delay`，默认 20 秒）和真实 Magisk 环境必须在真机确认。本工具不会替用户安装模块，也不会在未观察到返回时自动重试。
 
 ### 安全回退证据
 
-- LK 层看控制块和 `uboot_log`。`2f/1e` 表示 A 有两次有界尝试且 `successful=0`，B 保留为回退。必须用新启动后的控制页、slot 和日志证明实际消耗与回退，单靠模板或离线测试不足。
+- LK 层看控制块和 `uboot_log`。`2f/9e` 表示 A 有两次有界尝试且 `successful=0`，B 保留为回退并保持 `successful=1`。旧 `2f/1e` 仍可只读兼容。必须用新启动后的控制页、slot 和日志证明实际消耗与回退，单靠模板或离线测试不足。
 - OpenWrt 用户态看 S99 与 `--rearm`。只有持久意图为 OpenWrt 且普通启动到达 S99 才恢复 A 的次数；`--rearm` 永不设置 Linux 成功位。
 - 180 秒健康门禁由 `nx-trial-guard` 负责，只接受当前 boot ID 的严格健康标记，不以 `/run/stay` 或独立 SSH 代替屏幕健康。超时路径必须在锁内读取完整 4096 字节页、校验控制块、写入 Android B 模板并完整回读后才执行 `reboot -f`；失败时保留原页并记录 `fallback_failed`。当前真机尚未部署和实测该脚本，不能把现有旧 c13 `sleep 180` 进程当作新门禁证据。
 - 主机侧救援只使用 `tools/rescue-fix.ps1`。先电脑轮询，再人工 `POWER+VOL_UP` 7–10 秒关机，随后 `POWER+VOL_DOWN` 进下载模式；看到 `Write Part Done: misc` 后还须核对 Android B 槽。该握手只能人工触发，本轮未测试。

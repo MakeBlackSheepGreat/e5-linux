@@ -17,14 +17,14 @@
 
 | 目标路径 | 模式 | 上游/来源哈希 | 输出 SHA-256 | 权限边界 |
 |---|---:|---|---|---|
-| `usr/libexec/nx-boot-compat/nx-next-boot` | 0755 | `boot-compat/root`，LF `cb53eb10...` | `cb53eb10cfe3191fda5d5c486847a2797c2e9e22ee7d5ec2c189ba2a98107e67` | 保留 NX 有界启动 helper |
-| `usr/libexec/nx-boot-compat/nxboot.uc` | 0644 | `boot-compat/root`，LF `0064eb43...` | `0064eb431ee05b1af5626810d4523d195f175b23666d74c9326c4446ae621127` | rpcd 仅 `status`/`act`，默认走规范入口 |
-| `etc/init.d/e5-boot-ok` | 0755 | `boot-compat/root`，LF `f02ea34d...` | `f02ea34d1d37d0080743cf3ec658157cee664bef7c9fe0ed84147efd099f5e0f` | S99 仅启动上游一次性 auto-default，不提前 `--rearm` |
+| `usr/libexec/nx-boot-compat/nx-next-boot` | 0755 | `boot-compat/root`，LF `709fc57c...` | `709fc57cac2ccc66223ac7ad1293ccccca692d9271a10b554c0eae5adfa8a8a1` | 保留 NX 有界启动 helper |
+| `usr/libexec/nx-boot-compat/nxboot.uc` | 0644 | `boot-compat/root`，LF `618b7127...` | `618b7127b92a44e46ea1e811802162c3689f563530c93452e3c0cd3ea7e6196d` | rpcd 仅 `status`/`act`，默认走规范入口 |
+| `etc/init.d/e5-boot-ok` | 0755 | `boot-compat/root`，LF `baa57950...` | `baa57950d13f7b62063bc5556487a5d9e2eb4d9442218299601e6976f2ff2530` | S99 启动上游一次性 auto-default 并清理首启标记，不提前 `--rearm` |
 | `etc/rc.d/S99e5-boot-ok` | 0777 链接 | `../init.d/e5-boot-ok` | 符号链接 | 唯一 auto-default 服务链接 |
 | `usr/libexec/rpcd/nxboot` | 0755 | `boot-compat/root`，LF `c2990eef...` | `c2990eef2c28449d404cba056bd0a489866d1a5f3ec9e59124a302f491007432` | 启动 RPC 入口 |
 | `usr/share/luci/menu.d/luci-app-nxboot.json` | 0644 | `boot-compat/root`，LF `28b588e4...` | `28b588e412498080816a6bb278cb792fe74798396626ffe7a7228697e653956e` | `admin/system/nxboot` |
 | `usr/share/rpcd/acl.d/luci-app-nxboot.json` | 0644 | `boot-compat/root`，LF `e6426a1a...` | `e6426a1abaf1e94b1d82fd4a106c1abd95247161168b895c7ec7fdd4693040a5` | 读 `nxboot.status`，写 `nxboot.act` |
-| `www/luci-static/resources/view/nxboot/switch.js` | 0644 | `boot-compat/root`，LF `7c84d28c...` | `7c84d28ce7f5b6ebce20ba857b192c77a7f33e5be3d1a761b2d356695bba8353` | NX 启动切换页，保留 Android B |
+| `www/luci-static/resources/view/nxboot/switch.js` | 0644 | `boot-compat/root`，LF `cce4222d...` | `cce4222de2ac41c0aa6fc11c5e6a898a03d131fc279e3acc75431ca6787f9698` | NX 启动切换页，保留 Android B |
 | `usr/libexec/rpcd/e5-cpu` | 0755 | Git blob e12e，`f9df6131...` | `f9df61313aa58b6ef3659f1c0e2a0fcd354a170fe7290451153a9ae1ca52ed04` | 上游公共 `e5-cpu` RPC 入口 |
 | `usr/libexec/unisoc-modem/cpu-control` | 0755 | Git blob e12e，`26e0ea26...` | `26e0ea264c1829c7a7c2fabe846e9dc6e03f6f6c4ebc74f847c83141e9bf86a3` | 上游公共 CPU 策略与温控后端 |
 | `www/luci-static/resources/view/mu300/cpu.js` | 0644 | Git blob e12e，`722adfa6...` | `722adfa6439ecfe57db5b7bfe481255231f5b6cf94a003f9a8a69fac89e445b3` | 上游 `e5-cpu.get/apply/reset` 视图 |

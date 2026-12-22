@@ -29,4 +29,4 @@ chmod 0644 "$dest/module.prop"
 ## 验证
 
 - 离线：`python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/boot-compat -p "test_boot_return.py" -v`
-- 真机：安装模块后从 OpenWrt 执行 `arm android-once`，确认持久请求存在，再受控重启并同时保存 Android B `sys.boot_completed=1`、代理 `consumed`、新 OpenWrt boot ID 和最终 `2f/1e` 页面。
+- 真机：安装模块后从 OpenWrt 执行 `arm android-once`，确认持久请求存在，再受控重启并同时保存 Android B `sys.boot_completed=1`、代理 `consumed`、新 OpenWrt boot ID 和最终 `2f/9e` 页面。
