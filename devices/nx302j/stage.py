@@ -1544,6 +1544,7 @@ def _stage_ufi_overlay(root):
         if relative not in changed:
             changed.append(relative)
     changed = tuple(changed)
+    hotspot_stage['_validate_upstream_luci'](root)
     runtime_files = set(runtime_report['files'])
     hotspot_files = set(hotspot_report['files'])
     ufi_files = set(ufi_report['files'])

@@ -107,6 +107,8 @@ UPSTREAM_LUCI_WIRELESS_SHA256 = {
         'openwrt-25.12.5 luci-mod-network current',
     '56dc3619bf12dee572270f52275f9d83afbed208a81ae082fc7f6a54096c3214':
         'openwrt-25.12.5 luci-mod-network current with e5 wifi-ciphers UI patch',
+    '20d0bbf83b4386ab225e5b6b3f3b3313bb96e22c6b7b486a50b35b60765d4a0c':
+        'openwrt-25.12.5 with e5 wifi-widths and wifi-ciphers UI patches',
 }
 UPSTREAM_LUCI_MENU_SHA256 = {
     '8a21b253587d246218c1614d576d4001c451b69b63c920cdb3e0663e3aeb77f4':
