@@ -4,17 +4,18 @@
 The shared E5 Cage/Cog script is preserved byte-for-byte at
 ``usr/libexec/e5-infoscreen/session.upstream``.  A small launcher at the
 original ``usr/libexec/e5-infoscreen/session`` path probes live DRM state on
-every start.  It selects the staged Panfrost Mesa environment only when a real
-``/dev/dri/renderD*`` character device belongs to the ``panfrost`` DRM driver
-and ``/opt/nx-panfrost/lib/dri/panfrost_dri.so`` exists.  In every other case,
-including probe errors and upstream ``--client`` recursion, the launcher execs
-the unchanged upstream session with the original environment.  Setting
-``NX_PANFROST_CHECK=1`` additionally requires a Mali-G57 GLES smoke pass with
-a red RGBA readback before selecting Panfrost; ``session --check-panfrost``
-runs that check alone and reports source, build, deployment, and hardware
-evidence separately.  Every executable Cage/Cog path first passes the NX302J
-display hard gate: USB NCM plus SSH, a connected 720x1612 enabled connector
-with DPMS On, and no recent display-fault kernel log records.
+every start.  It selects either the staged private Panfrost Mesa payload or
+the upstream OpenWrt ``libmesa-panfrost`` package only when a real
+``/dev/dri/renderD*`` character device belongs to the ``panfrost`` DRM driver.
+In every other case, including probe errors and upstream ``--client``
+recursion, the launcher execs the unchanged upstream session with the original
+environment.  Setting ``NX_PANFROST_CHECK=1`` additionally requires a
+Mali-G57 GLES smoke pass with a red RGBA readback before selecting Panfrost;
+``session --check-panfrost`` runs that check alone and reports source, build,
+deployment, and hardware evidence separately.  Every executable Cage/Cog path
+first passes the NX302J launch gate: USB NCM plus SSH, a connected 720x1612
+connector, and no recent display-fault kernel log records.  Active scanout and
+DPMS On remain part of the post-start health check in screen-recovery.
 """
 
 import argparse
@@ -85,6 +86,9 @@ PANFROST_LIB = '/opt/nx-panfrost/lib'
 PANFROST_DRI_DIR = '/opt/nx-panfrost/lib/dri'
 PANFROST_DRI_FILE = '/opt/nx-panfrost/lib/dri/panfrost_dri.so'
 PANFROST_SMOKE = '/opt/nx-panfrost/bin/mesa_smoke'
+SYSTEM_LIB_DIR = '/usr/lib'
+SYSTEM_EGL_FILES = ('libEGL.so.1', 'libEGL.so.1.0.0')
+SYSTEM_GALLIUM_PATTERN = 'libgallium-*.so'
 CHECK_ENV = 'NX_PANFROST_CHECK'
 CHECK_ARG = '--check-panfrost'
 EXPECTED_RENDERER = 'Mali-G57'
@@ -188,7 +192,17 @@ def _gate_kernel_log(root):
 
 
 def _gate_categories(line):
-    lowered = line.casefold()
+    lowered = line.strip().casefold()
+    if (
+        'kernel command line:' in lowered
+        or 'unknown kernel command line parameters' in lowered
+        or 'cpcmdline=' in lowered
+        or lowered.startswith('hardlockup_panic=')
+        or lowered.startswith('softlockup_panic=')
+        or 'esd_enable parse failed' in lowered
+        or 'default[disable]' in lowered
+    ):
+        return ()
     categories = []
     if re.search(r'\birq\s*54\b', lowered):
         categories.append('irq54')
@@ -206,7 +220,7 @@ def _gate_categories(line):
         categories.append('esd')
     if 'underflow' in lowered:
         categories.append('underflow')
-    if re.search(r'hard[\s_-]?lockup', lowered):
+    if re.search(r'\bhard[\s_-]?lockup\b', lowered):
         categories.append('hard_lockup')
     if ('dsi' in lowered and 'fifo' in lowered and
             any(marker in lowered for marker in (
@@ -245,10 +259,10 @@ def inspect_display_gate_log(root, window=DISPLAY_GATE_LOG_WINDOW):
     recent_count = 0
     categories = set()
     for raw_line in text.splitlines():
-        found = _gate_categories(raw_line)
+        timestamp, message = _gate_parse_record(raw_line)
+        found = _gate_categories(message)
         if not found:
             continue
-        timestamp, _ = _gate_parse_record(raw_line)
         if (timestamp is not None and threshold is not None and
                 timestamp < threshold):
             continue
@@ -289,7 +303,8 @@ def display_management_ready(root=DISPLAY_GATE_ROOT):
 
 
 def display_connector_ready(root=DISPLAY_GATE_ROOT,
-                            expected_mode='720x1612'):
+                            expected_mode='720x1612',
+                            require_active=False):
     drm = _gate_path(root, '/sys/class/drm')
     try:
         candidates = sorted(drm.glob('card*-DSI-*'))
@@ -316,15 +331,26 @@ def display_connector_ready(root=DISPLAY_GATE_ROOT,
         )
         if expected_mode not in modes:
             continue
-        if _gate_read(path / 'enabled', 64) != 'enabled':
-            continue
-        if _gate_read(path / 'dpms', 64).casefold() != 'on':
-            continue
+        if require_active:
+            if _gate_read(path / 'enabled', 64) != 'enabled':
+                continue
+            if _gate_read(path / 'dpms', 64).casefold() != 'on':
+                continue
         return True
     return False
 
 
-def check_display_gate(root=DISPLAY_GATE_ROOT, window=None):
+def display_connector_healthy(root=DISPLAY_GATE_ROOT,
+                              expected_mode='720x1612'):
+    return display_connector_ready(
+        root=root,
+        expected_mode=expected_mode,
+        require_active=True,
+    )
+
+
+def check_display_gate(root=DISPLAY_GATE_ROOT, window=None,
+                       require_active=False):
     if window is None:
         window = DISPLAY_GATE_LOG_WINDOW
     try:
@@ -336,9 +362,12 @@ def check_display_gate(root=DISPLAY_GATE_ROOT, window=None):
     reasons = []
     if not display_management_ready(root):
         reasons.append('USB NCM/SSH unavailable')
-    if not display_connector_ready(root):
-        reasons.append(
-            'DSI connector lacks connected/720x1612/enabled/dpms On')
+    if not display_connector_ready(root, require_active=require_active):
+        if require_active:
+            reasons.append(
+                'DSI connector lacks connected/720x1612/enabled/dpms On')
+        else:
+            reasons.append('DSI connector lacks connected/720x1612')
     log = inspect_display_gate_log(root, window)
     if not log['ok']:
         if not log['available']:
@@ -446,8 +475,8 @@ def find_panfrost_render_node(
     return None
 
 
-def panfrost_environment(base):
-    """Return a copy of base with legacy overrides removed and Mesa selected."""
+def _clean_panfrost_environment(base):
+    """Drop legacy renderer overrides and private-library path entries."""
     env = dict(base)
     for name in UNSET_ENV:
         env.pop(name, None)
@@ -478,9 +507,51 @@ def panfrost_environment(base):
         if '/virgl/' in normalized + '/' or normalized.endswith('/virgl'):
             continue
         libraries.append(item)
+    return env, libraries
+
+
+def panfrost_environment(base):
+    """Return a copy of base configured for the private Panfrost Mesa payload."""
+    env, libraries = _clean_panfrost_environment(base)
     env['LD_LIBRARY_PATH'] = ':'.join([PANFROST_LIB] + libraries)
 
     env['LIBGL_DRIVERS_PATH'] = PANFROST_DRI_DIR
+    env['WLR_RENDERER'] = 'gles2'
+    env['WEBKIT_SKIA_GPU_PAINTING_THREADS'] = '1'
+    return env
+
+
+def system_mesa_file(lib_dir=SYSTEM_LIB_DIR):
+    """Return the upstream Mesa gallium library, or None when unavailable."""
+    directory = Path(lib_dir)
+    try:
+        if not any((directory / name).is_file() for name in SYSTEM_EGL_FILES):
+            return None
+        for candidate in sorted(directory.glob(SYSTEM_GALLIUM_PATTERN)):
+            if candidate.is_file():
+                return candidate
+    except OSError:
+        return None
+    return None
+
+
+def system_panfrost_available(lib_dir=SYSTEM_LIB_DIR):
+    return system_mesa_file(lib_dir) is not None
+
+
+def system_panfrost_environment(base):
+    """Return an environment selecting Panfrost from OpenWrt system Mesa."""
+    env, libraries = _clean_panfrost_environment(base)
+    drivers = env.get('LIBGL_DRIVERS_PATH', '').replace('\\', '/').rstrip('/')
+    if (drivers == PANFROST_DRI_DIR
+            or '/nx-panfrost/' in drivers + '/'
+            or drivers.endswith('/nx-panfrost')):
+        env.pop('LIBGL_DRIVERS_PATH', None)
+    if libraries:
+        env['LD_LIBRARY_PATH'] = ':'.join(libraries)
+    else:
+        env.pop('LD_LIBRARY_PATH', None)
+    env['MESA_LOADER_DRIVER_OVERRIDE'] = 'panfrost'
     env['WLR_RENDERER'] = 'gles2'
     env['WEBKIT_SKIA_GPU_PAINTING_THREADS'] = '1'
     return env
@@ -533,9 +604,10 @@ def probe_panfrost_gles(
     command=PANFROST_SMOKE,
     timeout=CHECK_TIMEOUT,
     run=None,
+    environment=None,
 ):
     """Run mesa_smoke in a cleaned Panfrost environment and require Mali-G57."""
-    env = panfrost_environment(base)
+    env = panfrost_environment(base) if environment is None else environment(base)
     env['WLR_RENDER_DRM_DEVICE'] = str(node)
     env['NX_EXPECT_GPU'] = '1'
     runner = subprocess.run if run is None else run
@@ -620,6 +692,7 @@ def check_panfrost(
     command=PANFROST_SMOKE,
     timeout=CHECK_TIMEOUT,
     run=None,
+    environment=None,
 ):
     """Verify the Panfrost render node and real Mali-G57 GLES rendering."""
     try:
@@ -642,6 +715,7 @@ def check_panfrost(
         command=command,
         timeout=timeout,
         run=run,
+        environment=environment,
     )
     if ok:
         evidence = (
@@ -662,6 +736,8 @@ def main(
     dev_dir=DEV_DIR,
     sys_dir=SYS_DIR,
     dri_file=PANFROST_DRI_FILE,
+    system_lib_dir=SYSTEM_LIB_DIR,
+    system_mesa=None,
     node_number=None,
     readlink=os.readlink,
     execve=os.execve,
@@ -675,17 +751,27 @@ def main(
 
     if args == [CHECK_ARG]:
         try:
-            ok, detail = check_panfrost(
-                base,
-                dev_dir=dev_dir,
-                sys_dir=sys_dir,
-                dri_file=dri_file,
-                node_number=node_number,
-                readlink=readlink,
-                command=command,
-                timeout=timeout,
-                run=run,
-            )
+            active_dri = Path(dri_file) if Path(dri_file).is_file() else None
+            if active_dri is None and system_mesa is not False:
+                active_dri = system_mesa_file(system_lib_dir)
+            if active_dri is None:
+                ok, detail = False, 'Panfrost Mesa driver is missing'
+            else:
+                environment = None
+                if active_dri != Path(dri_file):
+                    environment = system_panfrost_environment
+                ok, detail = check_panfrost(
+                    base,
+                    dev_dir=dev_dir,
+                    sys_dir=sys_dir,
+                    dri_file=active_dri,
+                    node_number=node_number,
+                    readlink=readlink,
+                    command=command,
+                    timeout=timeout,
+                    run=run,
+                    environment=environment,
+                )
         except Exception as exc:
             ok, detail = False, 'Panfrost check failed: ' + str(exc)
         if detail:
@@ -714,65 +800,128 @@ def main(
             return 1
         return 127
 
-    try:
-        if Path(dri_file).is_file():
+    node = None
+    if Path(dri_file).is_file():
+        try:
             node = find_panfrost_render_node(
                 dev_dir=dev_dir,
                 sys_dir=sys_dir,
                 node_number=node_number,
                 readlink=readlink,
             )
-        else:
+        except Exception:
             node = None
-    except Exception:
-        node = None
-    if node is None:
-        if not _exec_after_gate(
-                execve, display_gate, UPSTREAM, [UPSTREAM], base):
-            return 1
-        return 127
 
-    try:
-        env = panfrost_environment(base)
-        # The Unisoc display controller owns card0. Its DRM fd cannot
-        # identify the separate Mali render node for wlroots.
-        env['WLR_RENDER_DRM_DEVICE'] = str(node)
-    except Exception:
-        if not _exec_after_gate(
-                execve, display_gate, UPSTREAM, [UPSTREAM], base):
-            return 1
-        return 127
-
-    if base.get(CHECK_ENV) == '1':
+    if node is not None:
         try:
-            ok, detail = probe_panfrost_gles(
-                base,
-                node,
-                dri_file=dri_file,
-                command=command,
-                timeout=timeout,
-                run=run,
+            env = panfrost_environment(base)
+            # The Unisoc display controller owns card0. Its DRM fd cannot
+            # identify the separate Mali render node for wlroots.
+            env['WLR_RENDER_DRM_DEVICE'] = str(node)
+        except Exception:
+            env = None
+
+        if env is not None:
+            if base.get(CHECK_ENV) == '1':
+                try:
+                    ok, detail = probe_panfrost_gles(
+                        base,
+                        node,
+                        dri_file=dri_file,
+                        command=command,
+                        timeout=timeout,
+                        run=run,
+                    )
+                except Exception as exc:
+                    ok, detail = False, str(exc)
+                if not ok:
+                    print(
+                        'nx302j: Panfrost GLES check failed: ' + detail,
+                        file=sys.stderr,
+                    )
+                    if not _exec_after_gate(
+                            execve, display_gate, UPSTREAM, [UPSTREAM], base):
+                        return 1
+                    return 127
+
+            try:
+                if not _exec_after_gate(
+                        execve, display_gate, UPSTREAM, [UPSTREAM], env):
+                    return 1
+                return 127
+            except Exception:
+                pass
+
+        if not _exec_after_gate(
+                execve, display_gate, UPSTREAM, [UPSTREAM], base):
+            return 1
+        return 127
+
+    system_dri = (system_mesa_file(system_lib_dir)
+                  if system_mesa is not False else None)
+    if system_dri is not None:
+        try:
+            node = find_panfrost_render_node(
+                dev_dir=dev_dir,
+                sys_dir=sys_dir,
+                node_number=node_number,
+                readlink=readlink,
             )
-        except Exception as exc:
-            ok, detail = False, str(exc)
-        if not ok:
-            print(
-                'nx302j: Panfrost GLES check failed: ' + detail,
-                file=sys.stderr,
-            )
+        except Exception:
+            node = None
+        if node is not None:
+            try:
+                env = system_panfrost_environment(base)
+                env['WLR_RENDER_DRM_DEVICE'] = str(node)
+            except Exception:
+                env = None
+            if env is not None:
+                if base.get(CHECK_ENV) == '1':
+                    if not Path(command).is_file():
+                        print(
+                            'nx302j: Panfrost GLES check tool is missing',
+                            file=sys.stderr,
+                        )
+                        if not _exec_after_gate(
+                                execve, display_gate, UPSTREAM, [UPSTREAM], base):
+                            return 1
+                        return 127
+                    try:
+                        ok, detail = probe_panfrost_gles(
+                            base,
+                            node,
+                            dri_file=system_dri,
+                            command=command,
+                            timeout=timeout,
+                            run=run,
+                            environment=system_panfrost_environment,
+                        )
+                    except Exception as exc:
+                        ok, detail = False, str(exc)
+                    if not ok:
+                        print(
+                            'nx302j: Panfrost GLES check failed: ' + detail,
+                            file=sys.stderr,
+                        )
+                        if not _exec_after_gate(
+                                execve, display_gate, UPSTREAM, [UPSTREAM], base):
+                            return 1
+                        return 127
+                try:
+                    if not _exec_after_gate(
+                            execve, display_gate, UPSTREAM, [UPSTREAM], env):
+                        return 1
+                    return 127
+                except Exception:
+                    pass
             if not _exec_after_gate(
                     execve, display_gate, UPSTREAM, [UPSTREAM], base):
                 return 1
             return 127
 
-    try:
-        if not _exec_after_gate(
-                execve, display_gate, UPSTREAM, [UPSTREAM], env):
-            return 1
-    except Exception:
-        if not _exec_after_gate(
-                execve, display_gate, UPSTREAM, [UPSTREAM], base):
-            return 1
+    if not _exec_after_gate(
+            execve, display_gate, UPSTREAM, [UPSTREAM], base):
+        return 1
     return 127
 
 

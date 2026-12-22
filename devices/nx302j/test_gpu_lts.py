@@ -421,6 +421,55 @@ class EnvironmentAndExec(unittest.TestCase):
         self.assertNotIn('LD_PRELOAD', env)
         self.assertEqual(env['LD_LIBRARY_PATH'], PANFROST_LIB)
 
+    def test_system_mesa_environment_uses_upstream_panfrost_without_private_libs(self):
+        env = self.launcher['system_panfrost_environment']({
+            'LIBGL_ALWAYS_SOFTWARE': '1',
+            'MESA_LOADER_DRIVER_OVERRIDE': 'softpipe',
+            'WLR_RENDERER': 'pixman',
+            'LIBGL_DRIVERS_PATH': PANFROST_DRI_DIR,
+            'LD_LIBRARY_PATH': PANFROST_LIB + ':/usr/local/lib',
+            'LD_PRELOAD': '/opt/nx-e5/nx-wlr.so:libudev.so.1',
+        })
+        self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
+        self.assertNotIn('LIBGL_DRIVERS_PATH', env)
+        self.assertEqual(env['LD_LIBRARY_PATH'], '/usr/local/lib')
+        self.assertEqual(env['LD_PRELOAD'], 'libudev.so.1')
+        self.assertEqual(env['MESA_LOADER_DRIVER_OVERRIDE'], 'panfrost')
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+
+    def test_system_mesa_execs_upstream_when_private_payload_is_absent(self):
+        dev_dir, sys_dir, _ = make_drm_fixture(self.root / 'drm-system')
+        system_lib = self.root / 'system-lib'
+        put(system_lib, 'libEGL.so.1', b'elf')
+        put(system_lib, 'libgallium-25.2.4.so', b'elf')
+        base = {
+            'WLR_RENDERER': 'pixman',
+            'MESA_LOADER_DRIVER_OVERRIDE': 'softpipe',
+            'LIBGL_DRIVERS_PATH': PANFROST_DRI_DIR,
+            'LD_LIBRARY_PATH': PANFROST_LIB + ':/usr/local/lib',
+        }
+        calls = []
+        self.launcher['main'](
+            [],
+            base,
+            dev_dir=dev_dir,
+            sys_dir=sys_dir,
+            dri_file=self.root / 'missing/panfrost_dri.so',
+            system_lib_dir=system_lib,
+            node_number=lambda path: (226, 128),
+            readlink=lambda path: '.../drivers/panfrost',
+            execve=lambda path, argv, env: calls.append((path, argv, dict(env))),
+        )
+        self.assertEqual(len(calls), 1)
+        path, argv, env = calls[0]
+        self.assertEqual(path, '/usr/libexec/e5-infoscreen/session.upstream')
+        self.assertEqual(argv, [path])
+        self.assertEqual(env['WLR_RENDERER'], 'gles2')
+        self.assertEqual(env['WLR_RENDER_DRM_DEVICE'], str(dev_dir / 'renderD128'))
+        self.assertEqual(env['MESA_LOADER_DRIVER_OVERRIDE'], 'panfrost')
+        self.assertNotIn('LIBGL_DRIVERS_PATH', env)
+        self.assertEqual(env['LD_LIBRARY_PATH'], '/usr/local/lib')
+
     def test_successful_probe_execs_upstream_with_clean_environment(self):
         dev_dir, sys_dir, _ = make_drm_fixture(self.root / 'drm-ok')
         dri = put(self.root, 'panfrost/lib/dri/panfrost_dri.so', b'elf')
@@ -483,6 +532,7 @@ class EnvironmentAndExec(unittest.TestCase):
                 self.launcher['main'](
                     [], base,
                     execve=lambda path, argv, env: calls.append((path, argv, env)),
+                    system_mesa=False,
                     **scenario,
                 )
                 self.assertEqual(len(calls), 1)

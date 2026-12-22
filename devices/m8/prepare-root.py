@@ -112,7 +112,11 @@ def prepare(base, root, defaults, profile='m8'):
         if p.is_file():
             put('usr/share/alsa/' + p.relative_to(TOP / 'rootfs/overlay/usr/share/alsa').as_posix(), source_bytes(p))
     stage_path = 'devices/t551m/configure-rootfs.py' if profile == 't551m' else f'devices/{profile}/stage.py'
-    runpy.run_path(str(TOP / stage_path))['stage'](root)
+    stage = runpy.run_path(str(TOP / stage_path))['stage']
+    if profile == 'nx302j':
+        stage(root, panfrost=True)
+    else:
+        stage(root)
     if profile != 'nx302j':
         for path in (root / 'etc/uci-defaults/90-e5',):
             hostname = {'e5': 'E5', 't551m': 'T551M', 'm8': 'VIPME-M8', 't512n': 'T512N', 'yuanhang41s': 'Yuanhang-41S', 'k1': 'Angelcare-K1', 'lym10k': 'LYM-10K', 'changxing60': 'Changxing-60', 'y60': 'Coolpad-Y60', 'nx302j': 'Xiaoniu'}[profile]

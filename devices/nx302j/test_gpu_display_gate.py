@@ -106,8 +106,6 @@ class GpuDisplayGateTests(unittest.TestCase):
             ),
             ("status", "sys/class/drm/card0-DSI-1/status", "disconnected\n"),
             ("mode", "sys/class/drm/card0-DSI-1/modes", "1080x1920\n"),
-            ("enabled", "sys/class/drm/card0-DSI-1/enabled", "disabled\n"),
-            ("dpms", "sys/class/drm/card0-DSI-1/dpms", "Off\n"),
             ("connector-id", "sys/class/drm/card0-DSI-1/connector_id", "0\n"),
         )
         for name, relative, value in scenarios:
@@ -121,6 +119,46 @@ class GpuDisplayGateTests(unittest.TestCase):
                 )
                 self.assertFalse(ok)
                 self.assertTrue(detail)
+
+    def test_launch_gate_allows_disabled_output_before_compositor(self):
+        write_text(
+            self.gate_root / "sys/class/drm/card0-DSI-1/enabled",
+            "disabled\n",
+        )
+        write_text(
+            self.gate_root / "sys/class/drm/card0-DSI-1/dpms",
+            "Off\n",
+        )
+        ok, detail = self.launcher["check_display_gate"](
+            root=self.gate_root,
+            window=120,
+        )
+        self.assertTrue(ok, detail)
+
+        ok, detail = self.launcher["check_display_gate"](
+            root=self.gate_root,
+            window=120,
+            require_active=True,
+        )
+        self.assertFalse(ok)
+        self.assertIn("enabled/dpms On", detail)
+
+    def test_post_start_health_requires_enabled_output(self):
+        for name, relative, value in (
+            ("enabled", "sys/class/drm/card0-DSI-1/enabled", "disabled\n"),
+            ("dpms", "sys/class/drm/card0-DSI-1/dpms", "Off\n"),
+        ):
+            with self.subTest(name=name):
+                root = self.base / ("health-" + name)
+                make_gate_root(root)
+                write_text(root / relative, value)
+                ok, detail = self.launcher["check_display_gate"](
+                    root=root,
+                    window=120,
+                    require_active=True,
+                )
+                self.assertFalse(ok)
+                self.assertIn("enabled/dpms On", detail)
 
     def test_recent_faults_block_and_stale_faults_age_out(self):
         scenarios = (
@@ -202,6 +240,20 @@ class GpuDisplayGateTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertIn("kernel log unavailable", detail)
+
+    def test_kernel_command_line_panic_tokens_do_not_block(self):
+        write_text(
+            self.gate_root / "dev/kmsg",
+            "<6>[  990.000000] Kernel command line: "
+            "softlockup_panic=1 hardlockup_panic=1 console=ttyS1\n"
+            "<6>[  991.000000] Unknown kernel command line parameters "
+            "\"hardlockup_panic=1\", will be passed to user space.\n",
+        )
+        ok, detail = self.launcher["check_display_gate"](
+            root=self.gate_root,
+            window=120,
+        )
+        self.assertTrue(ok, detail)
 
     def test_guarded_entrypoint_blocks_before_gpu_check_or_exec(self):
         exec_calls = []

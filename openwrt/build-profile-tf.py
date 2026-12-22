@@ -503,6 +503,12 @@ def audit(root, profile, release):
             path = android / name
             assert path.is_file() and path.stat().st_size, name
         assert not (android / 'proc').exists() and not (android / 'sys').exists()
+        session = root / 'usr/libexec/e5-infoscreen/session'
+        upstream_session = root / 'usr/libexec/e5-infoscreen/session.upstream'
+        assert session.is_file() and upstream_session.is_file(), 'NX302J GPU launcher'
+        assert b'NX302J_GPU_LTS_LAUNCHER_V1' in session.read_bytes(), 'NX302J GPU launcher'
+        assert (root / 'usr/lib/libEGL.so.1').is_file(), 'system libEGL is required'
+        assert list((root / 'usr/lib').glob('libgallium-*.so')), 'system libgallium is required'
     else:
         assert not any(android.iterdir()), 'opt/e5/android'
     for name in ('etc/e5/install.conf', 'etc/e5/sd-root', 'etc/e5/contacts.json', 'etc/e5-sms',

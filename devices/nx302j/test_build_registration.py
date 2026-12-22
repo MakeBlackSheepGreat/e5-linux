@@ -103,6 +103,8 @@ class BuildRegistration(unittest.TestCase):
         self.assertIn("stage_lts_runtime", source)
         self.assertIn("stage_ufi_plugin", source)
         self.assertIn("nx_ufi_openwrt", source)
+        self.assertIn("NX302J_GPU_LTS_LAUNCHER_V1", source)
+        self.assertIn("system libgallium is required", source)
         self.assertIn("ucode-mod-socket", source)
         self.assertLess(
             source.index("upstream/stage-root-modules.py"),
@@ -120,6 +122,12 @@ class BuildRegistration(unittest.TestCase):
         add = builder["host_apk_command"]("/bin/apk", "/root", "add", "pkg")
         self.assertIn("--no-scripts", add)
         self.assertEqual(add[-2:], ["add", "pkg"])
+
+    def test_clean_prepare_root_installs_nx302j_gpu_launcher(self):
+        source = (TOP / "devices/m8/prepare-root.py").read_text(
+            encoding="utf-8",
+        )
+        self.assertIn("stage(root, panfrost=True)", source)
 
     def test_nx302j_partition_update_accepts_existing_mu300root_name(self):
         stage = (TOP / "openwrt/device-stage-part-update.sh").read_text(encoding="utf-8")
