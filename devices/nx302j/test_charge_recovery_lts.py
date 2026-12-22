@@ -52,6 +52,8 @@ static const struct of_device_id sc27xx_fgu_of_match[] = {
 };
 '''
 
+HEALTH_FIXTURE = MODULE['_NX_HEALTH_OLD']
+
 
 def fake_kernel(root):
     files = {
@@ -210,6 +212,57 @@ class ChargeRecoveryTests(unittest.TestCase):
         self.assertIn('unexpected NX302J charger ID', patched)
         self.assertIn('info->bq256xx_def_ichg = 3000000;', patched)
         self.assertIn('info->bq256xx_def_vbatreg = 4400000;', patched)
+
+    def test_nx_health_reads_charge_fault_register_and_is_idempotent(self):
+        patched = MODULE['_nx_health'](HEALTH_FIXTURE)
+        self.assertEqual(MODULE['_nx_health'](patched), patched)
+        self.assertIn('} else if (state.chrg_fault) {', patched)
+        self.assertNotIn('switch (state.chrg_stat)', patched)
+        self.assertIn('switch (state.chrg_fault)', patched)
+        self.assertIn('case BQ256XX_CHRG_FAULT_INPUT:', patched)
+        self.assertIn('case BQ256XX_CHRG_FAULT_THERM:', patched)
+        self.assertIn('case BQ256XX_CHRG_FAULT_CST_EXPIRE:', patched)
+        # The NTC table stays in its own else branch so its default cannot
+        # erase a charging safety fault.
+        self.assertIn('} else {\n\t\t\tswitch (state.ntc_fault)', patched)
+        self.assertEqual(patched.count('POWER_SUPPLY_HEALTH_GOOD'), 1)
+        self.assertEqual(patched.count('POWER_SUPPLY_HEALTH_UNSPEC_FAILURE'), 1)
+        # The watchdog and battery over-voltage checks stay first.
+        self.assertLess(patched.index('state.wdt_fault'),
+                        patched.index('state.chrg_fault'))
+        self.assertLess(patched.index('state.bat_fault'),
+                        patched.index('state.chrg_fault'))
+
+    def test_nx_health_rejects_missing_or_duplicated_block(self):
+        with self.assertRaisesRegex(
+            MODULE['RecoveryError'], 'unexpected NX302J charger health block'
+        ):
+            MODULE['_nx_health']('static int unrelated;\n')
+        doubled = HEALTH_FIXTURE + HEALTH_FIXTURE
+        with self.assertRaisesRegex(
+            MODULE['RecoveryError'], 'unexpected NX302J charger health block'
+        ):
+            MODULE['_nx_health'](doubled)
+        with self.assertRaisesRegex(
+            MODULE['RecoveryError'], 'both old and new forms'
+        ):
+            MODULE['_nx_health'](MODULE['_NX_HEALTH_NEW'] + HEALTH_FIXTURE)
+
+    def test_nx_policy_applies_health_fix_after_limits(self):
+        source = (
+            HEALTH_FIXTURE
+            + '#define BQ2560X_CHG_ICHG_MAX_uA\t\t1980000\n'
+            + '#define BQ2560X_CHG_VBATREG_MAX_uV\t4208000\n'
+            + '\tret = bq->chip_info->bq256xx_set_iindpm(bq, iindpm);\n'
+            + '\tiindpm = clamp(iindpm, BQ256XX_IINDPM_MIN_uA, BQ256XX_IINDPM_MAX_uA);\n'
+            + '\t\tdev_info(dev, "part %u, rev %u' + chr(92) + 'n", (part >> 3) & 0xf, part & 0x3);\n'
+            + '\t\tinfo->has_usb_detect = true;\n\t\tbq->chip_info = info;\n'
+        )
+        patched = MODULE['_nx_policy'](source)
+        self.assertEqual(MODULE['_nx_policy'](patched), patched)
+        self.assertIn('3000000', patched)
+        self.assertIn('4400000', patched)
+        self.assertIn('} else if (state.chrg_fault) {', patched)
 
     def test_real_git_apply_runs_offline_on_a_staged_file(self):
         if shutil.which('git') is None:

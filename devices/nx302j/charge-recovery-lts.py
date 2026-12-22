@@ -296,6 +296,128 @@ def _nx_limits(source):
     return source
 
 
+_NX_HEALTH_OLD = """\
+\tcase POWER_SUPPLY_PROP_HEALTH:
+\t\tval->intval = POWER_SUPPLY_HEALTH_UNKNOWN;
+\t\tif (state.wdt_fault) {
+\t\t\tval->intval =
+\t\t\t\tPOWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
+\t\t} else if (state.bat_fault) {
+\t\t\tval->intval = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
+\t\t} else {
+\t\t\tswitch (state.chrg_stat) {
+\t\t\tcase BQ256XX_CHRG_FAULT_INPUT:
+\t\t\t\tval->intval =
+\t\t\t\t\tPOWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_CHRG_FAULT_THERM:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_OVERHEAT;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_CHRG_FAULT_CST_EXPIRE:
+\t\t\t\tval->intval =
+\t\t\t\tPOWER_SUPPLY_HEALTH_SAFETY_TIMER_EXPIRE;
+\t\t\t\tbreak;
+\t\t\tdefault:
+\t\t\t\tbreak;
+\t\t\t}
+
+\t\t\tswitch (state.ntc_fault) {
+\t\t\tcase BQ256XX_NTC_FAULT_WARM:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_WARM;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_NTC_FAULT_COOL:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_COOL;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_NTC_FAULT_COLD:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_COLD;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_NTC_FAULT_HOT:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_HOT;
+\t\t\t\tbreak;
+\t\t\tdefault:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_GOOD;
+\t\t\t\tbreak;
+\t\t\t}
+\t\t}
+\t\tbreak;
+"""
+
+_NX_HEALTH_NEW = """\
+\tcase POWER_SUPPLY_PROP_HEALTH:
+\t\tval->intval = POWER_SUPPLY_HEALTH_UNKNOWN;
+\t\tif (state.wdt_fault) {
+\t\t\tval->intval =
+\t\t\t\tPOWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
+\t\t} else if (state.bat_fault) {
+\t\t\tval->intval = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
+\t\t} else if (state.chrg_fault) {
+\t\t\t/*
+\t\t\t * NX302J: REG09 CHRG_FAULT names the charging fault;
+\t\t\t * REG08 CHRG_STAT is a charging phase, not a fault code.
+\t\t\t * The NTC table must not overwrite a charging safety fault.
+\t\t\t */
+\t\t\tswitch (state.chrg_fault) {
+\t\t\tcase BQ256XX_CHRG_FAULT_INPUT:
+\t\t\t\tval->intval =
+\t\t\t\t\tPOWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_CHRG_FAULT_THERM:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_OVERHEAT;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_CHRG_FAULT_CST_EXPIRE:
+\t\t\t\tval->intval =
+\t\t\t\tPOWER_SUPPLY_HEALTH_SAFETY_TIMER_EXPIRE;
+\t\t\t\tbreak;
+\t\t\tdefault:
+\t\t\t\tbreak;
+\t\t\t}
+\t\t} else {
+\t\t\tswitch (state.ntc_fault) {
+\t\t\tcase BQ256XX_NTC_FAULT_WARM:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_WARM;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_NTC_FAULT_COOL:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_COOL;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_NTC_FAULT_COLD:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_COLD;
+\t\t\t\tbreak;
+\t\t\tcase BQ256XX_NTC_FAULT_HOT:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_HOT;
+\t\t\t\tbreak;
+\t\t\tdefault:
+\t\t\t\tval->intval = POWER_SUPPLY_HEALTH_GOOD;
+\t\t\t\tbreak;
+\t\t\t}
+\t\t}
+\t\tbreak;
+"""
+
+
+def _nx_health(source):
+    """Decode REG09 CHRG_FAULT for NX302J and keep charger faults visible.
+
+    The pinned linux-lts-e5 bq256xx driver switches on ``state.chrg_stat``
+    (REG08 charging phase) with ``BQ256XX_CHRG_FAULT_*`` constants, while the
+    computed ``state.chrg_fault`` (REG09 bits 5:4) is never read.  A normal
+    fast-charge phase happens to equal the input-fault code, and the NTC
+    table's ``default`` overwrites every charging fault with GOOD.  NX302J
+    uses this charger for real charging and safety limits, so decode the
+    fault bits and keep watchdog, battery and charging faults ahead of NTC.
+    """
+    if _NX_HEALTH_NEW in source:
+        if _NX_HEALTH_OLD in source:
+            raise RecoveryError('charger health contains both old and new forms')
+        return source
+    if source.count(_NX_HEALTH_OLD) != 1:
+        raise RecoveryError('unexpected NX302J charger health block')
+    return source.replace(_NX_HEALTH_OLD, _NX_HEALTH_NEW, 1)
+
+
+def _nx_policy(source):
+    return _nx_health(_nx_limits(source))
+
+
 def _validate_sources(sources):
     state = _patch_state(sources)
     missing = [name for name, applied in state.items() if not applied]
@@ -304,7 +426,7 @@ def _validate_sources(sources):
     _matched, added = match_charger_tables(sources[BQ])
     if added:
         raise RecoveryError('charger compatible matching is incomplete')
-    if _native_lts_power(sources) and _nx_limits(sources[BQ]) != sources[BQ]:
+    if _native_lts_power(sources) and _nx_policy(sources[BQ]) != sources[BQ]:
         raise RecoveryError('NX302J charger policy missing')
 
 
@@ -376,7 +498,7 @@ def _stage(kernel, affected, bundle):
             for relative in affected
         }
     if native_only:
-        staged[BQ] = _nx_limits(staged[BQ].decode('utf-8')).encode('utf-8')
+        staged[BQ] = _nx_policy(staged[BQ].decode('utf-8')).encode('utf-8')
     staged_sources = {
         relative: data.decode('utf-8')
         for relative, data in staged.items()
