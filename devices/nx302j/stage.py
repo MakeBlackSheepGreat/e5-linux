@@ -816,7 +816,7 @@ SCREEN_POWER_MARKER = 'NX302J power supply paths:'
 
 
 def stage_screen_power_paths(root):
-    """Adapt upstream infoscreen battery reads to this board's power_supply names."""
+    """Adapt upstream infoscreen board reads to NX302J power and LAN values."""
     root = Path(root).resolve()
     api = root / 'usr/share/e5-infoscreen/api.uc'
     settings = root / 'usr/share/e5-infoscreen/settings.uc'
@@ -829,6 +829,7 @@ def stage_screen_power_paths(root):
     if api.is_symlink() or settings.is_symlink():
         raise ValueError('Infoscreen power path target is a symlink')
     api_text = api.read_text(encoding='utf-8').replace('\r\n', '\n')
+    original_api_text = api_text
     settings_text = settings.read_text(encoding='utf-8').replace('\r\n', '\n')
     changed = []
 
@@ -865,6 +866,30 @@ def stage_screen_power_paths(root):
         if api_text.count(old_paused) != 1:
             raise ValueError('Recognized infoscreen paused-state anchor is missing')
         api_text = api_text.replace(old_paused, new_paused, 1)
+
+    if 'function lan_ipv4()' not in api_text:
+        old_system = 'function system_status() {'
+        lan_helper = (
+            "function lan_ipv4() {\n"
+            "\tlet value = cursor().get('network', 'lan', 'ipaddr');\n"
+            "\tif (type(value) == 'array') value = length(value) ? value[0] : null;\n"
+            "\tif (type(value) == 'string') value = split(value, '/')[0];\n"
+            "\treturn type(value) == 'string' && length(value) ? value : '192.168.9.1';\n"
+            "}\n\n"
+        )
+        if api_text.count(old_system) != 1:
+            raise ValueError('Recognized infoscreen system function anchor is missing')
+        api_text = api_text.replace(old_system, lan_helper + old_system, 1)
+        old_lan = "\t\tlan_ip: '192.168.9.1'\n"
+        new_lan = "\t\tlan_ip: lan_ipv4()\n"
+        if api_text.count(old_lan) != 1:
+            raise ValueError('Recognized infoscreen LAN address anchor is missing')
+        api_text = api_text.replace(old_lan, new_lan, 1)
+    elif (api_text.count('function lan_ipv4()') != 1 or
+          api_text.count('lan_ip: lan_ipv4()') != 1):
+        raise ValueError('Partial NX302J infoscreen LAN address adaptation')
+
+    if api_text != original_api_text:
         if _write_planned_file(
             root,
             'usr/share/e5-infoscreen/api.uc',

@@ -1596,6 +1596,10 @@ class Identity(unittest.TestCase):
             self.assertNotIn('/tmp/run/e5-charge/stopped', api)
             self.assertIn('capacity != null && capacity > 100 ? 100 : capacity',
                           api)
+            self.assertIn('function lan_ipv4()', api)
+            self.assertIn("cursor().get('network', 'lan', 'ipaddr')", api)
+            self.assertIn('lan_ip: lan_ipv4()', api)
+            self.assertNotIn("lan_ip: '192.168.9.1'", api)
             self.assertIn('/sys/class/power_supply/sc27xx-fgu/current_now',
                           settings)
             self.assertNotIn('/sys/class/power_supply/battery/current_now',
