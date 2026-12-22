@@ -215,6 +215,16 @@ def prepare_full_stage_root(root, *, aurora=True):
 
 
 class Identity(unittest.TestCase):
+    def test_upstream_removed_sms_page_is_not_restaged(self):
+        module = load_stage()
+        for relative in (
+            'usr/share/luci/menu.d/luci-app-e5-sms.json',
+            'www/luci-static/resources/view/e5-sms/sms.js',
+            'www/luci-static/resources/view/e5-sms/sms.css',
+        ):
+            with self.subTest(relative=relative):
+                self.assertNotIn(relative, module['UPSTREAM_E5_FILES'])
+
     def test_wrong_or_missing_profile_is_rejected_before_writes(self):
         stage = load_stage()['stage_identity']
         for profile in ('changxing60', None):

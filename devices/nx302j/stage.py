@@ -164,15 +164,6 @@ UPSTREAM_E5_FILES = {
         'openwrt/overlay/usr/share/rpcd/ucode/e5-sms.uc', 0o644, None),
     'usr/share/rpcd/acl.d/luci-app-e5-sms.json': (
         'openwrt/overlay/usr/share/rpcd/acl.d/luci-app-e5-sms.json', 0o644, None),
-    'www/luci-static/resources/view/e5-sms/sms.js': (
-        'openwrt/overlay/www/luci-static/resources/view/e5-sms/sms.js',
-        0o644, None),
-    'www/luci-static/resources/view/e5-sms/sms.css': (
-        'openwrt/overlay/www/luci-static/resources/view/e5-sms/sms.css',
-        0o644, None),
-    'usr/share/luci/menu.d/luci-app-e5-sms.json': (
-        'openwrt/overlay/usr/share/luci/menu.d/luci-app-e5-sms.json',
-        0o644, None),
     'usr/libexec/unisoc-modem/traffic-alert.uc': (
         'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/traffic-alert.uc',
         0o644, None),
@@ -1548,7 +1539,11 @@ def _stage_ufi_overlay(root):
             (runtime_report, hotspot_report, ufi_report),
         )
 
-    changed = runtime_stage['_write_outputs'](root, combined)
+    changed = list(runtime_stage['_write_outputs'](root, combined))
+    for relative in hotspot_stage['cleanup_legacy_luci'](root):
+        if relative not in changed:
+            changed.append(relative)
+    changed = tuple(changed)
     runtime_files = set(runtime_report['files'])
     hotspot_files = set(hotspot_report['files'])
     ufi_files = set(ufi_report['files'])

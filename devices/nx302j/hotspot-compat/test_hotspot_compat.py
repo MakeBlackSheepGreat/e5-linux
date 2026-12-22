@@ -16,7 +16,6 @@ HERE = Path(__file__).resolve().parent
 E5_ROOT = HERE.parents[2]
 NODE = shutil.which('node')
 HARNESS = HERE / 'ucode_harness.cjs'
-RPC = HERE / 'hotspot-rpc.uc'
 STANDARD_UCI = HERE / 'hotspot-standard-uci.uc'
 E5_UPSTREAM = E5_ROOT / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/hotspot.uc'
 COMMON_API_UPSTREAM = E5_ROOT / 'devices/common/infoscreen/base/api.uc'
@@ -152,18 +151,10 @@ class StandardBackendTests(unittest.TestCase):
         self.assertFalse((HERE / 'hotspot.uc').exists())
         self.assertFalse((HERE / 'hotspot-bridge.uc').exists())
         self.assertFalse((HERE / 'nx_hotspot.py').exists())
-
-    def test_hotspot_rpc_imports_board_module_not_upstream_or_legacy(self):
-        source = RPC.read_text(encoding='utf8')
-        self.assertIn(
-            "import * as hotspot from '/usr/libexec/nx302j/hotspot-uci.uc';",
-            source,
-        )
-        self.assertNotIn(
-            "import * as hotspot from '/usr/libexec/unisoc-modem/hotspot.uc';",
-            source,
-        )
-        self.assertNotIn('/opt/nx-e5/nx-hotspot.uc', source)
+        self.assertFalse((HERE / 'hotspot-rpc.uc').exists())
+        self.assertFalse((HERE / 'nxhotspot').exists())
+        self.assertFalse((HERE / 'nx-hotspot.js').exists())
+        self.assertFalse((HERE / 'luci-app-nx-hotspot.json').exists())
 
     def test_snapshot_projects_existing_wireless_values_without_secret(self):
         reply = run_ucode(STANDARD_UCI, scenario({'name': 'snapshot'}))
@@ -438,27 +429,6 @@ class StandardBackendTests(unittest.TestCase):
         self.assertGreaterEqual(failed['ubus']['connects'], 2)
         self.assertEqual(failed['ubus']['connects'], failed['ubus']['disconnects'])
         self.assertEqual(failed['ubus']['live'], 0)
-
-    def test_local_rpc_adapter_uses_standard_backend(self):
-        listed = run_ucode(RPC, {'rpc': True, 'argv': ['list']})['result']
-        self.assertEqual(listed, {
-            'status': {},
-            'set': {'enabled': False},
-            'update': {'ssid': 'String', 'password': 'String'},
-        })
-        status = run_ucode(RPC, {
-            'rpc': True,
-            'argv': ['call', 'status'],
-            'snapshotResult': {'available': True, 'ssid': 'NX302J-Fixture'},
-        })['result']
-        self.assertTrue(status['available'])
-        updated = run_ucode(RPC, {
-            'rpc': True,
-            'argv': ['call', 'update'],
-            'stdin': json.dumps({'ssid': 'Renamed'}),
-            'hotspotUpdateResult': {'ok': True, 'applied': ['ssid']},
-        })['result']
-        self.assertEqual(updated, {'ok': True, 'applied': ['ssid']})
 
     def test_standard_backend_has_no_private_owner_or_legacy_config_paths(self):
         source = STANDARD_UCI.read_text(encoding='utf8')

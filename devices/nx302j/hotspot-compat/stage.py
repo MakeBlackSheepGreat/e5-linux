@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 from pathlib import Path, PurePosixPath
 import stat
@@ -47,10 +46,16 @@ RPCD_HOTSPOT = 'usr/libexec/rpcd/nxhotspot'
 LUCI_VIEW = 'www/luci-static/resources/view/network/nx-hotspot.js'
 LUCI_MENU_APP = 'usr/share/luci/menu.d/luci-app-nx-hotspot.json'
 MARKER = 'NX302J_STANDARD_UCI_HOTSPOT_V1'
-LEGACY_MARKER = 'NX302J_HOTSPOT_COMPAT_V1'
-LUCI_MARKER = 'NX302J_HOTSPOT_LUCI_V1'
-LUCI_VIEW_MARKER = 'NX302J_HOTSPOT_LUCI_VIEW_V1'
+LEGACY_LUCI_MARKER = 'NX302J_HOTSPOT_LUCI_V1'
+LEGACY_LUCI_VIEW_MARKER = 'NX302J_HOTSPOT_LUCI_VIEW_V1'
 RPC_MARKER = 'NX302J_HOTSPOT_RPC_V1'
+
+LEGACY_LUCI_FILES = (
+    (HOTSPOT_RPC, RPC_MARKER),
+    (RPCD_HOTSPOT, RPC_MARKER),
+    (LUCI_VIEW, LEGACY_LUCI_VIEW_MARKER),
+    (LUCI_MENU_APP, 'admin/network/nx-hotspot'),
+)
 
 UPSTREAM_HOTSPOT_SOURCE = (
     E5_ROOT
@@ -143,77 +148,6 @@ DASH_NEW = """// NX302J_STANDARD_UCI_HOTSPOT_V1: use the UCI/netifd hotspot runt
 function wifi_status(c,runtime) {
     let ap=hotspot.config(c), radio=hotspot.runtime()?.[ap.radio], live=null;
 """
-
-LUCI_INSERT_OLD = "const isReadonlyView=!L.hasViewPermission();"
-LUCI_INSERT_NEW = """const isReadonlyView=!L.hasViewPermission();
-// NX302J_HOTSPOT_LUCI_V1
-const callNxHotspotStatus=rpc.declare({object:'nxhotspot',method:'status',expect:{}});function createNxHotspot(status){const channel=status.channel??null;const frequency=(status.freq!=null&&status.freq>0)?Number((status.freq/1000).toFixed(3)):null;const encryption=status.secured?'WPA2-PSK':_('None');const network={isNxHotspot:true,getName:()=>'nx_ap0',getWifiDeviceName:()=>'wlan0',getID:()=>0,get:opt=>opt=='disabled'?(status.up?'0':'1'):null,isUp:()=>status.up===true,getMode:()=>'ap',getActiveMode:()=>'Master',getActiveModeI18n:()=>_('Access Point'),getSSID:()=>status.ssid||'',getActiveSSID:()=>status.ssid||'',getBSSID:()=>null,getActiveBSSID:()=>null,getActiveEncryption:()=>encryption,getChannel:()=>channel,getFrequency:()=>frequency,getBitRate:()=>null,getSignal:()=>0,getNoise:()=>0,getSignalPercent:()=>status.up?100:-1,getTXPower:()=>null,getCountryCode:()=>'00',getIfname:()=>'wlan0',getNetworkNames:()=>[],getNetworks:()=>[],getVlans:()=>[],getAssocList:()=>Promise.resolve([]),isClientDisconnectSupported:()=>false,getShortName:()=>'%s "%s"'.format(_('Access Point'),status.ssid||'wlan0'),getI18n:()=>'%s "%s" (wlan0)'.format(_('Wireless Network'),status.ssid||'wlan0')};const radio={isNxHotspot:true,getName:()=>'wlan0',getI18n:()=>'NX302J standalone Wi-Fi',isUp:()=>status.up===true,getWifiNetworks:()=>Promise.resolve([network]),getChannel:()=>channel,getFrequency:()=>frequency,getBitRate:()=>null,getSignal:()=>0,getNoise:()=>0,getSignalPercent:()=>status.up?100:-1};return {radio:radio,network:network};}"""
-
-LUCI_STATUS_OLD = (
-    "const disabled=(radioNet.get('disabled')=='1'||uci.get('wireless',"
-    "radioNet.getWifiDeviceName(),'disabled')=='1');const is_assoc=(bssid&&"
-    "bssid!='00:00:00:00:00:00'&&channel&&mode!='Unknown'&&!disabled);"
-)
-LUCI_STATUS_NEW = (
-    "const is_nx=radioNet.isNxHotspot===true;const disabled=(radioNet.get("
-    "'disabled')=='1'||uci.get('wireless',radioNet.getWifiDeviceName(),"
-    "'disabled')=='1');const is_assoc=is_nx?(radioNet.isUp()&&channel!=null&&"
-    "mode!='Unknown'):(bssid&&bssid!='00:00:00:00:00:00'&&channel&&"
-    "mode!='Unknown'&&!disabled);"
-)
-LUCI_STATUS_TEXT_OLD = """else if(!is_assoc)
-status_text=E('em',disabled?_('Wireless is disabled'):_('Wireless is not associated'));return L.itemlist"""
-LUCI_STATUS_TEXT_NEW = """else if(is_nx&&radioNet.isUp())
-status_text=E('em',_('Managed by NX302J standard UCI hotspot'));else if(!is_assoc)
-status_text=E('em',disabled?_('Wireless is disabled'):_('Wireless is not associated'));return L.itemlist"""
-LUCI_ENCRYPTION_OLD = (
-    "_('Encryption'),(!changecount&&is_assoc)?radioNet.getActiveEncryption()"
-    "??_('None'):null,'',status_text"
-)
-LUCI_ENCRYPTION_NEW = (
-    "_('Encryption'),(is_nx||(!changecount&&is_assoc))?"
-    "radioNet.getActiveEncryption()??_('None'):null,'',status_text"
-)
-LUCI_BUTTONS_OLD = (
-    "btns[0].disabled=isReadonlyView||busy;btns[1].disabled="
-    "(isReadonlyView&&radioDev)||busy;btns[2].disabled=isReadonlyView||busy;"
-)
-LUCI_BUTTONS_NEW = (
-    "btns.forEach(function(btn){btn.disabled=isReadonlyView||busy;});"
-)
-LUCI_LOAD_OLD = (
-    "s.load=function(){return network.getWifiDevices().then(L.bind(function("
-    "radios){this.radios=radios.sort(function(a,b){return a.getName()>b."
-    "getName();});const tasks=[];radios.forEach(radio=>{tasks.push(radio."
-    "getWifiNetworks());});return Promise.all(tasks);},this)).then(L.bind("
-    "function(data){this.wifis=[];data.forEach(d=>{this.wifis.push.apply(this."
-    "wifis,d);});},this));};"
-)
-LUCI_LOAD_NEW = (
-    "s.load=function(){return Promise.all([network.getWifiDevices(),"
-    "callNxHotspotStatus().catch(function(){return null;})]).then(L.bind("
-    "function(values){this.radios=values[0].sort(function(a,b){return a."
-    "getName()>b.getName();});const tasks=[];this.radios.forEach(radio=>{"
-    "tasks.push(radio.getWifiNetworks());});return Promise.all(tasks).then("
-    "L.bind(function(data){this.wifis=[];data.forEach(d=>{this.wifis.push."
-    "apply(this.wifis,d);});const nx=values[1];if(nx&&nx.available===true&&!"
-    "this.radios.some(r=>r.getName()=='wlan0')&&!this.wifis.some(w=>w."
-    "getWifiDeviceName()=='wlan0')){const pair=createNxHotspot(nx);this.radios."
-    "push(pair.radio);this.wifis.push(pair.network);}},this));},this));};"
-)
-LUCI_ACTIONS_OLD = (
-    "s.renderRowActions=function(section_id){const inst=this."
-    "lookupRadioOrNetwork(section_id);let btns;if(inst.getWifiNetworks){"
-)
-LUCI_ACTIONS_NEW = (
-    "s.renderRowActions=function(section_id){const inst=this."
-    "lookupRadioOrNetwork(section_id);let btns;if(inst.isNxHotspot){btns=["
-    "E('button',{'class':'cbi-button cbi-button-action important','title':_("
-    "'Manage the NX302J standalone hotspot'),'click':function(ev){ev."
-    "preventDefault();window.location.href=L.url('admin/network/nx-hotspot');}},"
-    "_('Manage hotspot'))];}else if(inst.getWifiNetworks){"
-)
-
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -359,106 +293,10 @@ def patch_e5_dash(raw: bytes) -> bytes:
     return restore_e5_dash(raw)[0]
 
 
-def patch_luci_wireless(raw: bytes) -> bytes:
-    text = _decode_lf(raw, LUCI_WIRELESS)
-    digest = _sha256(text.encode('utf-8'))
-    if LUCI_MARKER in text:
-        if digest not in PATCHED_LUCI_WIRELESS_SHA256S:
-            raise ValueError('patched wireless.js marker has unknown content')
-        return text.encode('utf-8')
-    if digest not in UPSTREAM_LUCI_WIRELESS_SHA256:
-        raise ValueError('unknown wireless.js source sha256: ' + digest)
-    replacements = (
-        (LUCI_INSERT_OLD, LUCI_INSERT_NEW, 'wireless.js view state'),
-        (LUCI_STATUS_OLD, LUCI_STATUS_NEW, 'wireless.js network status'),
-        (LUCI_STATUS_TEXT_OLD, LUCI_STATUS_TEXT_NEW, 'wireless.js status text'),
-        (LUCI_ENCRYPTION_OLD, LUCI_ENCRYPTION_NEW, 'wireless.js encryption'),
-        (LUCI_BUTTONS_OLD, LUCI_BUTTONS_NEW, 'wireless.js row buttons'),
-        (LUCI_LOAD_OLD, LUCI_LOAD_NEW, 'wireless.js load'),
-        (LUCI_ACTIONS_OLD, LUCI_ACTIONS_NEW, 'wireless.js row actions'),
-    )
-    for old, new, label in replacements:
-        if text.count(old) != 1:
-            raise ValueError('unrecognized ' + label + ' hotspot anchor')
-        text = text.replace(old, new, 1)
-    if text.count(LUCI_MARKER) != 1:
-        raise ValueError('wireless.js hotspot marker mismatch')
-    encoded = text.encode('utf-8')
-    if _sha256(encoded) not in PATCHED_LUCI_WIRELESS_SHA256S:
-        raise ValueError('patched wireless.js hash mismatch')
-    return encoded
-
-
-def _json_bytes(value: object) -> bytes:
-    return (
-        json.dumps(value, ensure_ascii=False, indent='\t') + '\n'
-    ).encode('utf-8')
-
-
-def patch_luci_menu(raw: bytes) -> bytes:
-    text = _decode_lf(raw, LUCI_MENU)
-    digest = _sha256(text.encode('utf-8'))
-    if digest == PATCHED_LUCI_MENU_SHA256:
-        return text.encode('utf-8')
-    if digest not in UPSTREAM_LUCI_MENU_SHA256:
-        raise ValueError('unknown luci-mod-network menu source sha256: ' + digest)
-    try:
-        menu = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ValueError('invalid luci-mod-network menu JSON') from exc
-    try:
-        depends = menu['admin/network/wireless']['depends']
-    except (KeyError, TypeError):
-        raise ValueError('unrecognized standard wireless menu entry') from None
-    if not isinstance(depends, dict):
-        raise ValueError('invalid standard wireless menu dependencies')
-    depends.pop('uci', None)
-    depends['acl'] = ['luci-mod-network-config']
-    encoded = _json_bytes(menu)
-    if _sha256(encoded) != PATCHED_LUCI_MENU_SHA256:
-        raise ValueError('patched luci-mod-network menu hash mismatch')
-    return encoded
-
-
-def patch_luci_acl(raw: bytes) -> bytes:
-    text = _decode_lf(raw, LUCI_ACL)
-    digest = _sha256(text.encode('utf-8'))
-    if digest == PATCHED_LUCI_ACL_SHA256:
-        return text.encode('utf-8')
-    if digest not in UPSTREAM_LUCI_ACL_SHA256:
-        raise ValueError('unknown luci-mod-network ACL source sha256: ' + digest)
-    try:
-        acl = json.loads(text)
-        role = acl['luci-mod-network-config']
-        role['read']['ubus']['nxhotspot'] = ['status']
-        role['write']['ubus']['nxhotspot'] = ['set', 'update']
-    except (json.JSONDecodeError, KeyError, TypeError):
-        raise ValueError('unrecognized luci-mod-network ACL structure') from None
-    encoded = _json_bytes(acl)
-    if _sha256(encoded) != PATCHED_LUCI_ACL_SHA256:
-        raise ValueError('patched luci-mod-network ACL hash mismatch')
-    return encoded
-
-
-def _optional_template(filename: str, marker: str) -> bytes:
-    path = HERE / filename
-    if path.is_symlink() or not path.is_file():
-        raise ValueError('missing ' + filename + ' template')
-    text = _decode_lf(path.read_bytes(), filename + ' template')
-    if text.count(marker) != 1:
-        raise ValueError(filename + ' template marker mismatch')
-    if not text.endswith('\n'):
-        text += '\n'
-    return text.encode('utf-8')
-
-
 def files(
     *,
     api: bytes | None = None,
     dash: bytes | None = None,
-    luci_wireless: bytes | None = None,
-    luci_menu: bytes | None = None,
-    luci_acl: bytes | None = None,
 ) -> dict[str, tuple[bytes, int]]:
     outputs: dict[str, tuple[bytes, int]] = {
         HOTSPOT: (_upstream_hotspot_bytes(), 0o644),
@@ -472,20 +310,6 @@ def files(
         restored, needs_write = restore_e5_dash(dash)
         if needs_write:
             outputs[E5_DASH] = (restored, 0o644)
-    luci_inputs = (luci_wireless, luci_menu, luci_acl)
-    if any(value is not None for value in luci_inputs):
-        if not all(value is not None for value in luci_inputs):
-            raise ValueError('LuCI hotspot inputs must be supplied together')
-        outputs.update({
-            LUCI_WIRELESS: (patch_luci_wireless(luci_wireless), 0o644),
-            LUCI_MENU: (patch_luci_menu(luci_menu), 0o644),
-            LUCI_ACL: (patch_luci_acl(luci_acl), 0o644),
-            HOTSPOT_RPC: (_optional_template('hotspot-rpc.uc', RPC_MARKER), 0o644),
-            RPCD_HOTSPOT: (_optional_template('nxhotspot', RPC_MARKER), 0o755),
-            LUCI_VIEW: (_optional_template('nx-hotspot.js', LUCI_VIEW_MARKER), 0o644),
-            LUCI_MENU_APP: (_optional_template(
-                'luci-app-nx-hotspot.json', 'admin/network/nx-hotspot'), 0o644),
-        })
     return outputs
 
 
@@ -553,6 +377,74 @@ def _optional_input(root: Path, name: str) -> bytes | None:
         raise ValueError('Cannot read offline-root input ' + name + ': ' + str(exc)) from exc
 
 
+def _validate_upstream_luci(root: Path) -> None:
+    checks = (
+        (
+            LUCI_WIRELESS,
+            'wireless.js',
+            UPSTREAM_LUCI_WIRELESS_SHA256,
+            PATCHED_LUCI_WIRELESS_SHA256S,
+        ),
+        (
+            LUCI_MENU,
+            'luci-mod-network menu',
+            UPSTREAM_LUCI_MENU_SHA256,
+            frozenset((PATCHED_LUCI_MENU_SHA256,)),
+        ),
+        (
+            LUCI_ACL,
+            'luci-mod-network ACL',
+            UPSTREAM_LUCI_ACL_SHA256,
+            frozenset((PATCHED_LUCI_ACL_SHA256,)),
+        ),
+    )
+    for name, label, upstream, patched in checks:
+        raw = _optional_input(root, name)
+        if raw is None:
+            continue
+        normalized = _lf_bytes(raw)
+        digest = _sha256(normalized)
+        if digest in upstream:
+            continue
+        if digest in patched:
+            raise ValueError(
+                'legacy NX hotspot LuCI patch requires clean upstream LuCI: '
+                + name
+            )
+        if name == LUCI_WIRELESS and LEGACY_LUCI_MARKER in _decode_lf(raw, name):
+            raise ValueError(
+                'legacy NX hotspot LuCI patch requires clean upstream LuCI: '
+                + name
+            )
+        raise ValueError('unknown ' + label + ' source sha256: ' + digest)
+
+
+def _legacy_luci_plan(root: Path) -> list[tuple[str, Path]]:
+    pending: list[tuple[str, Path]] = []
+    for name, marker in LEGACY_LUCI_FILES:
+        path = _check_components(root, name, output=False)
+        if not os.path.lexists(path):
+            continue
+        if not path.is_file():
+            raise ValueError('Legacy NX hotspot path is not a file: ' + name)
+        text = _decode_lf(path.read_bytes(), name)
+        if marker not in text:
+            raise ValueError(
+                'Refusing to remove unrecognized legacy NX hotspot file: ' + name
+            )
+        pending.append((name, path))
+    return pending
+
+
+def cleanup_legacy_luci(root: Path) -> tuple[str, ...]:
+    """Remove the retired nxhotspot RPC, view and menu from an offline root."""
+    root = _check_root(root)
+    pending = _legacy_luci_plan(root)
+    for _name, path in pending:
+        path.unlink()
+    return tuple(sorted(name for name, _path in pending))
+
+
 def _expected_files(root: Path) -> dict[str, tuple[bytes, int]]:
     template = _template_bytes()
     upstream = _upstream_hotspot_bytes()
@@ -561,18 +453,10 @@ def _expected_files(root: Path) -> dict[str, tuple[bytes, int]]:
         if not hotspot.is_file():
             raise ValueError('Offline-root input is not a file: ' + HOTSPOT)
         _inspect_hotspot(hotspot.read_bytes(), template, upstream)
-    wireless = _optional_input(root, LUCI_WIRELESS)
-    if wireless is None:
-        return files(
-            api=_optional_input(root, COMMON_API),
-            dash=_optional_input(root, E5_DASH),
-        )
+    _validate_upstream_luci(root)
     return files(
         api=_optional_input(root, COMMON_API),
         dash=_optional_input(root, E5_DASH),
-        luci_wireless=wireless,
-        luci_menu=_optional_input(root, LUCI_MENU),
-        luci_acl=_optional_input(root, LUCI_ACL),
     )
 
 
@@ -696,14 +580,18 @@ def _write_outputs(root: Path, outputs: dict[str, tuple[bytes, int]]) -> list[st
 
 
 def stage(root: Path) -> dict[str, object]:
-    """Install the hotspot compatibility module and optional runtime fallbacks."""
+    """Install the upstream hotspot owner, board extensions and legacy cleanup."""
     root = _check_root(root)
     outputs = _expected_files(root)
+    legacy = _legacy_luci_plan(root)
     changed = _write_outputs(root, outputs)
+    for _name, path in legacy:
+        path.unlink()
+    changed.extend(name for name, _path in legacy)
     return {
         'root': str(root),
         'files': tuple(outputs),
-        'changed': tuple(changed),
+        'changed': tuple(sorted(set(changed))),
     }
 
 
@@ -712,6 +600,8 @@ def check(root: Path) -> dict[str, object]:
     root = _check_root(root)
     outputs = _expected_files(root)
     issues = []
+    for name, _path in _legacy_luci_plan(root):
+        issues.append('legacy:' + name)
     for name, (data, mode) in outputs.items():
         path = _check_components(root, name, output=True)
         if not path.is_file():

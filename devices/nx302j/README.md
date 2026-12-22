@@ -98,7 +98,8 @@ profile.json 的 verified 只表示单项证据。编译、部署、整机启动
 - `hotspot-bridge.uc`、旧独立 hostapd `hotspot.uc`、
   `hotspot-ufi.uc`、`nx_hotspot.py` 和新旧 Wi-Fi 审计兼容脚本
   `wifi-align/`、`wireless-uci-align/`、`wifi-sleep-stage.py`、
-  `wifi-sleep-cli.uc`
+  `wifi-sleep-cli.uc`，以及旧 LuCI 注入 `nxhotspot`、`hotspot-rpc.uc`、
+  `nx-hotspot.js`、`luci-app-nx-hotspot.json`
 
 NX302J 板级仍保留的必要适配仅有：`overlay/e5-sms-receive` 的空卡错误归一化、
 `charge-patches/` 的 BQ256xx/SC27xx 驱动修复、`charge-rpc/` 的 BQ256xx
@@ -109,7 +110,9 @@ NX302J 板级仍保留的必要适配仅有：`overlay/e5-sms-receive` 的空卡
 保持 `e5-linux@e12e6b0` 的 23 行 `config/set` 原字节，上游 `dash.uc` 与
 `/usr/share/e5-infoscreen/api.uc` 不再由热点 staging 改写；NX302J 的
 `snapshot`、`update`、`ufi_fields`、`ufi_action`、`runtime`、`status` 和
-`sleep` 扩展位于独立板级模块 `/usr/libexec/nx302j/hotspot-uci.uc`。旧
+`sleep` 扩展位于独立板级模块 `/usr/libexec/nx302j/hotspot-uci.uc`。LuCI
+无线页面直接使用上游 `wireless.js`、标准菜单和 ACL，不再伪造 `wlan0` 或
+注入额外管理页。旧
 `/opt/nx-e5/nx-hotspot.uc` 已无活动消费者，不作为新运行路径依赖。
 
 ## SELinux 能力对齐

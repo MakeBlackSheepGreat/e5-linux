@@ -289,7 +289,6 @@ class UpstreamRecognition(unittest.TestCase):
         )
         for caller in (
             WORKSPACE / 'tools/nx-display/nx-api.uc',
-            HERE / 'hotspot-rpc.uc',
             HERE.parent / 'ufi-compat/nx-ufi-bridge.uc',
             HERE.parent / 'ufi-device/ufi-device.uc',
         ):
@@ -299,31 +298,36 @@ class UpstreamRecognition(unittest.TestCase):
                 self.assertNotIn(upstream_import, text)
                 self.assertNotIn('/opt/nx-e5/nx-hotspot.uc', text)
 
-    def test_pinned_luci_sources_patch_without_uuid_or_secret_inputs(self):
-        wireless = stage.patch_luci_wireless((LUCI_FIXTURES / 'wireless.js').read_bytes())
-        menu = stage.patch_luci_menu((LUCI_FIXTURES / 'luci-mod-network.menu.json').read_bytes())
-        acl = stage.patch_luci_acl((LUCI_FIXTURES / 'luci-mod-network.acl.json').read_bytes())
-        self.assertEqual(hashlib.sha256(wireless).hexdigest(), stage.PATCHED_LUCI_WIRELESS_SHA256)
-        self.assertEqual(hashlib.sha256(menu).hexdigest(), stage.PATCHED_LUCI_MENU_SHA256)
-        self.assertEqual(hashlib.sha256(acl).hexdigest(), stage.PATCHED_LUCI_ACL_SHA256)
-        text = wireless.decode('utf8')
-        self.assertEqual(text.count(stage.LUCI_MARKER), 1)
-        self.assertIn("object:'nxhotspot',method:'status'", text)
-        self.assertIn("L.url('admin/network/nx-hotspot')", text)
-        menu_data = json.loads(menu)
-        self.assertNotIn('uci', menu_data['admin/network/wireless']['depends'])
-        acl_data = json.loads(acl)
-        role = acl_data['luci-mod-network-config']
-        self.assertEqual(role['read']['ubus']['nxhotspot'], ['status'])
-        self.assertEqual(role['write']['ubus']['nxhotspot'], ['set', 'update'])
+    def test_upstream_luci_sources_are_recognized_without_patching(self):
+        for name, known in (
+            ('wireless.js', stage.UPSTREAM_LUCI_WIRELESS_SHA256),
+            ('luci-mod-network.menu.json', stage.UPSTREAM_LUCI_MENU_SHA256),
+            ('luci-mod-network.acl.json', stage.UPSTREAM_LUCI_ACL_SHA256),
+        ):
+            with self.subTest(name=name):
+                data = (LUCI_FIXTURES / name).read_bytes().replace(b'\r\n', b'\n')
+                self.assertIn(hashlib.sha256(data).hexdigest(), known)
+                self.assertNotIn(stage.LEGACY_LUCI_MARKER.encode(), data)
+                self.assertNotIn(b'nxhotspot', data)
 
-    def test_luci_patch_rejects_unknown_versions_and_modified_markers(self):
-        original = (LUCI_FIXTURES / 'wireless.js').read_bytes()
-        with self.assertRaisesRegex(ValueError, 'unknown wireless.js'):
-            stage.patch_luci_wireless(original + b'\n')
-        patched = stage.patch_luci_wireless(original)
-        with self.assertRaisesRegex(ValueError, 'marker has unknown content'):
-            stage.patch_luci_wireless(patched + b'\n')
+    def test_legacy_or_unknown_luci_versions_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(Path(directory), luci=True)
+            wireless = root / stage.LUCI_WIRELESS
+            wireless.write_bytes(wireless.read_bytes() + b'\n')
+            with self.assertRaisesRegex(ValueError, 'unknown wireless.js'):
+                stage.stage(root)
+            self.assertFalse((root / stage.HOTSPOT).exists())
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_root(Path(directory), luci=True)
+            wireless = root / stage.LUCI_WIRELESS
+            wireless.write_bytes(
+                (LUCI_FIXTURES / 'wireless.js').read_bytes()
+                + b'\n// ' + stage.LEGACY_LUCI_MARKER.encode() + b'\n'
+            )
+            with self.assertRaisesRegex(ValueError, 'legacy NX hotspot'):
+                stage.stage(root)
+            self.assertFalse((root / stage.HOTSPOT).exists())
 
     def test_luci_javascript_passes_the_node_parser(self):
         node = shutil.which('node')
@@ -332,81 +336,28 @@ class UpstreamRecognition(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             wireless = base / 'wireless.js'
-            view_file = base / 'nx-hotspot.js'
-            wireless.write_bytes(stage.patch_luci_wireless((LUCI_FIXTURES / 'wireless.js').read_bytes()))
-            view_file.write_bytes((HERE / 'nx-hotspot.js').read_bytes().replace(b'\r\n', b'\n'))
-            for source in (wireless, view_file):
-                completed = subprocess.run([node, '--check', str(source)], stdout=subprocess.PIPE,
-                                           stderr=subprocess.PIPE, check=False)
-                self.assertEqual(completed.returncode, 0,
-                                 completed.stderr.decode('utf8', errors='replace'))
-
-    def test_hotspot_view_sends_only_changed_rpcd_fields_and_sequences_mutations(self):
-        node = shutil.which('node')
-        if node is None:
-            self.skipTest('Node.js is required for LuCI view behavior tests')
-        script = r"""
-const fs = require('node:fs');
-const vm = require('node:vm');
-let source = fs.readFileSync(process.argv[2], 'utf8');
-source = source.replace(/\r\n/g, '\n').replace(/^'require [^']+';$/gm, '');
-const calls = [];
-const rpc = {
-    declare(decl) {
-        return function() {
-            const params = {};
-            (decl.params || []).forEach((name, index) => {
-                if (arguments[index] !== undefined) params[name] = arguments[index];
-            });
-            return rpc.request(decl.object, decl.method, params);
-        };
-    },
-    request(object, method, params) {
-        calls.push({ object, method, params: JSON.parse(JSON.stringify(params)) });
-        if (method === 'status')
-            return Promise.resolve({ available: true, configured: true, up: true, ssid: 'old-ssid' });
-        return Promise.resolve({ ok: true });
-    }
-};
-const view = { extend(definition) { return definition; } };
-const ui = { createHandlerFn(object, name) { return object[name].bind(object); }, addNotification() {} };
-const sandbox = { require: undefined, rpc, view, ui, E: () => null, _: value => value,
-    L: { bind(fn, context) { return fn.bind(context); } }, window: { location: { reload() {} } },
-    Promise, Object, Error, console };
-const hotspotView = vm.runInNewContext('(function(){\n' + source + '\n})()', sandbox);
-async function apply(ssid, password, checked) {
-    const instance = Object.create(hotspotView);
-    instance.status = { available: true, up: true, ssid: 'old-ssid' };
-    instance.enabledInput = { checked };
-    instance.ssidInput = { value: ssid };
-    instance.passwordInput = { value: password };
-    await instance.handleApply();
-    return calls.splice(0);
-}
-(async () => {
-    const result = {};
-    result.ssid = await apply('new-ssid', '', true);
-    result.password = await apply('old-ssid', 'new-password', true);
-    result.combined = await apply('new-ssid', 'new-password', false);
-    result.noop = await apply('old-ssid', '', true);
-    process.stdout.write(JSON.stringify(result));
-})().catch(error => { console.error(error && error.stack || error); process.exit(1); });
-"""
-        with tempfile.TemporaryDirectory() as directory:
-            runner = Path(directory) / 'nx-hotspot-view-test.cjs'
-            runner.write_text(script, encoding='utf8')
-            completed = subprocess.run([node, str(runner), str(HERE / 'nx-hotspot.js')],
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-        self.assertEqual(completed.returncode, 0, completed.stderr.decode('utf8', errors='replace'))
-        result = json.loads(completed.stdout)
-        self.assertEqual(result['ssid'][0], {'object': 'nxhotspot', 'method': 'update',
-                                             'params': {'ssid': 'new-ssid'}})
-        self.assertEqual(result['password'][0]['params'], {'password': 'new-password'})
-        self.assertEqual([call['method'] for call in result['combined'][:2]], ['update', 'set'])
-        self.assertEqual(result['combined'][0]['params'],
-                         {'ssid': 'new-ssid', 'password': 'new-password'})
-        self.assertEqual(result['combined'][1]['params'], {'enabled': False})
-        self.assertEqual(result['noop'], [])
+            wireless.write_bytes(
+                (LUCI_FIXTURES / 'wireless.js').read_bytes()
+            )
+            completed = subprocess.run(
+                [node, '--check', str(wireless)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(
+                completed.returncode,
+                0,
+                completed.stderr.decode('utf8', errors='replace'),
+            )
+        for name in (
+            'nx-hotspot.js',
+            'nxhotspot',
+            'hotspot-rpc.uc',
+            'luci-app-nx-hotspot.json',
+        ):
+            with self.subTest(name=name):
+                self.assertFalse((HERE / name).exists())
 
 
 class RootSafety(unittest.TestCase):
@@ -456,19 +407,36 @@ class RootSafety(unittest.TestCase):
 
 
 class StagingBehavior(unittest.TestCase):
-    def test_luci_discovery_install_is_optional_and_idempotent(self):
+    def test_upstream_luci_is_preserved_and_legacy_nx_hotspot_is_removed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(Path(directory), luci=True)
+            legacy = {
+                stage.HOTSPOT_RPC: '# NX302J_HOTSPOT_RPC_V1\n',
+                stage.RPCD_HOTSPOT: '# NX302J_HOTSPOT_RPC_V1\n',
+                stage.LUCI_VIEW: '// NX302J_HOTSPOT_LUCI_VIEW_V1\n',
+                stage.LUCI_MENU_APP: '{"admin/network/nx-hotspot":{}}\n',
+            }
+            for name, data in legacy.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data, encoding='utf8')
+            before_luci = {
+                name: (root / name).read_bytes()
+                for name in (stage.LUCI_WIRELESS, stage.LUCI_MENU, stage.LUCI_ACL)
+            }
             first = stage.stage(root)
-            expected = {stage.HOTSPOT, stage.HOTSPOT_BOARD,
-                        stage.LUCI_WIRELESS, stage.LUCI_MENU, stage.LUCI_ACL,
-                        stage.HOTSPOT_RPC, stage.RPCD_HOTSPOT, stage.LUCI_VIEW,
-                        stage.LUCI_MENU_APP}
-            self.assertEqual(set(first['files']), expected)
-            self.assertEqual(set(first['changed']), expected)
-            self.assertEqual((root / stage.LUCI_WIRELESS).read_bytes(),
-                             stage.patch_luci_wireless(
-                                 (LUCI_FIXTURES / 'wireless.js').read_bytes()))
+            self.assertEqual(
+                set(first['files']),
+                {stage.HOTSPOT, stage.HOTSPOT_BOARD},
+            )
+            self.assertEqual(
+                set(first['changed']),
+                {stage.HOTSPOT, stage.HOTSPOT_BOARD, *legacy},
+            )
+            for name, data in before_luci.items():
+                self.assertEqual((root / name).read_bytes(), data, name)
+            for name in legacy:
+                self.assertFalse((root / name).exists(), name)
             self.assertEqual(stage.stage(root)['changed'], ())
             self.assertEqual(stage.check(root)['issues'], ())
 
@@ -491,15 +459,21 @@ class StagingBehavior(unittest.TestCase):
                     0o644,
                 )
 
-    def test_partial_or_unknown_luci_baseline_is_rejected_before_writes(self):
+    def test_partial_upstream_luci_is_allowed_but_unknown_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(Path(directory))
             wireless = root / stage.LUCI_WIRELESS
             wireless.parent.mkdir(parents=True, exist_ok=True)
             wireless.write_bytes((LUCI_FIXTURES / 'wireless.js').read_bytes())
-            with self.assertRaisesRegex(ValueError, 'supplied together'):
-                stage.stage(root)
-            self.assertFalse((root / stage.HOTSPOT).exists())
+            report = stage.stage(root)
+            self.assertEqual(
+                set(report['changed']),
+                {stage.HOTSPOT, stage.HOTSPOT_BOARD},
+            )
+            self.assertEqual(
+                wireless.read_bytes(),
+                (LUCI_FIXTURES / 'wireless.js').read_bytes(),
+            )
         with tempfile.TemporaryDirectory() as directory:
             root = make_root(Path(directory), luci=True)
             wireless = root / stage.LUCI_WIRELESS
