@@ -1,12 +1,13 @@
 # 努比亚小牛 NX302J · P720S15
 
-2026-12-22 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
-当前真机运行 `3e95f2e` 根与启动镜像，并叠加 DPHY PLL 三次重试与 ESD 恢复门禁放行增量，
-`boot_a` 前 48 MiB SHA256 为
-`ba9166a0605253ae84d0342c8f058a386d453864bade493d60ee44442780d721`；
-Android B 保持原状，普通重启和四轮 Android B 单次启动自动返回已实测。
-源码已收口到 `e5-linux@e12e6b0` 的公共实现，最新完整候选镜像、
-正式安装/升级/卸载与六轮冷启动仍待整机验收。
+2026-12-23 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
+当前真机运行完整干净候选 `nx302j-r20261222.183926-gd47ff745-sdefb740b`
+（源码 `e5-linux@d47ff745`）。本轮完成 TI65132B/OCP2131 偏压驱动绑定、原厂
+80 mA 增强写入、`screen-power` 与 `e5-infoscreen` 亮度/息屏/触摸/语言/主题双向联动，
+以及外部改值后已打开设置分类的即时刷新。`boot_a` 前 48 MiB SHA256 为
+`8a8495ae2fb36902769085b4072eb2ae321716b63e6fdad3f2c160ea7dd2612f`；
+Android B 保持原状，Linux A 不写成功位，`release_ready=false`。真机验证在
+`artifacts/acceptance/20261223-bias-2145ba1/`（父仓库路径）。
 
 ## 设备验证范围
 

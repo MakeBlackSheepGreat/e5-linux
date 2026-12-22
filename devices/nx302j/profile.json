@@ -42,8 +42,8 @@
     "battery_charging": true
   },
   "trial": {
-    "candidate": "nx302j-r20261222.154210-g261d52df-s6094116f",
-    "boot_head48_sha256": "a07cbe2f52eae1f3a54f83b9c9a716eeaab16816204a2de9571cd51b2aa7bd8a",
+    "candidate": "nx302j-r20261222.183926-gd47ff745-sdefb740b",
+    "boot_head48_sha256": "8a8495ae2fb36902769085b4072eb2ae321716b63e6fdad3f2c160ea7dd2612f",
     "root": "sda77:/",
     "android_control_restored": true,
     "timed_reboot_verified": true,
@@ -59,7 +59,11 @@
     "touch_evdev_injected_unlock": true,
     "touch_cold_boot_verified": false,
     "wifi_manual_load": true,
-    "wifi_dhcp_client_verified": true
+    "wifi_dhcp_client_verified": true,
+    "screen_runtime_settings_sync": true,
+    "screen_auto_off_bias_gate_verified": true,
+    "screen_power_cycles_verified": 20,
+    "screen_dphy_boot_recovery_observed": true
   },
   "verified_7_2_8": {
     "storage_ufs_4096": true,
@@ -77,6 +81,7 @@
     "battery_charging": true
   },
   "notes": [
+    "2026-12-23 真机部署最终候选 nx302j-r20261222.183926-gd47ff745-sdefb740b（源码 d47ff745，干净）。本轮补齐原厂 TI65132B 偏压控制器绑定：OCP2131 匹配 tps,ti65132b，读取 DT zte,lcd-bl-vsp-vsn-enhance-enable 后写入 0x03=0x43（80 mA 增强），移除 remove 递归注销。真机 I2C 6-003e 绑定 OCP2131，日志见 OCP2131_iic_probe 与点屏写入。screen-power 与上游 e5-infoscreen 1.6.7 同步实现 UCI 亮度/息屏/触摸/语言/主题双向联动；真实屏幕设置页亮度 47%→49% 保存后 UCI/sysfs/OLED 映射 120→145→959/1159，LuCI 写 125 后硬件立即映射 1000，再恢复 120。外部改亮度/语言时已打开的屏幕设置列表即时刷新（7e325fb、d47ff74）。自动息屏 idle=15 实测 15.33 秒触发：brightness 0、actual 0、bl_power 0、DSI disabled、DPMS Off、reset/avdd/avee GPIO 全低；随后 20 轮 set 0/set 120 全部通过，内核 OCP2131 write +40、panel_prepare/unprepare 各 +20、dpu_stop/resume 各 +20，故障计数 0，显示进程 PID 不变。最终 boot 06e01487-ef72-486a-8e63-233875f6d442 冷启动中出现一次 DPU underflow→TE ESD timeout→DPHY PLL 重试 1→ESD recovery end，自愈后稳定运行且无 hard lockup/panic；该首启异常仍属显示稳定性缺口。Android B 保留、Linux A 未标成功，release_ready 仍 false。",
     "2026-12-22 真机部署最终候选 261d52df。NX302J 显示启动适配层将 Cage/Cog/WPE 调度到 CPU 4-7；触摸释放到扫描输出 P50 156.5→119.0 ms、P95 186.65→125.55 ms，KMS 帧间隔 P95 69.8→39.0 ms，/api/status P95 85.86→72.96 ms。6 轮冷启动核心检查全部通过，3 轮出现 bootloader previous_boot_abnormal 标记且启动变慢但无内核故障。真实 Wi-Fi 客户端接入热点并测得 73.59 Mbps，测试后已恢复实验室 Wi-Fi。full_once 与限充恢复回环通过，蓝牙扫描发现 4 台真实外设但未完成 owned peripheral 配对。",
     "2026-12-22 真机部署完整干净候选 f192cac4，设备页 LAN 改为读取 UCI 实际地址 192.168.77.1，信息屏 9 个主页面与 LuCI 27/27 路由通过。当前候选触摸到扫描输出 P50 158 ms、P95 168.25 ms；KMS 帧间隔 P50 17 ms，转场尾部仍有 50-79 ms 长间隔。Cage、Cog、WPE 持有 Panfrost renderD128，GPU 引擎活动计数仍不可读。官方更新后限充放电继续生效，e5-charge 保持 40/80、input_current_limit=100000 与 iindpm_restore=500000。",
     "2026-12-22 真机从 73a0890 构建并部署干净候选 nx302j-r20261222.134407-g73a08908-s9eb0e77c，boot_a 前 48 MiB 保持 82066931...，Android B 保留、Linux A 未标记成功。标准 netifd 热点设备名改按运行时接口解析，BSSID/owner 已恢复；移除 /opt/nx-e5/nx-charge.uc 兼容入口，充电门控迁至 /usr/libexec/nx302j/nx-charge-mode.py。e5-charge 停充时把 BQ256xx input_current_limit 降到 100 mA，使带电源路径的电池按 stop→start 滞回真实放电，恢复/禁用/退出时还原原限流。真机完成 UFI 热点开关与配置恢复、充电 RPC、Android B 单次启动自动返回，返回后首启稳定超过 224 秒且未出现 DPU/TE/DPHY/IRQ54/watchdog 故障。",
