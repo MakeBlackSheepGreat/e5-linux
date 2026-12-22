@@ -52,10 +52,9 @@ def _replace_file(source, target):
 
 PINNED = {
     "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
-    "init": "9b3f88e6b8563191fe41461437ae639a6e1c2f3d7d668824271b87349b9dc11b",
+    "init": "1790e680428fcab4079095c931d72f0f295ef88c90633168cd8c20be79e7846d",
     "raw_policy": "52d02fd657f4febca90749a0ff0f0196b1fc04b06e382b65bc07e7531624efdc",
     "patched_policy": "52d02fd657f4febca90749a0ff0f0196b1fc04b06e382b65bc07e7531624efdc",
-    "cli": "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
     "uci_baseline": "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112",
 }
 
@@ -113,16 +112,14 @@ def build(candidate_dir: Path) -> dict:
         raise ValueError(
             "candidate e5-charge-core.uc still contains legacy MU300 paths"
         )
-    cli = native["charge_cli"]()
     inputs = {
         "gate": sha256_bytes(gate),
         "init": sha256_bytes(init),
         "raw_policy": sha256_bytes(raw_policy),
         "patched_policy": sha256_bytes(patched_policy),
-        "cli": sha256_bytes(cli),
         "uci_baseline": sha256_bytes(OBSERVED_UCI.encode("utf-8")),
     }
-    for name in ("gate", "init", "raw_policy", "patched_policy", "cli", "uci_baseline"):
+    for name in ("gate", "init", "raw_policy", "patched_policy", "uci_baseline"):
         if inputs[name] != PINNED[name]:
             raise ValueError(
                 f"pinned input changed for {name}: expected {PINNED[name]}, "
@@ -135,8 +132,7 @@ def build(candidate_dir: Path) -> dict:
         shutil.rmtree(candidate_dir)
     root.mkdir(parents=True)
     entries = [
-        ("opt/nx-e5/nx-charge-mode.py", "file", gate, 0o755),
-        ("opt/nx-e5/nx-charge.uc", "file", cli, 0o644),
+        ("usr/libexec/nx302j/nx-charge-mode.py", "file", gate, 0o755),
         ("usr/libexec/e5-charge-core.uc", "file", patched_policy, 0o644),
         ("etc/init.d/nx-charge-mode", "file", init, 0o755),
     ]
@@ -185,10 +181,6 @@ def build(candidate_dir: Path) -> dict:
             "policy_patched_from": [
                 "e5-linux/devices/nx302j/charge-rpc/nx-charge.uc",
                 "e5-linux/devices/nx302j/charge-rpc/stage.py:render_policy",
-            ],
-            "cli_adapter_from": [
-                "e5-linux/devices/nx302j/charge-rpc/nx-charge-main.uc",
-                "e5-linux/devices/nx302j/charge-rpc/stage.py:_render_cli",
             ],
             "sha256": inputs,
         },

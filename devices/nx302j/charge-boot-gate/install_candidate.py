@@ -522,10 +522,9 @@ def install_candidate(
     ]
     _write_backup_manifest(backup_dir, backup_manifest)
     order = [
-        "opt/nx-e5/nx-charge-mode.py",
+        "usr/libexec/nx302j/nx-charge-mode.py",
         "etc/init.d/nx-charge-mode",
         "usr/libexec/e5-charge-core.uc",
-        "opt/nx-e5/nx-charge.uc",
         "etc/rc.d/S08nx-charge-mode",
     ]
     apply_order = [item for item in order if item in changed_files]

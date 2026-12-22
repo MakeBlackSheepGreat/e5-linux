@@ -19,7 +19,6 @@ CLI_SOURCE = HERE / "nx-charge-main.uc"
 
 CORE_PATH = "usr/libexec/e5-charge-core.uc"
 CLI_PATH = "usr/libexec/e5-charge-cli.uc"
-COMPAT_POLICY_PATH = "opt/nx-e5/nx-charge.uc"
 E5_CHARGE_PATH = "usr/lib/e5/e5_charge.py"
 RPCD_PATH = "usr/libexec/rpcd/e5-charge"
 
@@ -197,7 +196,6 @@ def files(policy: bytes) -> dict[str, tuple[bytes, int]]:
     items = {
         CORE_PATH: (policy, 0o644),
         CLI_PATH: (cli, 0o644),
-        COMPAT_POLICY_PATH: (cli, 0o644),
         E5_CHARGE_PATH: (_render_e5_charge(), 0o644),
         "usr/libexec/e5-charge": (_native_wrapper(), 0o755),
         "etc/init.d/e5-charge": (_native_init(), 0o755),

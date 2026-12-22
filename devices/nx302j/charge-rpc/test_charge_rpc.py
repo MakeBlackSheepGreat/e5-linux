@@ -271,7 +271,6 @@ class UpstreamContractTests(unittest.TestCase):
         expected = {
             'usr/libexec/e5-charge-core.uc',
             'usr/libexec/e5-charge-cli.uc',
-            'opt/nx-e5/nx-charge.uc',
             'usr/lib/e5/e5_charge.py',
             'usr/libexec/e5-charge',
             'etc/init.d/e5-charge',
@@ -298,10 +297,6 @@ class UpstreamContractTests(unittest.TestCase):
         self.assertEqual(
             ITEMS['usr/libexec/e5-charge-core.uc'][0],
             RAW_POLICY,
-        )
-        self.assertEqual(
-            ITEMS['usr/libexec/e5-charge-cli.uc'],
-            ITEMS['opt/nx-e5/nx-charge.uc'],
         )
         policy = ITEMS['usr/libexec/e5-charge-core.uc'][0].decode('utf-8')
         self.assertIn("PKG = 'e5-charge'", policy)

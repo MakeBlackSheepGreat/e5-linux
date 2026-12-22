@@ -5,6 +5,8 @@
 本目录保存 NX302J 的门控候选、事务安装器、离线测试和实机证据。2026-12-21
 已在真机写入门控文件、`S08nx-charge-mode` 与 UCI `nx_gate=1`，完成冷启动
 回读和 `power_on` 双向写入验收。
+2026-12-22 将门控脚本迁入板级目录 `/usr/libexec/nx302j/nx-charge-mode.py`，
+并移除不再使用的 `/opt/nx-e5/nx-charge.uc` 兼容转发入口。
 
 ## 结论
 
@@ -59,10 +61,9 @@ NX302J 保留上游的模式识别、充电在线检测、`KEY_POWER` 识别和 
 
 | 目标路径 | 类型/模式 | SHA256 |
 |---|---|---|
-| `opt/nx-e5/nx-charge-mode.py` | `0755` | `951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0` |
-| `opt/nx-e5/nx-charge.uc` | `0644` | `a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c` |
-| `usr/libexec/e5-charge-core.uc` | `0644` | `a3f5edb90b8da06abc19d6a9b6300edd30ae8a331869fc35ca17134e91b3eab3` |
-| `etc/init.d/nx-charge-mode` | `0755` | `9b3f88e6b8563191fe41461437ae639a6e1c2f3d7d668824271b87349b9dc11b` |
+| `usr/libexec/nx302j/nx-charge-mode.py` | `0755` | `951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0` |
+| `usr/libexec/e5-charge-core.uc` | `0644` | `52d02fd657f4febca90749a0ff0f0196b1fc04b06e382b65bc07e7531624efdc` |
+| `etc/init.d/nx-charge-mode` | `0755` | `1790e680428fcab4079095c931d72f0f295ef88c90633168cd8c20be79e7846d` |
 | `etc/rc.d/S08nx-charge-mode` | 链接到 `../init.d/nx-charge-mode` | 链接 |
 
 生成器为 `build_candidate.py`，输出位于 `candidate/`。生成器固定上述输入
@@ -77,7 +78,7 @@ NX302J 保留上游的模式识别、充电在线检测、`KEY_POWER` 识别和 
 
 `install_candidate.py` 只允许修改以下范围。
 
-- 五个候选文件或链接（模式脚本、兼容 CLI、原生策略模块、门控 init 与 rc 链接）。
+- 四个候选文件或链接（板级门控脚本、原生策略模块、门控 init 与 rc 链接）。
 - `/etc/config/e5-charge` 中的 `main.nx_gate` 一项。
 - `etc/nx-cx-screen/charge-boot-gate-*` 下的本次备份。
 

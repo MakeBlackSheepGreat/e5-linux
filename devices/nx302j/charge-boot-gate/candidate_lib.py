@@ -22,8 +22,7 @@ REQUIRED_PATHS = frozenset(
     {
         "etc/init.d/nx-charge-mode",
         "etc/rc.d/S08nx-charge-mode",
-        "opt/nx-e5/nx-charge-mode.py",
-        "opt/nx-e5/nx-charge.uc",
+        "usr/libexec/nx302j/nx-charge-mode.py",
         "usr/libexec/e5-charge-core.uc",
     }
 )

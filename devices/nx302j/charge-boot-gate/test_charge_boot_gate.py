@@ -83,12 +83,6 @@ def make_root(temp_dir: Path, *, uci: bytes | None = None) -> Path:
     write_file(root, "etc/config/e5-charge", baseline, 0o644)
     init_bytes = (CANDIDATE / "root/etc/init.d/nx-charge-mode").read_bytes()
     write_file(root, "etc/init.d/nx-charge-mode", init_bytes, 0o755)
-    write_file(
-        root,
-        "opt/nx-e5/nx-charge.uc",
-        b"old policy\n",
-        0o644,
-    )
     write_file(root, "etc/e5/device-profile", b"nx302j\n")
     (root / "etc/rc.d").mkdir(parents=True, exist_ok=True)
     write_file(
@@ -144,7 +138,7 @@ def run_candidate_policy(
                 encoding="utf-8"
             )
             + "\n"
-            + (CANDIDATE / "root/opt/nx-e5/nx-charge.uc").read_text(
+            + (NX_DIR / "charge-rpc/nx-charge-main.uc").read_text(
                 encoding="utf-8"
             )
         ),
@@ -183,10 +177,7 @@ class CandidateTests(unittest.TestCase):
         manifest, files = candidate_lib.verify_candidate(CANDIDATE)
         self.assertEqual(manifest["profile"], "nx302j")
         self.assertEqual(
-            files["opt/nx-e5/nx-charge-mode.py"]["mode"], "0755"
-        )
-        self.assertEqual(
-            files["opt/nx-e5/nx-charge.uc"]["mode"], "0644"
+            files["usr/libexec/nx302j/nx-charge-mode.py"]["mode"], "0755"
         )
         self.assertEqual(
             files["etc/init.d/nx-charge-mode"]["mode"], "0755"
@@ -209,16 +200,7 @@ class CandidateTests(unittest.TestCase):
         self.assertNotIn("MU300_CHARGE_", core)
         self.assertNotIn("/run/mu300/device", core)
         self.assertNotIn("mu300-charge", core)
-        cli = (
-            CANDIDATE / "root/opt/nx-e5/nx-charge.uc"
-        ).read_text(encoding="utf-8")
         self.assertIn("/etc/rc.d/S08nx-charge-mode", core)
-        self.assertIn(
-            "import { controller } from '/usr/libexec/e5-charge-core.uc';",
-            cli,
-        )
-        self.assertNotIn("export ", cli)
-        self.assertNotIn("function applyCharge(", cli)
 
     def test_rebuild_is_byte_identical_and_archive_contains_symlink(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -258,7 +240,9 @@ class CandidateTests(unittest.TestCase):
 class GateScriptTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        source = (CANDIDATE / "root/opt/nx-e5/nx-charge-mode.py").read_bytes()
+        source = (
+            CANDIDATE / "root/usr/libexec/nx302j/nx-charge-mode.py"
+        ).read_bytes()
         scope = {"__name__": "offline"}
         with patch.dict(sys.modules, {"fcntl": Mock()}):
             exec(compile(source, "nx-charge-mode.py", "exec"), scope)
@@ -353,7 +337,7 @@ class GateScriptTests(unittest.TestCase):
             init,
         )
         self.assertIn(
-            "/usr/bin/python3 /opt/nx-e5/nx-charge-mode.py || logger",
+            "/usr/bin/python3 /usr/libexec/nx302j/nx-charge-mode.py || logger",
             init,
         )
         self.assertIn("start() { return 0; }", init)
@@ -440,8 +424,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(
                 set(summary["changed_files"]),
                 {
-                    "opt/nx-e5/nx-charge-mode.py",
-                    "opt/nx-e5/nx-charge.uc",
+                    "usr/libexec/nx302j/nx-charge-mode.py",
                     "usr/libexec/e5-charge-core.uc",
                     "etc/rc.d/S08nx-charge-mode",
                 },
@@ -460,13 +443,9 @@ class InstallerTests(unittest.TestCase):
             )
             self.assertEqual(
                 candidate_lib.sha256_file(
-                    root / "opt/nx-e5/nx-charge-mode.py"
+                    root / "usr/libexec/nx302j/nx-charge-mode.py"
                 ),
                 "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
-            )
-            self.assertEqual(
-                candidate_lib.sha256_file(root / "opt/nx-e5/nx-charge.uc"),
-                "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
             )
             self.assertEqual(
                 candidate_lib.sha256_file(
@@ -481,14 +460,10 @@ class InstallerTests(unittest.TestCase):
             manifest = json.loads((backup / "backup.json").read_text("utf-8"))
             entries = manifest["entries"]
             self.assertFalse(
-                entries["opt/nx-e5/nx-charge-mode.py"]["existed"]
+                entries["usr/libexec/nx302j/nx-charge-mode.py"]["existed"]
             )
             self.assertFalse(
                 entries["etc/rc.d/S08nx-charge-mode"]["existed"]
-            )
-            self.assertEqual(
-                entries["opt/nx-e5/nx-charge.uc"]["sha256"],
-                "a003c871b61ce95638a7dcc0aa4a80794f94e2a055bdcd8d08ab9d54a99e0841",
             )
             self.assertEqual(
                 entries["etc/config/e5-charge"]["sha256"],
@@ -552,8 +527,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_every_write_and_readback_failure_rolls_back_exactly(self):
         stages = [
-            ("after_write", "opt/nx-e5/nx-charge-mode.py"),
-            ("after_write", "opt/nx-e5/nx-charge.uc"),
+            ("after_write", "usr/libexec/nx302j/nx-charge-mode.py"),
             ("after_write", "usr/libexec/e5-charge-core.uc"),
             ("after_write", "etc/rc.d/S08nx-charge-mode"),
             ("after_write", "etc/config/e5-charge"),
@@ -593,11 +567,10 @@ class InstallerTests(unittest.TestCase):
             root = make_root(base)
             write_file(
                 root,
-                "opt/nx-e5/nx-charge-mode.py",
+                "usr/libexec/nx302j/nx-charge-mode.py",
                 b"old helper\n",
                 0o700,
             )
-            write_file(root, "opt/nx-e5/nx-charge.uc", b"old policy\n", 0o600)
             other = root / "etc/init.d/other-charge-mode"
             write_file(root, "etc/init.d/other-charge-mode", b"other\n", 0o755)
             os.symlink(
@@ -869,13 +842,13 @@ class DeploymentVerificationTests(unittest.TestCase):
             (CANDIDATE / "root/etc/init.d/nx-charge-mode").read_bytes(),
         )
         self.assertEqual(
-            assets["opt/nx-e5/nx-charge-mode.py"],
-            (CANDIDATE / "root/opt/nx-e5/nx-charge-mode.py").read_bytes(),
+            assets["usr/libexec/nx302j/nx-charge-mode.py"],
+            (
+                CANDIDATE / "root/usr/libexec/nx302j/nx-charge-mode.py"
+            ).read_bytes(),
         )
-        self.assertEqual(
-            assets["opt/nx-e5/nx-charge.uc"],
-            (CANDIDATE / "root/opt/nx-e5/nx-charge.uc").read_bytes(),
-        )
+        self.assertNotIn("opt/nx-e5/nx-charge.uc", assets)
+        self.assertNotIn("opt/nx-e5/nx-charge-mode.py", assets)
         self.assertNotIn("opt/nx-e5/nx-voltage.uc", assets)
         self.assertNotIn("etc/init.d/nx-voltage", assets)
         init = assets["etc/init.d/nx-charge-mode"].decode("utf-8")
@@ -906,8 +879,12 @@ class DeploymentVerificationTests(unittest.TestCase):
                 b"start() { return 0; }\n"
             )
             write_file(root, "etc/init.d/nx-charge-mode", old_init, 0o755)
-            write_file(root, "opt/nx-e5/nx-charge-mode.py", b"old gate\n", 0o755)
-            write_file(root, "opt/nx-e5/nx-charge.uc", b"old cli\n", 0o644)
+            write_file(
+                root,
+                "usr/libexec/nx302j/nx-charge-mode.py",
+                b"old gate\n",
+                0o755,
+            )
             write_file(root, "usr/libexec/e5-charge-core.uc", b"old core\n", 0o644)
             self.assertFalse(
                 os.path.lexists(root / "etc/rc.d/S08nx-charge-mode")

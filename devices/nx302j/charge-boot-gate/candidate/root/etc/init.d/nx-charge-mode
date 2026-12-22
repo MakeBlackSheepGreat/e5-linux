@@ -6,7 +6,7 @@ boot() {
     [ ! -e /tmp/.failsafe ] || return 0
     [ "$(uci -q get e5-charge.main.nx_gate)" = 1 ] || return 0
     [ "$(uci -q get e5-charge.main.power_on)" = 0 ] || return 0
-    /usr/bin/python3 /opt/nx-e5/nx-charge-mode.py || logger -t nx-charge-mode 'continuing normal startup'
+    /usr/bin/python3 /usr/libexec/nx302j/nx-charge-mode.py || logger -t nx-charge-mode 'continuing normal startup'
     return 0
 }
 start() { return 0; }

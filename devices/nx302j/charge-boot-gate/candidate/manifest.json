@@ -3,8 +3,8 @@
     {
       "mode": "0755",
       "path": "etc/init.d/nx-charge-mode",
-      "sha256": "9b3f88e6b8563191fe41461437ae639a6e1c2f3d7d668824271b87349b9dc11b",
-      "size": 491,
+      "sha256": "1790e680428fcab4079095c931d72f0f295ef88c90633168cd8c20be79e7846d",
+      "size": 500,
       "type": "file"
     },
     {
@@ -13,32 +13,21 @@
       "type": "symlink"
     },
     {
-      "mode": "0755",
-      "path": "opt/nx-e5/nx-charge-mode.py",
-      "sha256": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
-      "size": 6388,
-      "type": "file"
-    },
-    {
-      "mode": "0644",
-      "path": "opt/nx-e5/nx-charge.uc",
-      "sha256": "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
-      "size": 1189,
-      "type": "file"
-    },
-    {
       "mode": "0644",
       "path": "usr/libexec/e5-charge-core.uc",
       "sha256": "52d02fd657f4febca90749a0ff0f0196b1fc04b06e382b65bc07e7531624efdc",
       "size": 11968,
       "type": "file"
+    },
+    {
+      "mode": "0755",
+      "path": "usr/libexec/nx302j/nx-charge-mode.py",
+      "sha256": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
+      "size": 6388,
+      "type": "file"
     }
   ],
   "inputs": {
-    "cli_adapter_from": [
-      "e5-linux/devices/nx302j/charge-rpc/nx-charge-main.uc",
-      "e5-linux/devices/nx302j/charge-rpc/stage.py:_render_cli"
-    ],
     "gate_composed_from": [
       "e5-linux/devices/t551m/charge-mode.py",
       "e5-linux/devices/nx302j/charge-rpc/nx-charge-mode.py"
@@ -48,9 +37,8 @@
       "e5-linux/devices/nx302j/charge-rpc/stage.py:render_policy"
     ],
     "sha256": {
-      "cli": "a15a76fa6b3c79232b5fd51349ca369a1572167ad9913fed75126cefa25cd86c",
       "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
-      "init": "9b3f88e6b8563191fe41461437ae639a6e1c2f3d7d668824271b87349b9dc11b",
+      "init": "1790e680428fcab4079095c931d72f0f295ef88c90633168cd8c20be79e7846d",
       "patched_policy": "52d02fd657f4febca90749a0ff0f0196b1fc04b06e382b65bc07e7531624efdc",
       "raw_policy": "52d02fd657f4febca90749a0ff0f0196b1fc04b06e382b65bc07e7531624efdc",
       "uci_baseline": "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112"
