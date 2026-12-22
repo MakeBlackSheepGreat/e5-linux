@@ -1,13 +1,17 @@
 # 努比亚小牛 NX302J · P720S15
 
 2026-12-23 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
-当前真机运行完整干净候选 `nx302j-r20261222.183926-gd47ff745-sdefb740b`
-（源码 `e5-linux@d47ff745`）。本轮完成 TI65132B/OCP2131 偏压驱动绑定、原厂
-80 mA 增强写入、`screen-power` 与 `e5-infoscreen` 亮度/息屏/触摸/语言/主题双向联动，
-以及外部改值后已打开设置分类的即时刷新。`boot_a` 前 48 MiB SHA256 为
-`8a8495ae2fb36902769085b4072eb2ae321716b63e6fdad3f2c160ea7dd2612f`；
-Android B 保持原状，Linux A 不写成功位，`release_ready=false`。真机验证在
-`artifacts/acceptance/20261223-bias-2145ba1/`（父仓库路径）。
+当前真机运行完整干净候选 `nx302j-r20261222.210158-g8ba827f8-s97b3c95e`
+（源码 `e5-linux@8ba827f8`）。本轮完成 NX302J BQ2560xx 原厂充电参数的板级适配：
+`charge-recovery-lts.py` 把每次 probe 的 `info` 私有副本默认值设为原厂 Android
+实际编程的 `3.0 A / 4.4 V`（REG02=0xb2 的 fcc 3000 mA；DTB 电池规格 3.4 A/4.4 V），
+保留公共 SDP/CDP/DCP 检测和 JEITA，移除 NX 早期 500 mA 输入硬上限，由 `e5-charge`
+在限充时写 100 mA、恢复时写回 500 mA。`boot_a` 前 48 MiB SHA256 为
+`49905cb0779fb3c3db3ea691cb0b8bb665c43bdbd5cf7f1f5b8b97e0478b22e9`；
+Android B 保持原状，Linux A 不写成功位，`release_ready=false`。本轮真机部署、驱动回读、
+写回环、GPU 活动窗口与截图证据在父仓库
+`artifacts/acceptance/20261223-charge-8ba827f/`，前一轮偏压与屏幕联动证据仍在
+`artifacts/acceptance/20261223-bias-2145ba1/`。
 
 ## 设备验证范围
 

@@ -247,25 +247,44 @@ def _patch_state(sources):
 
 
 def _nx_limits(source):
-    # USB-powered trial only. The stock USB trace reports IINLIM 500 mA.
-    # Round the charge current down to a 60 mA step while temperature and
-    # charge termination are under test. Leave voltage at the chip default.
+    # Use the NX302J factory charger limits. The stock Android register dump
+    # in backup/meta/dmesg.txt is print_regs REG02=0xb2 (3.0 A) and
+    # sqc_mp_set_cv 4400, so 3.0 A/4.4 V is the hardware ceiling; the vendor
+    # battery node advertises the same 3.4 A/4.4 V cell while Android applies
+    # 3.0 A. JEITA and the SDP/CDP/DCP input budgets stay with the drivers.
     edits = [
         ('#define BQ2560X_CHG_ICHG_MAX_uA',
-         '#define BQ2560X_CHG_ICHG_MAX_uA\t\t480000 /* NX302J USB trial */'),
+         '#define BQ2560X_CHG_ICHG_MAX_uA\t\t3000000 /* NX302J stock fcc[3000] */'),
         ('#define BQ2560X_CHG_VBATREG_MAX_uV',
-         '#define BQ2560X_CHG_VBATREG_MAX_uV\tBQ2560X_VBATREG_DEF_uV'),
+         '#define BQ2560X_CHG_VBATREG_MAX_uV\t4400000 /* NX302J stock fcv[4400] */'),
     ]
     for prefix, replacement in edits:
         lines = [line for line in source.splitlines() if line.startswith(prefix)]
         if len(lines) != 1:
             raise RecoveryError('unexpected charger limit ' + prefix)
         source = source.replace(lines[0], replacement, 1)
+    # Set the stock programmed defaults on the per-device info copy made in
+    # probe (the global chip_info table is const). The NX302J Android trace
+    # programs 3.0 A and 4.4 V; keep the IINDPM detector and the userspace
+    # 100 mA discharge floor independent.
+    defaults = [(
+        '\t\tinfo->has_usb_detect = true;\n\t\tbq->chip_info = info;',
+        '\t\tinfo->has_usb_detect = true;\n'
+        '\t\tinfo->bq256xx_def_ichg = 3000000;\n'
+        '\t\tinfo->bq256xx_def_vbatreg = 4400000;\n'
+        '\t\tbq->chip_info = info;',
+    )]
+    for anchor, replacement in defaults:
+        if replacement in source:
+            continue
+        if source.count(anchor) != 1:
+            raise RecoveryError('unexpected charger default ' + anchor)
+        source = source.replace(anchor, replacement, 1)
+    # Leave input-current control to the upstream charger detector and the
+    # e5-charge policy. The detector already maps SDP 500 mA, CDP 1.5 A,
+    # DCP 2 A and non-standard 1 A; the policy writes 100 mA while stopped
+    # to let the battery discharge toward the start threshold.
     for anchor, extra in [
-        ('\tiindpm = clamp(iindpm, BQ256XX_IINDPM_MIN_uA, BQ256XX_IINDPM_MAX_uA);',
-         '\tif (bq->bq2560x_chg)\n\t\tiindpm = min(iindpm, 500000);'),
-        ('\tret = bq->chip_info->bq256xx_set_iindpm(bq, iindpm);',
-         '\tiindpm = min(iindpm, 500000);'),
         ('\t\tdev_info(dev, "part %u, rev %u\\n", (part >> 3) & 0xf, part & 0x3);',
          '\t\tif (((part >> 3) & 0xf) != 2)\n'
          '\t\t\treturn dev_err_probe(dev, -ENODEV, "unexpected NX302J charger ID\\n");'),

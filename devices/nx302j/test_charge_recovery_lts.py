@@ -187,6 +187,30 @@ class ChargeRecoveryTests(unittest.TestCase):
         self.assertIn('"sprd,ump9620-fgu"', fgu)
         self.assertIn('"bq256xx-charger"', fgu)
 
+    def test_nx_limits_use_factory_cell_maxima_without_input_cap(self):
+        module = MODULE
+        patch = (Path(MODULE['DEFAULT_PATCH_DIR']) /
+                 '0009-power-bq256xx-drive-the-U30-Air-charger.patch').read_text(encoding='utf-8')
+        for value in ('1980000', '4208000'):
+            self.assertIn(value, patch)
+        source = (
+            '#define BQ2560X_CHG_ICHG_MAX_uA\t\t1980000\n'
+            '#define BQ2560X_CHG_VBATREG_MAX_uV\t4208000\n'
+            '\tret = bq->chip_info->bq256xx_set_iindpm(bq, iindpm);\n'
+            '\tiindpm = clamp(iindpm, BQ256XX_IINDPM_MIN_uA, BQ256XX_IINDPM_MAX_uA);\n'
+            '\t\tdev_info(dev, "part %u, rev %u' + chr(92) + 'n", (part >> 3) & 0xf, part & 0x3);\n'
+            '\t\tinfo->has_usb_detect = true;\n\t\tbq->chip_info = info;\n'
+        )
+        patched = module['_nx_limits'](source)
+        self.assertIn('3000000', patched)
+        self.assertIn('4400000', patched)
+        self.assertNotIn('min(iindpm, 500000)', patched)
+        self.assertNotIn('iindpm < 500000', patched)
+        self.assertIn('iindpm = clamp(iindpm, BQ256XX_IINDPM_MIN_uA, BQ256XX_IINDPM_MAX_uA);', patched)
+        self.assertIn('unexpected NX302J charger ID', patched)
+        self.assertIn('info->bq256xx_def_ichg = 3000000;', patched)
+        self.assertIn('info->bq256xx_def_vbatreg = 4400000;', patched)
+
     def test_real_git_apply_runs_offline_on_a_staged_file(self):
         if shutil.which('git') is None:
             self.skipTest('git is unavailable')
