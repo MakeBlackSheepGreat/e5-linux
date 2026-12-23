@@ -133,7 +133,7 @@ class DisplayLtsTests(unittest.TestCase):
         encoder = dsi.split("static void sprd_dsi_encoder_enable", 1)[1]
         self.assertIn("static void sprd_dsi_prepare_glb", dsi)
         self.assertLess(
-            encoder.index("sprd_dsi_prepare_glb(dsi);"),
+            encoder.index("sprd_dsi_restore_glb(dsi);"),
             encoder.index("sprd_dphy_enable(dsi->phy);"),
         )
         self.assertIn("if (sprd_dsi_system_resume_pending)", encoder)

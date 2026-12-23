@@ -144,6 +144,13 @@ static void sprd_dsi_prepare_glb(struct sprd_dsi *dsi)
 		dsi->glb->enable(&dsi->ctx);
 }
 
+static void sprd_dsi_restore_glb(struct sprd_dsi *dsi)
+{
+	if (dsi->glb->disable)
+		dsi->glb->disable(&dsi->ctx);
+	sprd_dsi_prepare_glb(dsi);
+}
+
 static void sprd_dsi_enable(struct sprd_dsi *dsi, bool clock_prepared)
 {
 	if (!clock_prepared)
@@ -175,9 +182,9 @@ DSI_DPHY_FIRST = TextPatch(
 	 * measured DPHY-before-DSI order to avoid a first-frame underflow.
 	 */
 	if (sprd_dsi_system_resume_pending) {
-		sprd_dsi_prepare_glb(dsi);
+		sprd_dsi_restore_glb(dsi);
 		if (dsi->dsi_slave)
-			sprd_dsi_prepare_glb(dsi->dsi_slave);
+			sprd_dsi_restore_glb(dsi->dsi_slave);
 		sprd_dsi_system_resume_pending = false;
 		clock_prepared = true;
 	}
