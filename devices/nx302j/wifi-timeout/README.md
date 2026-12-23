@@ -23,7 +23,7 @@
 | 同文件第 179 行 | `[149.324432] misc wlan wlan0: NETDEV WATCHDOG: CPU: 1: transmit queue 0 timed out 2004 ms` |
 | `c13v3-session5-1217/session-observed-194.txt` | 一次超时记录为 CPU 1、2700 ms |
 | `c13v3-session6-1217/live-final.txt` | 一次超时记录为 CPU 0、2824 ms |
-| `docs/30-hardware/NX302J-6.18-candidate10实机与后续适配-20261217.md` 第 281 行 | 独立 AP 运行期间仍在 75.108 秒出现一次发送队列超时；参考源码中 `iface_open` 推迟打开 AP 队列，`sprd_cfg80211_start_ap()` 成功后只调用 `netif_carrier_on()`，队列要等看门狗超时回调才恢复 |
+| `docs/90-history/30-hardware/NX302J-6.18-candidate10实机与后续适配-20261217.md` 第 281 行 | 独立 AP 运行期间仍在 75.108 秒出现一次发送队列超时；参考源码中 `iface_open` 推迟打开 AP 队列，`sprd_cfg80211_start_ap()` 成功后只调用 `netif_carrier_on()`，队列要等看门狗超时回调才恢复 |
 
 这些记录直接证明 6.18 上存在 `wlan0` 发送队列停止推进。它们不能单独区分一次直接
 原因，也不能证明每一次超时都由同一个分支触发。
@@ -33,7 +33,7 @@
 | 证据 | 观测 |
 |---|---|
 | `c13v3-touchboot2-1217/ap-monitor.txt` 第 1 至 12 行 | `19:59:52`、`20:00:22`、`20:00:52` 三次 teardown，间隔 30 秒；随后 `Remove interface 'phy0'` 与 `AP-DISABLED` |
-| `docs/30-hardware/NX302J-6.18-candidate10实机与后续适配-20261217.md` 第 256、260 行 | 另一轮在 `20:39:53`、`20:40:23`、`20:40:53` 三次 teardown；上游 121 B 的 `10-wifi-detect` 在 PHY `add` 时运行 `/sbin/wifi config` 与 `ubus call network.wireless retry` |
+| `docs/90-history/30-hardware/NX302J-6.18-candidate10实机与后续适配-20261217.md` 第 256、260 行 | 另一轮在 `20:39:53`、`20:40:23`、`20:40:53` 三次 teardown；上游 121 B 的 `10-wifi-detect` 在 PHY `add` 时运行 `/sbin/wifi config` 与 `ubus call network.wireless retry` |
 | 同文件第 281 行 | 改用独立 AP 并避开 netifd 热插拔后，74 至 460 秒未见 netifd 拆除，stale carrier 引起的 TX watchdog 仍可发生 |
 
 30 秒重建与 TX watchdog 是两个可分别出现的现象。前者已有 netifd/wifi-scripts

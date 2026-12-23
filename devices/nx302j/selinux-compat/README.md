@@ -15,7 +15,7 @@
 | NX302J 源码 | `devices/nx302j/kernel.config` 没有 SELinux/LSM/AUDIT/SECURITYFS；`prepare-lts.py` 只从上游配置复制设备前缀，不复制这些安全项；`stage.py` 不安装 SELinux 工具或策略。 | `profile.json` 仍记录 `trial.candidate=candidate10`，候选身份需结合 `artifacts/` 判定 |
 | NX302J 已编译候选 | `candidate13/config` 与 `candidate14/config` 的 SHA256 相同。两者均为 `# CONFIG_AUDIT is not set`、`# CONFIG_SECURITYFS is not set`、`# CONFIG_SECURITY_NETWORK is not set`，没有 `CONFIG_SECURITY_SELINUX`，`CONFIG_LSM` 不含 `selinux`。 | 只证明现有候选缺少内核 SELinux 机制；新补丁尚未编译 |
 | NX302J 当前实机 | 2026-12-18 严格主机密钥校验后经 USB NCM SSH 只读确认运行 Linux c13，`boot_id=a809bbfa-1843-4c2f-b964-a0dc7219577d`，`6.18.54-nx302j-lts3`，OpenWrt 25.12.5。运行配置 SHA256 与 candidate13/14 相同；`/sys/fs/selinux`、`/sys/kernel/security`、`/sys/module/selinux`、策略目录、SELinux 工具与 APK 包均缺失，dmesg 仅 `lsm=capability` | `artifacts/logs/selinux-audit-20261218/device-live-probe-20261218.txt`、`device-readonly.json` |
-| 历史原厂 Android | `analysis/nx302j-kernel.config` 有 `CONFIG_SECURITY_SELINUX=y`、`CONFIG_SECURITYFS=y`、`CONFIG_AUDIT=y`、`CONFIG_SECURITY_SELINUX_DEVELOP=y`。 | 这是原厂 Android 内核证据，不能作为 Linux 6.18 候选或当前运行状态 |
+| 历史原厂 Android | `docs/90-history/reference/nx302j-kernel.config` 有 `CONFIG_SECURITY_SELINUX=y`、`CONFIG_SECURITYFS=y`、`CONFIG_AUDIT=y`、`CONFIG_SECURITY_SELINUX_DEVELOP=y`。 | 这是原厂 Android 内核证据，不能作为 Linux 6.18 候选或当前运行状态 |
 
 ### NX302J 缺口的性质
 
