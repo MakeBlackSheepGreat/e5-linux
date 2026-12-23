@@ -130,6 +130,11 @@ class DisplayLtsTests(unittest.TestCase):
         self.assertNotIn("if (dsi->glb->reset)", dsi)
         self.assertNotIn("dsi->glb->reset(&dsi->ctx);", dsi)
         encoder = dsi.split("static void sprd_dsi_encoder_enable", 1)[1]
+        self.assertIn("static void sprd_dsi_prepare_glb", dsi)
+        self.assertLess(
+            encoder.index("sprd_dsi_prepare_glb(dsi);"),
+            encoder.index("sprd_dphy_enable(dsi->phy);"),
+        )
         self.assertLess(
             encoder.index("sprd_dphy_enable(dsi->phy);"),
             encoder.index("sprd_dsi_enable(dsi);"),

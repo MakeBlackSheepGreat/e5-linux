@@ -129,12 +129,16 @@ DSI_SKIP_RESET = TextPatch(
 
 	sprd_dsi_init(dsi);
 """,
-    r"""static void sprd_dsi_enable(struct sprd_dsi *dsi)
+    r"""static void sprd_dsi_prepare_glb(struct sprd_dsi *dsi)
 {
 	if (dsi->glb->power)
 		dsi->glb->power(&dsi->ctx, true);
 	if (dsi->glb->enable)
 		dsi->glb->enable(&dsi->ctx);
+}
+
+static void sprd_dsi_enable(struct sprd_dsi *dsi)
+{
 	/*
 	 * NX302J-LTS: skip dsi->glb->reset().  On the measured NX302J path,
 	 * reset-syscon 0x04 bit1 pulses the DPHY reset and leaves its AHB port
@@ -151,7 +155,16 @@ DSI_DPHY_FIRST = TextPatch(
 	sprd_dphy_enable(dsi->phy);
 """,
     r"""	umb9230s_enable(dsi->umb9230s);
-	/* NX302J-LTS: measured 7.2.8 order; the powered core needs live DPHY. */
+	/*
+	 * NX302J-LTS: enable the DSI/DPU clock gates before DPHY register
+	 * access. System suspend can power-cycle the display domain, while
+	 * the cold-boot and runtime screen-off paths can keep these gates
+	 * alive and mask the missing clock restore.
+	 */
+	sprd_dsi_prepare_glb(dsi);
+	if (dsi->dsi_slave)
+		sprd_dsi_prepare_glb(dsi->dsi_slave);
+	/* measured 7.2.8 order; the powered core needs live DPHY. */
 	sprd_dphy_enable(dsi->phy);
 	sprd_dsi_enable(dsi);
 """,
@@ -807,6 +820,13 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
         "Enable DPHY before the DSI core (7.2.8 measured order)",
         DSI,
         (DSI_DPHY_FIRST,),
+    ),
+    CheckSpec(
+        "td4160.dsi.global_clocks_before_dphy",
+        "td4160",
+        "Enable DSI/DPU clock gates before DPHY register access",
+        DSI,
+        (DSI_SKIP_RESET, DSI_DPHY_FIRST),
     ),
     CheckSpec(
         "td4160.dsi.skip_glb_reset",
