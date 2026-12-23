@@ -1,18 +1,19 @@
 # 努比亚小牛 NX302J · P720S15
 
 2026-12-23 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
-当前真机运行完整干净候选 `nx302j-r20261222.230649-gc598f274-s54aed0d2`
-（源码 `e5-linux@c598f274`）。本轮在 NX302J 板级适配中修复 BQ256xx 健康状态解码：
-固定基线 `bq256xx_charger.c` 的 `POWER_SUPPLY_PROP_HEALTH` 分支用 `state.chrg_stat`（REG08 充电阶段）
-匹配 `CHRG_FAULT` 常量，已计算的 `state.chrg_fault`（REG09 bits 5:4）从未被读取；Fast 充电阶段 0x10
-会误命中输入故障，随后 NTC 表的 `default` 又把所有充电故障覆盖成 GOOD。`charge-recovery-lts.py`
-现改用 `state.chrg_fault`，保持 watchdog、电池过压和充电故障优先于 NTC。真机 Fast 回环期间
-`health=Good`、REG08=0x34、REG09=0x00，恢复 40/80 上限后回到 `N/A`/100 mA 并持续放电。
-`boot_a` 前 48 MiB SHA256 为 `0192103225cc38663102385e4e63503df76744a308455f4735f588ddb3c958ff`；
-Android B 保持原状，Linux A 不写成功位，`release_ready=false`。本轮真机部署、驱动回读、
-写回环、GPU 频率采样与截图证据在父仓库 `artifacts/acceptance/20261223-charge-c598f27/`。
-Panfrost `profiling=1` 采样连续三个 2 秒窗口 cycles/ns 折算均为约 384 MHz，对应上游 glue
-写死的 `SPRD_DVFS_INDEX_DEFAULT=3`，而设备树 `sprd,dvfs-default=0` 表明原厂默认档位不同，列为未处理差距。
+当前真机运行候选 `nx302j-r20261223.001408-g2b6ddbd9-s22460675`（源码 `e5-linux@2b6ddbd`，
+内核仍为 `c598f27` 的 `6.18.54-nx302j-lts3 #10`，`Image` `2d43e2ca…` 未变）。
+本轮对齐信息屏“设置 › 系统”页的启动查询接口：上游 `settings.uc next_boot()` 调用
+`e5-next-boot next` 且只接受 `linux`/`android`，NX 的 `nx-next-boot next` 此前对 Linux 控制块
+打印 `openwrt`，使“下次重启进入”显示 `--`。改为打印 `linux` 后，真机 `/api/settings/system`
+返回 `next_boot={zh:Linux,en:Linux}`、`reboot` 说明“重启后进入 Linux”，真实屏幕截图确认系统页
+显示“下次重启进入 Linux”、镜像版本 `nx302j-r20261223.001408-g2b6ddbd9-s22460675`、构建时间
+`2026-12-23 08:14`、信息屏 1.6.7、“检查更新”仍为 `update_source_missing`。`status --json` 与
+`nxboot`/UFI/`screen-boot-control` 的 `next_boot=openwrt` 合同保持不变，未改动任何 misc 写入路径。
+镜像 SHA256 `1bb12354…`，部署 `SUCCESS 44.9 s`，boot `b5b30d14…`，故障计数均为 0。
+证据在父仓库 `artifacts/acceptance/20261223-nextboot-2b6ddbd/`。
+此前 `c598f27` 的 BQ256xx 健康解码修复、6 轮冷启动、`full_once` 自动复位、GPU profiling 约 384 MHz
+（上游 glue 索引 3，DT `sprd,dvfs-default=0`）证据仍在 `artifacts/acceptance/20261223-charge-c598f27/`。
 
 ## 设备验证范围
 
