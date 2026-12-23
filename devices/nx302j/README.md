@@ -1,17 +1,18 @@
 # 努比亚小牛 NX302J · P720S15
 
 2026-12-23 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
-当前真机运行候选 `nx302j-r20261223.001408-g2b6ddbd9-s22460675`（源码 `e5-linux@2b6ddbd`，
+当前真机运行候选 `nx302j-r20261223.005712-g647d95cf-sb4364acf`（源码 `e5-linux@647d95c`，
 内核仍为 `c598f27` 的 `6.18.54-nx302j-lts3 #10`，`Image` `2d43e2ca…` 未变）。
-本轮对齐信息屏“设置 › 系统”页的启动查询接口：上游 `settings.uc next_boot()` 调用
-`e5-next-boot next` 且只接受 `linux`/`android`，NX 的 `nx-next-boot next` 此前对 Linux 控制块
-打印 `openwrt`，使“下次重启进入”显示 `--`。改为打印 `linux` 后，真机 `/api/settings/system`
-返回 `next_boot={zh:Linux,en:Linux}`、`reboot` 说明“重启后进入 Linux”，真实屏幕截图确认系统页
-显示“下次重启进入 Linux”、镜像版本 `nx302j-r20261223.001408-g2b6ddbd9-s22460675`、构建时间
-`2026-12-23 08:14`、信息屏 1.6.7、“检查更新”仍为 `update_source_missing`。`status --json` 与
-`nxboot`/UFI/`screen-boot-control` 的 `next_boot=openwrt` 合同保持不变，未改动任何 misc 写入路径。
-镜像 SHA256 `1bb12354…`，部署 `SUCCESS 44.9 s`，boot `b5b30d14…`，故障计数均为 0。
-证据在父仓库 `artifacts/acceptance/20261223-nextboot-2b6ddbd/`。
+本轮补齐 NX UFI Web 字段对上游 `UiFields` 的投影：`WiFiModuleSwitch` 从热点快照
+`info.wifi.up` 映射，`performance_mode` 读取排序后首个 cpufreq policy 的
+`scaling_governor`。真机签名 `GET /api/ui/fields` 回读 `WiFiModuleSwitch=1`、
+`performance_mode=0`、电池 85/Not charging、5G n41 与 IPv4/IPv6 在线；通过 UFI 写入
+`cpu_policy0=performance` 后 `performance_mode` 变为 `1`，恢复 `schedutil` 后回到 `0`；
+UFI `switchWiFiModule=0/1` 往返后字段同步 `0/1`，`iw` 确认 `Xiaoniu-OpenWrt` 信道 149
+恢复。整机包 SHA256 `81899b75…`，官方安装器 `SUCCESS 45.6 s`，boot `89da9c5f…`，
+部署后故障计数均为 0。证据在父仓库 `artifacts/acceptance/20261223-ufifields-647d95c/`。
+此前 `2b6ddbd` 的信息屏“下次重启进入 Linux”词法修复证据仍在
+`artifacts/acceptance/20261223-nextboot-2b6ddbd/`。
 此前 `c598f27` 的 BQ256xx 健康解码修复、6 轮冷启动、`full_once` 自动复位、GPU profiling 约 384 MHz
 （上游 glue 索引 3，DT `sprd,dvfs-default=0`）证据仍在 `artifacts/acceptance/20261223-charge-c598f27/`。
 
