@@ -1581,6 +1581,7 @@ class Identity(unittest.TestCase):
                 {
                     'usr/share/e5-infoscreen/api.uc',
                     'usr/share/e5-infoscreen/settings.uc',
+                    'usr/libexec/nx302j/modem-cell-cache',
                 },
             )
             api = (root / 'usr/share/e5-infoscreen/api.uc').read_text(
@@ -1600,6 +1601,25 @@ class Identity(unittest.TestCase):
             self.assertIn("cursor().get('network', 'lan', 'ipaddr')", api)
             self.assertIn('lan_ip: lan_ipv4()', api)
             self.assertNotIn("lan_ip: '192.168.9.1'", api)
+            self.assertIn(module['SCREEN_API_PERF_MARKER'], api)
+            self.assertIn('const MODEM_CELL_TTL = 30;', api)
+            self.assertIn('function cached_sim_signal()', api)
+            self.assertIn('function cached_modem_cells()', api)
+            self.assertIn('cached_sim_signal() ??', api)
+            self.assertIn('let cells = cached_modem_cells();', api)
+            self.assertNotIn(
+                "let cells = sh_json('mmcli -J -m any --timeout=5 "
+                "--get-cell-info 2>/dev/null')",
+                api,
+            )
+            helper = root / 'usr/libexec/nx302j/modem-cell-cache'
+            self.assertTrue(helper.is_file())
+            if os.name != 'nt':
+                self.assertTrue(helper.stat().st_mode & 0o111)
+            helper_text = helper.read_text(encoding='utf-8')
+            self.assertIn('mmcli -J -m any --timeout=5 --get-cell-info',
+                          helper_text)
+            self.assertIn('modem-cell-raw.json', helper_text)
             self.assertIn('/sys/class/power_supply/sc27xx-fgu/current_now',
                           settings)
             self.assertNotIn('/sys/class/power_supply/battery/current_now',

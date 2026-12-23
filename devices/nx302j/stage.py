@@ -813,6 +813,33 @@ def stage_screen(root):
 
 
 SCREEN_POWER_MARKER = 'NX302J power supply paths:'
+SCREEN_API_PERF_MARKER = 'NX302J infoscreen async modem performance:'
+MODEM_CELL_CACHE_SCRIPT = """#!/bin/sh
+# NX302J: refresh cell information outside the infoscreen HTTP request path.
+set -eu
+run=/tmp/run/e5-infoscreen/api
+lock="$run/modem-cell-cache.lock"
+mkdir -p "$run" || exit 1
+if ! mkdir "$lock" 2>/dev/null; then
+	owner=$(cat "$lock/pid" 2>/dev/null || true)
+	if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+		exit 0
+	fi
+	rm -rf "$lock"
+	mkdir "$lock" 2>/dev/null || exit 0
+fi
+printf '%s\\n' "$$" > "$lock/pid"
+tmp="$run/modem-cell-raw.json.$$"
+trap 'rm -f "$tmp"; rm -rf "$lock" 2>/dev/null || true' EXIT HUP INT TERM
+if mmcli -J -m any --timeout=5 --get-cell-info 2>/dev/null > "$tmp" &&
+   [ -s "$tmp" ]; then
+	mv -f "$tmp" "$run/modem-cell-raw.json"
+	chmod 0644 "$run/modem-cell-raw.json" 2>/dev/null || true
+	exit 0
+fi
+rm -f "$tmp"
+exit 1
+"""
 
 
 def stage_screen_power_paths(root):
@@ -889,6 +916,66 @@ def stage_screen_power_paths(root):
           api_text.count('lan_ip: lan_ipv4()') != 1):
         raise ValueError('Partial NX302J infoscreen LAN address adaptation')
 
+    if SCREEN_API_PERF_MARKER not in api_text:
+        old_ttl = 'const MODEM_TTL = 10;                        // seconds\n'
+        new_ttl = (
+            old_ttl
+            + 'const MODEM_CELL_TTL = 30;                   // seconds\n'
+        )
+        if api_text.count(old_ttl) != 1:
+            raise ValueError('Recognized infoscreen modem TTL anchor is missing')
+        api_text = api_text.replace(old_ttl, new_ttl, 1)
+
+        old_modem = 'function modem_status() {\n'
+        modem_helpers = (
+            '// ' + SCREEN_API_PERF_MARKER + ' reuse the per-card AT status\n'
+            '// and let a detached mmcli refresh fill the cell cache.\n'
+            'function cached_sim_signal() {\n'
+            "\tlet data = null;\n"
+            "\ttry { data = json(readfile('/run/t551m-sims.json') ?? 'null'); } catch (e) {}\n"
+            "\tlet card = trim(readfile('/sys/module/sipc_wwan/parameters/card') ?? '');\n"
+            "\tlet slot = (card == '1') ? 1 : 0;\n"
+            '\tlet row = data?.sims?.[slot];\n'
+            "\tlet now = +(split(readfile('/proc/uptime') ?? '0', ' ')[0]);\n"
+            '\tif (row == null || row.slot != slot || row.present != true ||\n'
+            '\t    row.error || now - row.updated > 20 || now < row.updated)\n'
+            '\t\treturn null;\n'
+            '\treturn row.signal ?? null;\n'
+            '}\n\n'
+            'function cached_modem_cells() {\n'
+            "\tlet data = state_get('modem-cell-raw', MODEM_CELL_TTL);\n"
+            '\tif (!data) {\n'
+            "\t\tsystem('(setsid /usr/libexec/nx302j/modem-cell-cache >/dev/null 2>&1 &)');\n"
+            "\t\tdata = state_get('modem-cell-raw');\n"
+            '\t}\n'
+            "\treturn data?.modem?.generic?.['cell-info'] ?? [];\n"
+            '}\n\n'
+        )
+        if api_text.count(old_modem) != 1:
+            raise ValueError('Recognized infoscreen modem function anchor is missing')
+        api_text = api_text.replace(
+            old_modem, modem_helpers + old_modem, 1
+        )
+
+        old_cached = (
+            "\tlet sig = sh_json('mmcli -J -m any --timeout=5 --signal-get 2>/dev/null')?.modem?.signal ?? {};\n"
+            "\tlet cells = sh_json('mmcli -J -m any --timeout=5 --get-cell-info 2>/dev/null')?.modem?.generic?.['cell-info'] ?? [];\n"
+        )
+        new_cached = (
+            '\tlet sig = cached_sim_signal() ?? '
+            "sh_json('mmcli -J -m any --timeout=5 --signal-get 2>/dev/null')?.modem?.signal ?? {};\n"
+            '\tlet cells = cached_modem_cells();\n'
+        )
+        if api_text.count(old_cached) != 1:
+            raise ValueError(
+                'Recognized infoscreen modem cache anchor is missing'
+            )
+        api_text = api_text.replace(old_cached, new_cached, 1)
+    elif (api_text.count(SCREEN_API_PERF_MARKER) != 1 or
+          api_text.count('function cached_sim_signal()') != 1 or
+          api_text.count('function cached_modem_cells()') != 1):
+        raise ValueError('Partial NX302J infoscreen modem cache adaptation')
+
     if api_text != original_api_text:
         if _write_planned_file(
             root,
@@ -910,11 +997,21 @@ def stage_screen_power_paths(root):
         ):
             changed.append('usr/share/e5-infoscreen/settings.uc')
 
+    helper = 'usr/libexec/nx302j/modem-cell-cache'
+    if _write_planned_file(
+        root,
+        helper,
+        MODEM_CELL_CACHE_SCRIPT.encode('utf-8'),
+        0o755,
+    ):
+        changed.append(helper)
+
     return {
         'status': 'integrated',
         'files': (
             api.relative_to(root).as_posix(),
             settings.relative_to(root).as_posix(),
+            helper,
         ),
         'changed': tuple(changed),
     }
