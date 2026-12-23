@@ -188,17 +188,50 @@ export function controller(root, config) {
 
     // Match the stock charger-manager selection: walk the ascending table
     // from hot to cold, return i + 1, and treat 0 / table length as a stop.
-    // The next row supplies current and voltage: 10 C -> 1.4 A,
-    // 30 C -> 3.0 A, 50 C -> 2.4 A/4.1 V, 55 C -> stop.
-    function jeita_zone(temp) {
-        let status = 0;
-        if (temp == null)
-            return 3;
+    // Keep the stock recovery-temperature hysteresis so a hot or cold stop
+    // does not immediately re-enter a normal charging zone on the first
+    // degree of movement. The next row supplies current and voltage.
+    function jeita_temp_status(temp, key) {
         for (let i = length(JEITA) - 1; i >= 0; i--)
-            if ((i > 0 && temp >= JEITA[i].temp) ||
-                (i == 0 && temp > JEITA[0].temp))
+            if ((i > 0 && temp >= JEITA[i][key]) ||
+                (i == 0 && temp > JEITA[0][key]))
                 return i + 1;
         return 0;
+    }
+
+    function jeita_zone(old, temp) {
+        let previous = (type(old?.jeita_zone) == 'int' || type(old?.jeita_zone) == 'string')
+            ? int(old.jeita_zone) : null;
+        if (temp == null)
+            return 3;
+        let status = jeita_temp_status(temp, 'temp');
+        if (status == 0 || status == length(JEITA))
+            return status;
+        let recovery = jeita_temp_status(temp, 'recovery');
+        let previous_temp = (type(old?.jeita_temp) == 'int' || type(old?.jeita_temp) == 'string')
+            ? int(old.jeita_temp) : null;
+        if (previous == null || previous < 0 || previous > length(JEITA) ||
+            previous_temp == null)
+            return status;
+        let target = previous;
+        if (previous_temp > temp) {
+            if (recovery == length(JEITA)) {
+                if (target >= recovery) target = recovery;
+            } else if (JEITA[recovery].temp > JEITA[recovery].recovery) {
+                if (target >= recovery) target = recovery;
+            } else if (target >= status) {
+                target = status;
+            }
+        } else {
+            if (recovery == length(JEITA)) {
+                if (target <= status) target = status;
+            } else if (JEITA[recovery].temp < JEITA[recovery].recovery) {
+                if (target <= recovery) target = recovery;
+            } else if (target <= status) {
+                target = status;
+            }
+        }
+        return target;
     }
 
     function jeita_row(zone) {
@@ -208,7 +241,7 @@ export function controller(root, config) {
     }
 
     function sync_jeita(old, stopped, source, temp) {
-        let zone = jeita_zone(temp);
+        let zone = jeita_zone(old, temp);
         let active = !stopped && !source;
         let row = jeita_row(zone);
         let current = DEFAULT_CHARGE_CURRENT;
