@@ -3,6 +3,13 @@
 2026-12-23 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
 当前真机运行候选 `nx302j-r20261223.044708-ge63708eb-s58cf2284`（源码 `e5-linux@e63708e`，
 内核仍为 `c598f27` 的 `6.18.54-nx302j-lts3 #10`，`Image` `2d43e2ca…` 未变）。
+该候选已完成 `android_once` 跨重启自动返回，以及真实 `nx-trial-guard` 180 秒超时写入
+Android B（`misc_changed=1`）后自动返回 OpenWrt；返回 boot `fac4ff66` 控制页恢复 `2f/9e`，
+健康标记匹配，ModemManager、IPv4/IPv6、热点与 40/80 限充回读正常，
+真实屏幕锁屏截图与返回首启显示自愈记录见父仓库
+`docs/30-hardware/NX302J-Android返回与180秒健康门禁复验-20261223.md`。
+返回首启偶发 `dpu underflow → TE esd timeout → DPHY PLL 重试 → ESD recovery end`
+仍保留为显示稳定性缺口。
 本轮补齐本机原厂 JEITA 充电分级与恢复闭环：解析原厂 DTB 的
 `battery/dcp-jeita-temp-table`，在 `nx-charge.uc` 中按 0/5/10/45/55℃ 与 recovery
 温度限制恒流/恒压；停充、暂停、OTG 时优先保持默认 3.0 A/4.4 V，恢复充电时同时写回

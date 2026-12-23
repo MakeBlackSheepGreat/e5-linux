@@ -4,7 +4,7 @@
 
 ## 2026-12-21 离线增量：Android 自动返回与 180 秒健康门禁
 
-本次在 `boot-compat` 内补齐三组独立组件。2026-12-22 复核确认下列 8 个文件和 `S20nx-trial-guard`、`S21nx-handoff-sync` 两个启动链接已经并入 `devices/nx302j/stage.py`，并包含在 `f21f5e9` 干净 root 中。真机 Android B 跨重启验收仍未完成。
+本次在 `boot-compat` 内补齐三组独立组件。2026-12-22 复核确认下列 8 个文件和 `S20nx-trial-guard`、`S21nx-handoff-sync` 两个启动链接已经并入 `devices/nx302j/stage.py`，并包含在 `f21f5e9` 干净 root 中。2026-12-23 已在 `e63708e` 候选上完成 `android_once` 跨重启自动返回和真实 `nx-trial-guard` 180 秒超时回退验收，证据见父仓库 `docs/30-hardware/NX302J-Android返回与180秒健康门禁复验-20261223.md`。
 
 | 组件 | 作用 | 关键安全边界 |
 |---|---|---|
@@ -16,7 +16,7 @@
 
 Android 侧模块目录包含 `module.prop`、`customize.sh`、`service.sh`、`nx-android-return.sh`。`nx-android-return.sh` 的测试模式只通过 `NX_ANDROID_RETURN_TEST_*` 环境变量使用普通文件夹具；生产模式固定使用 `_b` 槽、`NX302J` 型号、`ums9620_2h10` 板型和真实块设备路径。`request_id` 在控制页写入并完整回读匹配后才持久化到 `/data/adb/nx302j-boot-return/consumed`，然后才调用 Android 的 `reboot`。
 
-离线回归由 `test_boot_return.py` 覆盖，包含镜像创建/清理、符号链接拒绝、健康标记校验、180 秒超时回写 Android B、未知控制块拒绝、Android 端去重和失败回读恢复。`boot-acceptance/` 已同步增加持久 handoff 与 Android agent 证据字段，但真实跨重启、Android 侧 Magisk 模块安装和 180 秒到点回退仍必须在候选部署后验收。
+离线回归由 `test_boot_return.py` 覆盖，包含镜像创建/清理、符号链接拒绝、健康标记校验、180 秒超时回写 Android B、未知控制块拒绝、Android 端去重和失败回读恢复。`boot-acceptance/` 已同步增加持久 handoff 与 Android agent 证据字段；2026-12-23 已在 `e63708e` 真机上完成 Android 侧 Magisk 模块自动返回和 180 秒到点回退实测。
 
 ## 当前证据状态
 
@@ -218,4 +218,4 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 3. 单独授权验证 `default_openwrt`、`android_once` 和 `android_switch`。每次操作只接受允许的控制记录，RPC 只返回 `reboot_required`，不能自行重启或永久切 A。
 4. 单独授权验证 WebUI 的 rpcd stdin、ubus ACL、LuCI 菜单和浏览器渲染。离线 Node/DOM 夹具不能替代这项验收。
 5. 单独授权验证 e5 上游试运行回退、S99 重新武装和 Android B 控制记录，确认 A 槽未设成功位且失败路径仍回到 Android B。
-6. `nx-trial-guard`、`nx-handoff-sync` 与 Android Magisk 模块已进入正式 staging 和安装包。2026-12-22 已修复 `nx-handoff-sync` 在 BusyBox 上使用小数 `sleep` 导致服务退出的问题，并在真机完成 Android B 自动返回与持久请求清理实测。180 秒健康门禁到点回退仍需在真机执行单变量验收。
+6. `nx-trial-guard`、`nx-handoff-sync` 与 Android Magisk 模块已进入正式 staging 和安装包。2026-12-22 已修复 `nx-handoff-sync` 在 BusyBox 上使用小数 `sleep` 导致服务退出的问题；2026-12-23 已在 `e63708e` 真机完成 Android B 单次启动自动返回、持久请求清理和真实 180 秒健康门禁到点写入 Android B 后自动返回 OpenWrt 的单变量验收。
