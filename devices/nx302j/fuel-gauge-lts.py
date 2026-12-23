@@ -84,6 +84,10 @@ def integrate(source):
             ('NX302J battery supply type', '\t.type\t\t\t= POWER_SUPPLY_TYPE_BATTERY,'),
             ('NX302J charger sync in external event', '\tsprd_fgu_sync_charger(data);\n\tpower_supply_changed'),
             ('NX302J charger sync in work', '\tsprd_fgu_sync_charger(data);\n\n\tret = fgu_info->ops->get_cc_uah'),
+            ('NX302J retained SOC update',
+             'static int last_saved_cap = SPRD_FGU_MAGIC_NUMBER;'),
+            ('NX302J retained SOC save',
+             'ret = sprd_fgu_save_capacity(data, save_cap);'),
             ('NX302J charger sync at probe', '\tinit_completion(&data->probe_init);\n\tsprd_fgu_sync_charger(data);'),
         )
         missing = [label for label, needle in expected if needle not in source]
@@ -181,6 +185,38 @@ def integrate(source):
         "\tsprd_fgu_sync_charger(data);\n\n"
         "\tret = fgu_info->ops->get_cc_uah(fgu_info, &data->work_enter_cc_uah, false);",
         'FGU cap_calculate_work',
+    )
+
+    patched = _replace_section(
+        patched,
+        'static void sprd_fgu_cap_calculate_work(struct work_struct *work)',
+        'static void sprd_fgu_cap_track_work(struct work_struct *work)',
+        "\tret = sprd_fgu_get_capacity(data, &data->bat_soc);\n"
+        "\tif (ret) {\n"
+        "\t\tdev_err(data->dev, \"failed get capacity!!\\n\");\n"
+        "\t\tgoto out;\n"
+        "\t}\n\n"
+        "\twork_cycle = sprd_fgu_cap_calc_work_cycle(data);",
+        "\tret = sprd_fgu_get_capacity(data, &data->bat_soc);\n"
+        "\tif (ret) {\n"
+        "\t\tdev_err(data->dev, \"failed get capacity!!\\n\");\n"
+        "\t\tgoto out;\n"
+        "\t}\n\n"
+        "\t/* NX302J has no charger-manager: persist cm_batt_works' UI SOC. */\n"
+        "\t{\n"
+        "\t\tstatic int last_saved_cap = SPRD_FGU_MAGIC_NUMBER;\n"
+        "\t\tint save_cap = DIV_ROUND_CLOSEST(data->bat_soc, 10) * 10;\n\n"
+        "\t\tif (last_saved_cap == SPRD_FGU_MAGIC_NUMBER ||\n"
+        "\t\t    save_cap != last_saved_cap) {\n"
+        "\t\t\tret = sprd_fgu_save_capacity(data, save_cap);\n"
+        "\t\t\tif (ret)\n"
+        "\t\t\t\tdev_err(data->dev, \"failed to retain SOC: %d\\n\", ret);\n"
+        "\t\t\telse\n"
+        "\t\t\t\tlast_saved_cap = save_cap;\n"
+        "\t\t}\n"
+        "\t}\n\n"
+        "\twork_cycle = sprd_fgu_cap_calc_work_cycle(data);",
+        'FGU retained SOC persistence',
     )
 
     patched = _replace_once(

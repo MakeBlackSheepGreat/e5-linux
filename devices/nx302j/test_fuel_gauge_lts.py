@@ -71,6 +71,13 @@ static void sprd_fgu_cap_calculate_work(struct work_struct *work)
 \tfgu_info = data->fgu_info;
 
 \tret = fgu_info->ops->get_cc_uah(fgu_info, &data->work_enter_cc_uah, false);
+\tret = sprd_fgu_get_capacity(data, &data->bat_soc);
+\tif (ret) {
+\t\tdev_err(data->dev, "failed get capacity!!\\n");
+\t\tgoto out;
+\t}
+
+\twork_cycle = sprd_fgu_cap_calc_work_cycle(data);
 }
 
 static void sprd_fgu_cap_track_work(struct work_struct *work)
@@ -118,6 +125,15 @@ class FuelGaugeLtsTests(unittest.TestCase):
         self.assertIn(
             '\tsprd_fgu_sync_charger(data);\n\n'
             '\tret = fgu_info->ops->get_cc_uah',
+            patched,
+        )
+        self.assertIn(
+            '\tstatic int last_saved_cap = SPRD_FGU_MAGIC_NUMBER;\n'
+            '\t\tint save_cap = DIV_ROUND_CLOSEST(data->bat_soc, 10) * 10;',
+            patched,
+        )
+        self.assertIn(
+            'ret = sprd_fgu_save_capacity(data, save_cap);',
             patched,
         )
         self.assertIn(
