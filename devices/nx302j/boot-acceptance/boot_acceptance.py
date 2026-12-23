@@ -81,7 +81,7 @@ EXPECTED_BOOT_A_PREFIX48_SHA256 = (
 EXPECTED_DEPLOYED_FILES: dict[str, tuple[str, str]] = {
     "/usr/libexec/nx-boot-compat/nx-next-boot": (
         "sha256",
-        "709fc57cac2ccc66223ac7ad1293ccccca692d9271a10b554c0eae5adfa8a8a1",
+        "f5525730180c7a79f0e498ecb5a555e2b7c71e8f53e7b15c38f731ba74eb1075",
     ),
     "/usr/libexec/nx-boot-compat/nxboot.uc": (
         "sha256",

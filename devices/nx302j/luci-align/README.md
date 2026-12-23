@@ -17,7 +17,7 @@
 
 | 目标路径 | 模式 | 上游/来源哈希 | 输出 SHA-256 | 权限边界 |
 |---|---:|---|---|---|
-| `usr/libexec/nx-boot-compat/nx-next-boot` | 0755 | `boot-compat/root`，LF `709fc57c...` | `709fc57cac2ccc66223ac7ad1293ccccca692d9271a10b554c0eae5adfa8a8a1` | 保留 NX 有界启动 helper |
+| `usr/libexec/nx-boot-compat/nx-next-boot` | 0755 | `boot-compat/root`，LF `f5525730...` | `f5525730180c7a79f0e498ecb5a555e2b7c71e8f53e7b15c38f731ba74eb1075` | 保留 NX 有界启动 helper |
 | `usr/libexec/nx-boot-compat/nxboot.uc` | 0644 | `boot-compat/root`，LF `618b7127...` | `618b7127b92a44e46ea1e811802162c3689f563530c93452e3c0cd3ea7e6196d` | rpcd 仅 `status`/`act`，默认走规范入口 |
 | `etc/init.d/e5-boot-ok` | 0755 | `boot-compat/root`，LF `baa57950...` | `baa57950d13f7b62063bc5556487a5d9e2eb4d9442218299601e6976f2ff2530` | S99 启动上游一次性 auto-default 并清理首启标记，不提前 `--rearm` |
 | `etc/rc.d/S99e5-boot-ok` | 0777 链接 | `../init.d/e5-boot-ok` | 符号链接 | 唯一 auto-default 服务链接 |

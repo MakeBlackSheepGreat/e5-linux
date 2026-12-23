@@ -69,7 +69,7 @@ class StageError(ValueError):
 # The seven source files are the reviewed NX302J boot-control implementation.
 BOOT_FILES: dict[str, tuple[str, int]] = {
     "usr/libexec/nx-boot-compat/nx-next-boot": (
-        "709fc57cac2ccc66223ac7ad1293ccccca692d9271a10b554c0eae5adfa8a8a1",
+        "f5525730180c7a79f0e498ecb5a555e2b7c71e8f53e7b15c38f731ba74eb1075",
         0o755,
     ),
     "usr/libexec/nx-boot-compat/nxboot.uc": (

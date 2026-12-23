@@ -997,8 +997,11 @@ cmd_next() {
         return 1
     }
     cleanup_work
+    # Upstream e5-next-boot next prints linux|android (settings.uc next_boot());
+    # keep that vocabulary for the plain "next" query while status --json
+    # continues to report next_boot=openwrt for NX302J consumers.
     case "$raw" in
-        "$LINUX_HEX"|"$LINUX_LEGACY_HEX") printf 'openwrt\n' ;;
+        "$LINUX_HEX"|"$LINUX_LEGACY_HEX") printf 'linux\n' ;;
         "$ANDROID_HEX"|"$ANDROID_CONSUMED_HEX"|"$ANDROID_LEGACY_HEX") printf 'android\n' ;;
         "$LINUX_CONSUMED_HEX"|"$LINUX_LEGACY_CONSUMED_HEX") printf 'android\n' ;;
         *) printf 'unknown\n'; return 1 ;;

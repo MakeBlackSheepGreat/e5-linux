@@ -130,7 +130,7 @@ Linux A 的 `successful` 位始终保持为 0。新的 Linux A 模板保留 Andr
 | `--rearm` | 仅 `linux` 时执行 | Linux A `2f/9e` | 无 | 默认意图为 Android 时无操作。存在一次性 Android 请求且控制页仍为 Android 时无操作 |
 | `--auto-default` | 由 `android` 或空值提升为 `linux` | Linux A `2f/9e` | 无 | 手动选择、failsafe、充电启动、试运行镜像和未知意图均无操作 |
 | `status --json` | 只读 | 只读 | 无 | 返回默认意图、下次目标、原始控制块、警告和回退约束 |
-| `next` | 只读 | 只读 | 无 | 仅输出 `openwrt`、`android` 或 `unknown` |
+| `next` | 只读 | 只读 | 无 | 仅输出 `linux`、`android` 或 `unknown`（与上游 `e5-next-boot next` 词法一致，供信息屏 `settings.uc next_boot()` 使用；`status --json` 的 `next_boot` 仍为 `openwrt`/`android`） |
 
 rpcd `act` 只接受 `default_openwrt`、`android_once`、`android_switch`，每次请求必须显式传入 `"confirm": true`。API 返回 `reboot_scheduled: false`，没有调用重启、关机、fastboot、槽位命令或 `systemctl reboot`。
 
@@ -193,7 +193,7 @@ Windows 主机使用 Git for Windows 自带的 POSIX `sh` 运行 shell 测试。
 
 | 目标路径 | 模式 | SHA256 / 链接目标 |
 |---|---:|---|
-| `usr/libexec/nx-boot-compat/nx-next-boot` | `0755` | `709fc57cac2ccc66223ac7ad1293ccccca692d9271a10b554c0eae5adfa8a8a1` |
+| `usr/libexec/nx-boot-compat/nx-next-boot` | `0755` | `f5525730180c7a79f0e498ecb5a555e2b7c71e8f53e7b15c38f731ba74eb1075` |
 | `usr/libexec/nx-boot-compat/nxboot.uc` | `0644` | `618b7127b92a44e46ea1e811802162c3689f563530c93452e3c0cd3ea7e6196d` |
 | `etc/init.d/e5-boot-ok` | `0755` | `baa57950d13f7b62063bc5556487a5d9e2eb4d9442218299601e6976f2ff2530` |
 | `usr/libexec/unisoc-boot-default` | `0644` | `91cf875b5cd7f7cffb9a2e67b839bd6f0e9407fc0cfed8248328f947c63e03e8` |

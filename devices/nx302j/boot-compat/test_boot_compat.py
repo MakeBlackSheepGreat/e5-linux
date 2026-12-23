@@ -580,6 +580,18 @@ class RuntimeTransactionTests(unittest.TestCase):
                 self.assertEqual(fixture.misc.read_bytes(), before_misc)
                 self.assertEqual(fixture.conf.read_text(encoding="ascii"), "linux\n")
 
+    def test_next_prints_upstream_vocabulary_for_info_screen(self) -> None:
+        """settings.uc next_boot() accepts only linux|android from e5-next-boot next."""
+        fixture = self.fixture
+        fixture.seed(LINUX_BLOCK, intent="linux")
+        result = fixture.run("next")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "linux")
+        # status --json keeps the NX302J field vocabulary used by nxboot/UI.
+        state = fixture.status()
+        self.assertEqual(state["next_boot"], "openwrt")
+        self.assertEqual(state["default"], "openwrt")
+
     def test_read_only_status_and_next_do_not_create_intent_directory(
         self,
     ) -> None:
