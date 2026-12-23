@@ -329,6 +329,20 @@ def _status_text(value: Any) -> str:
     return str(value)
 
 
+def _performance_mode() -> bool:
+    """Mirror upstream UiFields performance_mode: first policy governor == performance."""
+    try:
+        from pathlib import Path
+        base = Path("/sys/devices/system/cpu/cpufreq")
+        policies = sorted(p for p in base.iterdir() if p.name.startswith("policy"))
+        if not policies:
+            return False
+        value = (policies[0] / "scaling_governor").read_text().strip()
+        return value == "performance"
+    except OSError:
+        return False
+
+
 def _build_web_fields(data: Dict[str, Any], rx_rate: int, tx_rate: int) -> Dict[str, str]:
     info = data.get("info") if isinstance(data.get("info"), dict) else {}
     cell = data.get("cell") if isinstance(data.get("cell"), dict) else {}
@@ -433,7 +447,13 @@ def _build_web_fields(data: Dict[str, Any], rx_rate: int, tx_rate: int) -> Dict[
         "daily_bytes": _status_text(_status_value(traffic, "today_used", "0")),
         "monthly_time": uptime,
         "wifi_access_sta_num": _status_text(_status_value(wifi, "clients_n", "0")),
+        # Upstream UiFields reports the hotspot owner as "1"/"0"; the NX302J
+        # snapshot exposes the same state as info.wifi.up (hostapd up).
+        "WiFiModuleSwitch": "1" if _status_value(wifi, "up", 0) in (1, True, "1") else "0",
         "usb_port_switch": "1" if _status_value(power, "usb", 0) in (1, True, "1") else "0",
+        # Upstream control.performance_status() reads the first cpufreq policy's
+        # scaling_governor; mirror that without spawning another helper.
+        "performance_mode": "1" if _performance_mode() else "0",
         "net_select": "5G/4G/3G",
         "is_support_nfc_functions": "0",
         "web_wifi_nfc_switch": "0",

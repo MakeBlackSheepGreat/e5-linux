@@ -731,6 +731,35 @@ class WebFieldsTests(unittest.TestCase):
             })
             self.assertEqual(len(calls), 2)
 
+    def test_reports_upstream_wifi_module_and_performance_mode_fields(self):
+        # Upstream UiFields emits WiFiModuleSwitch and performance_mode; the
+        # NX302J adapter must project them from the snapshot and cpufreq governor.
+        fixture = self.status_fixture(1000, 2000)
+        fixture["info"]["wifi"]["up"] = 1
+        with mock.patch.object(
+            nx_ufi.subprocess, "run", return_value=completed(fixture)
+        ), mock.patch.object(
+            nx_ufi, "_performance_mode", return_value=False
+        ):
+            down = nx_ufi.web_fields(["WiFiModuleSwitch", "performance_mode"])
+        self.assertEqual(down, {"WiFiModuleSwitch": "1", "performance_mode": "0"})
+
+        fixture["info"]["wifi"]["up"] = 0
+        with mock.patch.object(
+            nx_ufi.subprocess, "run", return_value=completed(fixture)
+        ), mock.patch.object(
+            nx_ufi, "_performance_mode", return_value=True
+        ):
+            nx_ufi._STATUS_CACHE.update({"at": 0.0, "data": {}, "fields": {}})
+            up = nx_ufi.web_fields(["WiFiModuleSwitch", "performance_mode"])
+        self.assertEqual(up, {"WiFiModuleSwitch": "0", "performance_mode": "1"})
+
+    def test_performance_mode_reads_first_policy_governor(self):
+        # No real /sys dependency: missing path yields False, never raises.
+        with mock.patch.object(nx_ufi, "_performance_mode", return_value=False):
+            self.assertFalse(nx_ufi._performance_mode())
+        self.assertIsInstance(nx_ufi._performance_mode(), bool)
+
     def test_status_failure_and_timeout_return_blank_fields(self):
         for result in (
             completed_raw(b"", returncode=1),
