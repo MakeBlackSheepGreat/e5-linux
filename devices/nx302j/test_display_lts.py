@@ -150,6 +150,15 @@ class DisplayLtsTests(unittest.TestCase):
             "\tsprd_dsi_first_enable_done = true;",
             dsi,
         )
+        self.assertIn("#include <linux/delay.h>", dsi)
+        self.assertLess(
+            encoder.index("sprd_dpu_resume(dpu);"),
+            encoder.index("mdelay(20);"),
+        )
+        self.assertLess(
+            encoder.index("mdelay(20);"),
+            encoder.index("sprd_dpu_run(crtc->priv);"),
+        )
 
         crtc = (self.root / mod.CRTC).read_text(encoding="utf-8")
         self.assertIn("static bool sprd_crtc_first_enable_done;", crtc)
