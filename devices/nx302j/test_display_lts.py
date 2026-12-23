@@ -178,6 +178,16 @@ class DisplayLtsTests(unittest.TestCase):
             "\t\tsprd_dpu_resume(dpu);",
             atomic_enable,
         )
+        context_init = dpu.split("static int sprd_dpu_context_init", 1)[1]
+        context_init = context_init.split(
+            "static int sprd_parse_vrr_config", 1
+        )[0]
+        self.assertIn(
+            "if (of_property_read_bool(np, \"sprd,initial-stop-state\"))\n"
+            "\t\tDRM_WARN(\"DPU is not initialized before entering kernel\\n\");",
+            context_init,
+        )
+        self.assertIn("\tctx->stopped = true;", context_init)
         self.assertIn(
             "void sprd_dpu_enable(struct sprd_dpu *dpu)\n"
             "{\n"

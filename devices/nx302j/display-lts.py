@@ -406,6 +406,27 @@ DPU_DEFER_RESUME = TextPatch(
     "NX302J-LTS: the first modeset powers DPHY and DSI",
 )
 
+DPU_INITIAL_STOP = TextPatch(
+    DPU,
+    r"""	if (of_property_read_bool(np, "sprd,initial-stop-state")) {
+		DRM_WARN("DPU is not initialized before entering kernel\n");
+		ctx->stopped = true;
+	}
+""",
+    r"""	if (of_property_read_bool(np, "sprd,initial-stop-state"))
+		DRM_WARN("DPU is not initialized before entering kernel\n");
+
+	/*
+	 * NX302J-LTS: the stock DT omits initial-stop-state on the primary
+	 * dpu@31000000 node, while Linux owns the first panel enable and the
+	 * bootloader does not guarantee a live DPU. Always start from stopped
+	 * so enable resets/cleans the pipeline and the following run sets RUN.
+	 */
+	ctx->stopped = true;
+""",
+    "NX302J-LTS: the stock DT omits initial-stop-state",
+)
+
 DPHY_SKIP_PREAMBLE = TextPatch(
     DPHY_API,
     r"""	dphy_hal_rstz(dphy, 0);
@@ -795,6 +816,13 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
         (DPU_DEFER_RESUME,),
     ),
     CheckSpec(
+        "td4160.dpu.initial_stopped",
+        "td4160",
+        "Start the primary DPU from stopped when DT omits initial-stop-state",
+        DPU,
+        (DPU_INITIAL_STOP,),
+    ),
+    CheckSpec(
         "td4160.dphy.skip_reset_preamble",
         "td4160",
         "Keep the live DPHY AHB port accessible during enable",
@@ -1175,7 +1203,10 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
         ),
     )
     apply_parts(CRTC, (CRTC_GUARD_DECL, CRTC_GUARD_COND, CRTC_GUARD_SET))
-    apply_parts(DPU, (DPU_IRQ_TRANSITION, DPU_DEFER_RESUME))
+    apply_parts(
+        DPU,
+        (DPU_IRQ_TRANSITION, DPU_DEFER_RESUME, DPU_INITIAL_STOP),
+    )
     apply_parts(DPHY, (DPHY_DELAY_INCLUDE, DPHY_PLL_RETRY))
     apply_parts(DPHY_API, (DPHY_SKIP_PREAMBLE,))
     apply_parts(
