@@ -92,7 +92,8 @@ def main(*, profile='nx302j', here=HERE):
             + '; '.join(display_audit['blockers'])
         )
     subprocess.run(['python3', str(TOP / 'devices/test_wifi_scan.py'), str(kernel)], check=True)
-    for test in ('test_boot_soc.py', 'test_battery_periodic.py', 'test_capacity_remap.py'):
+    for test in ('test_fuel_gauge.py', 'test_fgu_latch.py', 'test_boot_soc.py',
+                 'test_battery_periodic.py', 'test_capacity_remap.py'):
         subprocess.run(['python3', str(TOP / 'devices/common' / test), str(kernel)], check=True)
     build.mkdir(parents=True, exist_ok=True); out.mkdir(parents=True, exist_ok=True)
     (build / '.config').write_text(wanted)

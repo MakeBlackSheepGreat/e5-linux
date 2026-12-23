@@ -18,7 +18,7 @@ class TestLTS(unittest.TestCase):
         self.assertTrue(board['trial']['timed_reboot_verified'])
         self.assertFalse(board['release_ready'])
         self.assertIn('CONFIG_LOCALVERSION="' + board['kernel_release'].removeprefix('6.18.54') + '"',
-                      (HERE/'kernel.config').read_text().splitlines())
+                      (HERE/'kernel.config').read_text(encoding='utf-8').splitlines())
 
     def test_touch_inputs_and_order(self):
         sources = dict(runpy.run_path(str(HERE/'touch-lts.py'))['sources']())
@@ -33,13 +33,14 @@ class TestLTS(unittest.TestCase):
     def test_baseline_and_overrides(self):
         with self.assertRaises(ValueError):
             LTS['platform_config']('CONFIG_SPRD_UMS9620_CLK=y')
-        base = (HERE/'kernel.config').read_text()
+        base = (HERE/'kernel.config').read_text(encoding='utf-8')
         config = runpy.run_path(str(HERE.parent/'yuanhang41s/build-kernel.py'))['config']
         merged = config(LTS['platform_config'](base), HERE).splitlines()
         for key in ['CONFIG_DRM_PANFROST=m', 'CONFIG_UNISOC_WCN_BT=m',
                     'CONFIG_UNISOC_WLAN_COMBO=m', 'CONFIG_UNISOC_SIPC_SETH=m',
                     'CONFIG_SND_SOC_UNISOC_CARD=m', 'CONFIG_INPUT_SC27XX_VIBRA=m',
                     'CONFIG_SUSPEND=y', 'CONFIG_CHARGER_BQ256XX=y',
+                    'CONFIG_FUEL_GAUGE_UMP96XX=y',
                     'CONFIG_MFD_SC27XX_PMIC=y', 'CONFIG_REGULATOR=y',
                     'CONFIG_REGULATOR_UMP9620=y',
                     'CONFIG_UMP9620_PMIC_WATCHDOG=y', 'CONFIG_TRUSTY=y',
@@ -50,6 +51,8 @@ class TestLTS(unittest.TestCase):
         self.assertNotIn('CONFIG_REGULATOR_UMP9621=y',
                       LTS['platform_config'](base).splitlines())
         self.assertIn('# CONFIG_REGULATOR_UMP9621 is not set',
+                      LTS['platform_config'](base).splitlines())
+        self.assertIn('# CONFIG_FUEL_GAUGE_SC27XX is not set',
                       LTS['platform_config'](base).splitlines())
 
     def test_clean_tree_required(self):
@@ -62,7 +65,7 @@ class TestLTS(unittest.TestCase):
             LTS['validate']('')
         with self.assertRaisesRegex(ValueError, 'CONFIG_SCSI_UFS_SPRD_QOGIRN6PRO'):
             LTS['validate']('CONFIG_SCSI_UFS_SPRD_QOGIRN6PRO=m')
-        base = (HERE / 'kernel.config').read_text()
+        base = (HERE / 'kernel.config').read_text(encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'CONFIG_REGULATOR_UMP9621'):
             LTS['validate'](LTS['platform_config'](base).replace(
                 '# CONFIG_REGULATOR_UMP9621 is not set', 'CONFIG_REGULATOR_UMP9621=y'))

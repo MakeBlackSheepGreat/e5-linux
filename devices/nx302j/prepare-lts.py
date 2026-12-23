@@ -40,7 +40,7 @@ def validate(config):
         MFD_SC27XX_PMIC REGULATOR REGULATOR_UMP9620
         SPRD_THERMAL_R5P0 USB_SPRD_UMS9620_SSPHY USB_SC27XX_TYPEC
         UMP9620_PMIC_WATCHDOG SUSPEND IOMMU_SUPPORT DRM_SPRD_DSI DRM_SPRD_DPU0
-        BT_HCIUART_SPRD CHARGER_BQ256XX FUEL_GAUGE_SC27XX SC27XX_ADC
+        BT_HCIUART_SPRD CHARGER_BQ256XX FUEL_GAUGE_UMP96XX SC27XX_ADC
         NVMEM_SC27XX_EFUSE TRUSTY BOOT_CONFIG BOOT_CONFIG_FORCE
         PM_WAKELOCKS SND_DYNAMIC_MINORS'''.split()
     modules = '''TOUCHSCREEN_NX302J_OVT SPI_SPRD DRM_PANFROST UNISOC_IOMMU UNISOC_DISP UNISOC_WCN_BT UNISOC_WCN_BSP
@@ -59,6 +59,8 @@ def validate(config):
         raise ValueError('Missing NX302J requirements: ' + ', '.join(sorted(missing)))
     if '# CONFIG_REGULATOR_UMP9621 is not set' not in lines:
         raise ValueError('NX302J known-good requires CONFIG_REGULATOR_UMP9621 disabled')
+    if 'CONFIG_FUEL_GAUGE_SC27XX=y' in lines:
+        raise ValueError('NX302J must use the upstream UMP96xx fuel gauge')
 
 
 def own_charger(kernel):
@@ -88,6 +90,7 @@ def prepare(kernel, vendor=None):
     subprocess.run(['git', 'apply', '-'], cwd=root, check=True,
                    input=(HERE/'efuse-ump9620-lts.patch').read_text().encode())
     runpy.run_path(str(HERE/'charge-recovery-lts.py'))['apply'](root)
+    runpy.run_path(str(HERE/'fuel-gauge-lts.py'))['apply'](root)
     runpy.run_path(str(HERE/'sipa-lts.py'))['apply'](root)
     # NX302J stock sound@0 has extral-iic-pa=2 and aw87xxx@58. The HAL
     # selects profile_switch_0. Use the board-local AW87xxx source hooks,

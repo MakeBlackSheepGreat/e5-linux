@@ -73,6 +73,7 @@ class PrepareLtsAudioIntegration(unittest.TestCase):
                 self.assertIn(b'sc27xx_efuse_fixup_dt_cell_info', apply_patch.call_args.kwargs['input'])
                 self.assertIn((HERE / 'sipa-lts.py').resolve(), calls)
                 self.assertIn((HERE / 'charge-recovery-lts.py').resolve(), calls)
+                self.assertIn((HERE / 'fuel-gauge-lts.py').resolve(), calls)
 
         self.assertEqual(
             calls[-2:],
