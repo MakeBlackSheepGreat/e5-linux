@@ -16,10 +16,9 @@ from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
-PROJECT = HERE.parents[2]
-ARTIFACT_ROOT = PROJECT / "artifacts" / "nx-display" / "native" / "lts2"
-ARTIFACT_DRIVERS = ARTIFACT_ROOT / "drivers"
-CANDIDATE_CONFIG = ARTIFACT_ROOT / "candidate5" / "config"
+FIXTURE_ROOT = HERE / "fixtures" / "display-baseline"
+FIXTURE_DRIVERS = FIXTURE_ROOT / "drivers"
+CANDIDATE_CONFIG = FIXTURE_ROOT / "candidate5.config"
 SCRIPT = HERE / "display-lts.py"
 
 KCONFIG_TEXT = """\
@@ -76,7 +75,7 @@ class DisplayLtsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="nx302j-display-lts-")
         self.root = Path(self.temp.name)
-        shutil.copytree(ARTIFACT_DRIVERS, self.root / "drivers")
+        shutil.copytree(FIXTURE_DRIVERS, self.root / "drivers")
         self.kconfig = self.root / "arch" / "arm64" / "Kconfig"
         self.kconfig.parent.mkdir(parents=True)
         self.kconfig.write_text(KCONFIG_TEXT, encoding="utf-8")
@@ -86,12 +85,12 @@ class DisplayLtsTests(unittest.TestCase):
 
     def reset_tree(self):
         shutil.rmtree(self.root / "drivers")
-        shutil.copytree(ARTIFACT_DRIVERS, self.root / "drivers")
+        shutil.copytree(FIXTURE_DRIVERS, self.root / "drivers")
         self.kconfig.parent.mkdir(parents=True, exist_ok=True)
         self.kconfig.write_text(KCONFIG_TEXT, encoding="utf-8")
 
     def test_snapshot_shape_is_the_expected_618_baseline(self):
-        self.assertTrue(ARTIFACT_DRIVERS.is_dir())
+        self.assertTrue(FIXTURE_DRIVERS.is_dir())
         self.assertTrue(CANDIDATE_CONFIG.is_file())
         before = mod.audit_sources(self.root)
         self.assertFalse(before["ok"])
@@ -168,6 +167,17 @@ class DisplayLtsTests(unittest.TestCase):
 
         dpu = (self.root / mod.DPU).read_text(encoding="utf-8")
         self.assertIn("static bool sprd_dpu_enable_internal", dpu)
+        self.assertNotIn("static bool is_enable = true;", dpu)
+        atomic_enable = dpu.split("static void sprd_dpu_atomic_enable", 1)[1]
+        atomic_enable = atomic_enable.split(
+            "static void sprd_dpu_atomic_disable", 1
+        )[0]
+        self.assertIn(
+            "pm_runtime_get_sync(dpu->dev.parent);\n"
+            "\tif (strcmp(dpu->ctx.version, \"dpu-r6p0\"))\n"
+            "\t\tsprd_dpu_resume(dpu);",
+            atomic_enable,
+        )
         self.assertIn(
             "void sprd_dpu_enable(struct sprd_dpu *dpu)\n"
             "{\n"
@@ -520,8 +530,8 @@ class DisplayLtsTests(unittest.TestCase):
                 self.assertEqual(snapshot(self.root), before)
 
     def test_clock_audit_reports_unconfirmed_3_3_and_never_rewrites(self):
-        before = (ARTIFACT_ROOT / mod.CLOCK).read_bytes()
-        report = mod.audit_clock(ARTIFACT_ROOT)
+        before = (FIXTURE_ROOT / mod.CLOCK).read_bytes()
+        report = mod.audit_clock(FIXTURE_ROOT)
         self.assertTrue(report["ok"])
         self.assertEqual(report["status"], "unconfirmed")
         self.assertEqual((report["mux_width"], report["div_width"]), (3, 3))
@@ -529,13 +539,13 @@ class DisplayLtsTests(unittest.TestCase):
         self.assertFalse(report["confirmed_hardware_timing"])
         self.assertIsNone(report["matches"])
 
-        matches = mod.audit_clock(ARTIFACT_ROOT, "3/3")
+        matches = mod.audit_clock(FIXTURE_ROOT, "3/3")
         self.assertTrue(matches["ok"])
         self.assertTrue(matches["matches"])
         self.assertEqual(matches["status"], "matches_expectation")
         self.assertFalse(matches["confirmed_hardware_timing"])
 
-        mismatch = mod.audit_clock(ARTIFACT_ROOT, (3, 4))
+        mismatch = mod.audit_clock(FIXTURE_ROOT, (3, 4))
         self.assertFalse(mismatch["ok"])
         self.assertFalse(mismatch["matches"])
         self.assertEqual(mismatch["status"], "mismatch")
@@ -554,10 +564,10 @@ class DisplayLtsTests(unittest.TestCase):
         self.assertEqual((report_34["mux_width"], report_34["div_width"]), (3, 4))
         self.assertEqual(clock.read_text(encoding="utf-8"), changed)
         self.assertEqual(
-            (ARTIFACT_ROOT / mod.CLOCK).read_bytes(),
+            (FIXTURE_ROOT / mod.CLOCK).read_bytes(),
             before,
         )
-        self.assertEqual(mod.audit_clock(ARTIFACT_ROOT / "missing")["status"], "missing")
+        self.assertEqual(mod.audit_clock(FIXTURE_ROOT / "missing")["status"], "missing")
 
     def test_config_audit_candidate5_and_required_constraints(self):
         report = mod.audit_config(CANDIDATE_CONFIG)

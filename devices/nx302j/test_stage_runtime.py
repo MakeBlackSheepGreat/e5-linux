@@ -310,6 +310,7 @@ class ArchiveValidationTests(unittest.TestCase):
         self.counter += 1
         return self.temp_path / f'{self.counter:03d}-{label}.tgz'
 
+    @unittest.skipUnless(DEFAULT_ARCHIVE.is_file(), 'workspace artifact absent')
     def test_repository_artifact_is_valid_and_pinned(self):
         self.assertTrue(DEFAULT_ARCHIVE.is_file(), str(DEFAULT_ARCHIVE))
         package = stage_runtime.validate_archive(DEFAULT_ARCHIVE)

@@ -359,6 +359,53 @@ void sprd_dpu_resume(struct sprd_dpu *dpu)
     "static bool sprd_dpu_enable_internal",
 )
 
+DPU_DEFER_RESUME = TextPatch(
+    DPU,
+    r"""static void sprd_dpu_atomic_enable(struct sprd_crtc *crtc)
+{
+	struct sprd_dpu *dpu = crtc->priv;
+	static bool is_enable = true;
+
+	DRM_INFO("%s()\n", __func__);
+	if (is_enable) {
+		/* workaround:
+		 * dpu r6p0 need resume after dsi resume on div6 scences
+		 * for dsi core and dpi clk depends on dphy clk
+		 */
+		if (!strcmp(dpu->ctx.version, "dpu-r6p0")) {
+			sprd_dpu_resume(dpu);
+		}
+		is_enable = false;
+	}
+	else
+		pm_runtime_get_sync(dpu->dev.parent);
+
+	if (strcmp(dpu->ctx.version, "dpu-r6p0")) {
+		sprd_dpu_resume(dpu);
+	}
+}
+""",
+    r"""static void sprd_dpu_atomic_enable(struct sprd_crtc *crtc)
+{
+	struct sprd_dpu *dpu = crtc->priv;
+
+	DRM_INFO("%s()\n", __func__);
+
+	/*
+	 * NX302J-LTS: the first modeset powers DPHY and DSI in
+	 * sprd_dsi_encoder_enable(). Keep the parent domain live here and let
+	 * that path resume the DPU after its clock suppliers are ready.
+	 * Resuming the DPU before DPHY/DSI caused a first-frame underflow,
+	 * register-update timeout and false TE ESD recovery.
+	 */
+	pm_runtime_get_sync(dpu->dev.parent);
+	if (strcmp(dpu->ctx.version, "dpu-r6p0"))
+		sprd_dpu_resume(dpu);
+}
+""",
+    "NX302J-LTS: the first modeset powers DPHY and DSI",
+)
+
 DPHY_SKIP_PREAMBLE = TextPatch(
     DPHY_API,
     r"""	dphy_hal_rstz(dphy, 0);
@@ -741,6 +788,13 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
         (DPU_IRQ_TRANSITION,),
     ),
     CheckSpec(
+        "td4160.dpu.resume_after_dsi",
+        "td4160",
+        "Resume the dpu-r6p0 pipeline after DPHY and DSI are enabled",
+        DPU,
+        (DPU_DEFER_RESUME,),
+    ),
+    CheckSpec(
         "td4160.dphy.skip_reset_preamble",
         "td4160",
         "Keep the live DPHY AHB port accessible during enable",
@@ -1121,7 +1175,7 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
         ),
     )
     apply_parts(CRTC, (CRTC_GUARD_DECL, CRTC_GUARD_COND, CRTC_GUARD_SET))
-    apply_parts(DPU, (DPU_IRQ_TRANSITION,))
+    apply_parts(DPU, (DPU_IRQ_TRANSITION, DPU_DEFER_RESUME))
     apply_parts(DPHY, (DPHY_DELAY_INCLUDE, DPHY_PLL_RETRY))
     apply_parts(DPHY_API, (DPHY_SKIP_PREAMBLE,))
     apply_parts(

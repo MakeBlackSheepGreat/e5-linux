@@ -41,6 +41,7 @@ class BoardBluetooth(unittest.TestCase):
         rf = self.dest/'marlin3lite_rf.bin'
         self.assertEqual(rf.stat().st_size,252)
         rf.write_bytes(bytes(251))
+        (self.root/'etc/e5/bluetooth-address-policy').write_text('preserve\n')
         with self.assertRaises(ValueError): STAGE['ADDRESS']['prepare'](self.root)
 
     def test_bad_addresses_do_not_write(self):
