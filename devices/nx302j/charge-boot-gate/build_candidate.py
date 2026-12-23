@@ -53,8 +53,8 @@ def _replace_file(source, target):
 PINNED = {
     "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
     "init": "1790e680428fcab4079095c931d72f0f295ef88c90633168cd8c20be79e7846d",
-    "raw_policy": "823cabd4025852b810d177a64223a9a492a47b0487a5032bf60516d801da57fd",
-    "patched_policy": "823cabd4025852b810d177a64223a9a492a47b0487a5032bf60516d801da57fd",
+    "raw_policy": "66be38da59519dde7fb5c9b4970ac34b2c34634447e4d189c82cb56aaf94d29d",
+    "patched_policy": "66be38da59519dde7fb5c9b4970ac34b2c34634447e4d189c82cb56aaf94d29d",
     "uci_baseline": "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112",
 }
 

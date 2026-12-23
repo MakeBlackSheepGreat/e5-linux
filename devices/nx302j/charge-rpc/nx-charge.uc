@@ -186,6 +186,25 @@ export function controller(root, config) {
         return value == null ? null : value;
     }
 
+    // Match upstream charger-manager: any concrete charger health fault
+    // stops charging until the charger reports Good again. Unknown is the
+    // bootstrap state and must not block a healthy charger.
+    function charger_health_fault() {
+        let health = read(CHG + '/health');
+        return health != '' && health != 'Unknown' && health != 'Good';
+    }
+
+    // Match cm_check_battery_voltage: an FGU overvoltage latch clears once
+    // the measured battery voltage is back below the programmed CV limit.
+    function battery_overvoltage() {
+        if (read(BAT + '/health') != 'Overvoltage')
+            return false;
+        let voltage = charge_number(read(BAT + '/voltage_now'), 0, 10000000);
+        let limit = charge_number(
+            read(CHG + '/constant_charge_voltage'), 3000000, 5000000);
+        return voltage == null || limit == null || voltage > limit;
+    }
+
     // Match the stock charger-manager selection: walk the ascending table
     // from hot to cold, return i + 1, and treat 0 / table length as a stop.
     // Keep the stock recovery-temperature hysteresis so a hot or cold stop
@@ -295,6 +314,7 @@ export function controller(root, config) {
         let source = otg_source();
         let temp = battery_temp();
         let jeita = sync_jeita(old, false, false, temp);
+        let health_fault = charger_health_fault() || battery_overvoltage();
         let at_max = c.full_once && !c.paused && !source &&
             s.online && s.capacity == 100;
         let since = null;
@@ -309,6 +329,8 @@ export function controller(root, config) {
             c.full_once = 0;
         }
         let reason = c.paused ? 'manual' : '';
+        if (!reason && health_fault && !source)
+            reason = 'health';
         if (!reason && c.enabled && !c.full_once &&
             (s.capacity >= c.stop ||
              (s.capacity > c.start && old.reason == 'limit' && old.stopped)))
@@ -326,7 +348,7 @@ export function controller(root, config) {
             return snapshot(c);
         }
         // Default-disabled policy does not take ownership of the charger.
-        if (stopped || owned || old.owned) {
+        if (stopped || owned || old.owned || old.stopped) {
             if ((stopped && read(CHG + '/charge_type') != 'N/A') ||
                 old.stopped !== stopped || !old.owned || old.pending) {
                 let text = stopped ? 'N/A' : 'Fast';
