@@ -316,13 +316,18 @@ void sprd_dpu_resume(struct sprd_dpu *dpu)
 	if (dpu->glb->enable)
 		dpu->glb->enable(ctx);
 
-	if (ctx->stopped && dpu->glb->reset)
-		dpu->glb->reset(ctx);
-
 	if (dpu->clk->init)
 		dpu->clk->init(ctx);
 	if (dpu->clk->enable)
 		dpu->clk->enable(ctx);
+
+	/*
+	 * NX302J-LTS: the DPU reset pulse must be sampled with both
+	 * clk_dpu_core and clk_dpu_dpi live. The bootloader may leave these
+	 * clocks gated, so select and enable them before resetting the block.
+	 */
+	if (ctx->stopped && dpu->glb->reset)
+		dpu->glb->reset(ctx);
 
 	if (dpu->core->init)
 		dpu->core->init(ctx);
@@ -804,7 +809,8 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec(
         "p0.dpu.resume_irq_balance",
         "p0",
-        "Enable the DPU IRQ only on a disabled-to-enabled resume transition",
+        "Enable the DPU IRQ only on a disabled-to-enabled resume transition "
+        "and pulse DPU reset after both DPU clocks are live",
         DPU,
         (DPU_IRQ_TRANSITION,),
     ),

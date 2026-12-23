@@ -407,6 +407,14 @@ class DisplayLtsTests(unittest.TestCase):
             helper.index("ctx->enabled = true;"),
         )
         self.assertLess(
+            helper.index("if (dpu->clk->enable)"),
+            helper.index("if (ctx->stopped && dpu->glb->reset)"),
+        )
+        self.assertLess(
+            helper.index("if (ctx->stopped && dpu->glb->reset)"),
+            helper.index("if (dpu->core->init)"),
+        )
+        self.assertLess(
             helper.index("ctx->enabled = true;"),
             helper.rindex("up(&ctx->lock);"),
         )
