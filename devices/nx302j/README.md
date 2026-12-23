@@ -1,16 +1,18 @@
 # 努比亚小牛 NX302J · P720S15
 
 2026-12-23 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
-当前真机运行候选 `nx302j-r20261223.005712-g647d95cf-sb4364acf`（源码 `e5-linux@647d95c`，
+当前真机运行候选 `nx302j-r20261223.044708-ge63708eb-s58cf2284`（源码 `e5-linux@e63708e`，
 内核仍为 `c598f27` 的 `6.18.54-nx302j-lts3 #10`，`Image` `2d43e2ca…` 未变）。
-本轮补齐 NX UFI Web 字段对上游 `UiFields` 的投影：`WiFiModuleSwitch` 从热点快照
-`info.wifi.up` 映射，`performance_mode` 读取排序后首个 cpufreq policy 的
-`scaling_governor`。真机签名 `GET /api/ui/fields` 回读 `WiFiModuleSwitch=1`、
-`performance_mode=0`、电池 85/Not charging、5G n41 与 IPv4/IPv6 在线；通过 UFI 写入
-`cpu_policy0=performance` 后 `performance_mode` 变为 `1`，恢复 `schedutil` 后回到 `0`；
-UFI `switchWiFiModule=0/1` 往返后字段同步 `0/1`，`iw` 确认 `Xiaoniu-OpenWrt` 信道 149
-恢复。整机包 SHA256 `81899b75…`，官方安装器 `SUCCESS 45.6 s`，boot `89da9c5f…`，
-部署后故障计数均为 0。证据在父仓库 `artifacts/acceptance/20261223-ufifields-647d95c/`。
+本轮补齐本机原厂 JEITA 充电分级与恢复闭环：解析原厂 DTB 的
+`battery/dcp-jeita-temp-table`，在 `nx-charge.uc` 中按 0/5/10/45/55℃ 与 recovery
+温度限制恒流/恒压；停充、暂停、OTG 时优先保持默认 3.0 A/4.4 V，恢复充电时同时写回
+`constant_charge_current`、`constant_charge_voltage` 和 `input_current_limit`（100 mA
+停充、500 mA 恢复），避免只改 `charge_type` 的恢复不完整。整机包 SHA256 `7315727b…`，
+官方安装器 `SUCCESS 45.8 s`，boot `0cfa6570…`，真机 30℃ 正常档与 pause/resume 回环
+均回读 3.0A/4.4V/500mA，故障计数为 0。证据在父仓库
+`artifacts/acceptance/20261223-jeita-e63708e/`；GPU profiling 与硬件 DVFS 对齐核对也在
+`gpu-align-check.txt`。此前 `647d95c` 的 UFI 字段证据仍在
+`artifacts/acceptance/20261223-ufifields-647d95c/`。
 此前 `2b6ddbd` 的信息屏“下次重启进入 Linux”词法修复证据仍在
 `artifacts/acceptance/20261223-nextboot-2b6ddbd/`。
 此前 `c598f27` 的 BQ256xx 健康解码修复、6 轮冷启动、`full_once` 自动复位、GPU profiling 约 384 MHz
