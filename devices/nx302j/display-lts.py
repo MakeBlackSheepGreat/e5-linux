@@ -157,6 +157,34 @@ DSI_DPHY_FIRST = TextPatch(
 """,
 )
 
+DSI_DELAY_INCLUDE = TextPatch(
+    DSI,
+    r"""#include <linux/pm_runtime.h>
+""",
+    r"""#include <linux/delay.h>
+#include <linux/pm_runtime.h>
+""",
+    "#include <linux/delay.h>",
+)
+
+DSI_SETTLE_BEFORE_RUN = TextPatch(
+    DSI,
+    r"""		if (!panel->is_esd_rst) {
+			sprd_dpu_resume(dpu);
+		} else {
+""",
+    r"""		if (!panel->is_esd_rst) {
+			sprd_dpu_resume(dpu);
+			/*
+			 * NX302J-LTS: let the DPU core and DPI clock settle
+			 * before the first RUN trigger.
+			 */
+			mdelay(20);
+		} else {
+""",
+    "NX302J-LTS: let the DPU core and DPI clock settle",
+)
+
 DSI_GUARD_DECL = TextPatch(
     DSI,
     r"""static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
@@ -316,18 +344,13 @@ void sprd_dpu_resume(struct sprd_dpu *dpu)
 	if (dpu->glb->enable)
 		dpu->glb->enable(ctx);
 
+	if (ctx->stopped && dpu->glb->reset)
+		dpu->glb->reset(ctx);
+
 	if (dpu->clk->init)
 		dpu->clk->init(ctx);
 	if (dpu->clk->enable)
 		dpu->clk->enable(ctx);
-
-	/*
-	 * NX302J-LTS: the DPU reset pulse must be sampled with both
-	 * clk_dpu_core and clk_dpu_dpi live. The bootloader may leave these
-	 * clocks gated, so select and enable them before resetting the block.
-	 */
-	if (ctx->stopped && dpu->glb->reset)
-		dpu->glb->reset(ctx);
 
 	if (dpu->core->init)
 		dpu->core->init(ctx);
@@ -809,8 +832,7 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec(
         "p0.dpu.resume_irq_balance",
         "p0",
-        "Enable the DPU IRQ only on a disabled-to-enabled resume transition "
-        "and pulse DPU reset after both DPU clocks are live",
+        "Enable the DPU IRQ only on a disabled-to-enabled resume transition",
         DPU,
         (DPU_IRQ_TRANSITION,),
     ),
@@ -820,6 +842,13 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
         "Resume the dpu-r6p0 pipeline after DPHY and DSI are enabled",
         DPU,
         (DPU_DEFER_RESUME,),
+    ),
+    CheckSpec(
+        "td4160.dsi.dpu_settle_before_run",
+        "td4160",
+        "Wait 20 ms after DPU resume before the first RUN trigger",
+        DSI,
+        (DSI_DELAY_INCLUDE, DSI_SETTLE_BEFORE_RUN),
     ),
     CheckSpec(
         "td4160.dpu.initial_stopped",
@@ -1206,6 +1235,8 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
             DSI_GUARD_COND,
             DSI_GUARD_CTX,
             DSI_GUARD_SET,
+            DSI_DELAY_INCLUDE,
+            DSI_SETTLE_BEFORE_RUN,
         ),
     )
     apply_parts(CRTC, (CRTC_GUARD_DECL, CRTC_GUARD_COND, CRTC_GUARD_SET))
