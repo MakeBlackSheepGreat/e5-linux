@@ -138,6 +138,11 @@ class DisplayLtsTests(unittest.TestCase):
         )
         self.assertIn("if (sprd_dsi_system_resume_pending)", encoder)
         self.assertIn("clock_prepared = true;", encoder)
+        self.assertIn(
+            "dpu->glb->disable(&dpu->ctx);\n"
+            "\t\t\tdpu_r6p0_glb_enable(&dpu->ctx);",
+            encoder,
+        )
         self.assertIn("sprd_dsi_enable(dsi, clock_prepared);", encoder)
         self.assertLess(
             encoder.index("sprd_dphy_enable(dsi->phy);"),

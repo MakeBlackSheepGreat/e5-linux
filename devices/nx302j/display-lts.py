@@ -185,6 +185,11 @@ DSI_DPHY_FIRST = TextPatch(
 		sprd_dsi_restore_glb(dsi);
 		if (dsi->dsi_slave)
 			sprd_dsi_restore_glb(dsi->dsi_slave);
+		if (!strcmp(dpu->ctx.version, "dpu-r6p0")) {
+			if (dpu->glb->disable)
+				dpu->glb->disable(&dpu->ctx);
+			dpu_r6p0_glb_enable(&dpu->ctx);
+		}
 		sprd_dsi_system_resume_pending = false;
 		clock_prepared = true;
 	}
