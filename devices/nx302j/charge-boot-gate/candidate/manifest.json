@@ -15,8 +15,8 @@
     {
       "mode": "0644",
       "path": "usr/libexec/e5-charge-core.uc",
-      "sha256": "c1ce5f5e885aa2d72fb2a047b648447397c032ef4a068a88228394bfb0ae3a1e",
-      "size": 14366,
+      "sha256": "395f8f1863b0a65e65b877f54b481ed70bc72c1d454c514fdf7e7661a8da14d5",
+      "size": 18291,
       "type": "file"
     },
     {
@@ -39,8 +39,8 @@
     "sha256": {
       "gate": "951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0",
       "init": "1790e680428fcab4079095c931d72f0f295ef88c90633168cd8c20be79e7846d",
-      "patched_policy": "c1ce5f5e885aa2d72fb2a047b648447397c032ef4a068a88228394bfb0ae3a1e",
-      "raw_policy": "c1ce5f5e885aa2d72fb2a047b648447397c032ef4a068a88228394bfb0ae3a1e",
+      "patched_policy": "395f8f1863b0a65e65b877f54b481ed70bc72c1d454c514fdf7e7661a8da14d5",
+      "raw_policy": "395f8f1863b0a65e65b877f54b481ed70bc72c1d454c514fdf7e7661a8da14d5",
       "uci_baseline": "49348890c90e05b5ecc4d0695ba3b44eaaa83cca6b7e419c9aaff6082ffed112"
     }
   },

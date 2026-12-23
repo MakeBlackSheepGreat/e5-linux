@@ -24,6 +24,20 @@ export function controller(root, config) {
     const CHG = SYS + '/bq256xx-charger';
     const DISCHARGE_IINDPM = 100000;
     const DEFAULT_IINDPM = 500000;
+    // NX302J stock battery node dcp-jeita-temp-table, in 0.1 C with the
+    // DTB's 1000 offset removed. current_ua 0 stops charging, voltage_uv is the
+    // terminal voltage for that zone. The BQ256xx node has its own NTC
+    // hardware protection; this mirrors the stock charger-manager JEITA
+    // current/voltage ladder for the mainline charger.
+    const JEITA = [
+        { temp: 0, recovery: 30, current: 0, voltage: 4400000 },
+        { temp: 50, recovery: 80, current: 1400000, voltage: 4400000 },
+        { temp: 100, recovery: 130, current: 1400000, voltage: 4400000 },
+        { temp: 450, recovery: 420, current: 3000000, voltage: 4400000 },
+        { temp: 550, recovery: 520, current: 2400000, voltage: 4100000 },
+    ];
+    const DEFAULT_CHARGE_CURRENT = 3000000;
+    const DEFAULT_CHARGE_VOLTAGE = 4400000;
     let saved = false;
 
     function read(path) { return trim(fs.readfile(path) || ''); }
@@ -148,6 +162,72 @@ export function controller(root, config) {
             die('charge_apply_failed');
     }
 
+    function charge_number(value, low, high) {
+        if (type(value) == 'int')
+            return value >= low && value <= high ? value : null;
+        let text = trim(value == null ? '' : '' + value);
+        if (!whole(text, /^[0-9]{1,8}$/))
+            return null;
+        let number = int(text);
+        return number >= low && number <= high ? number : null;
+    }
+
+    function write_charge_prop(name, value, low, high) {
+        let path = CHG + '/' + name;
+        let text = '' + value + '\n';
+        if (fs.writefile(path, text) != length(text))
+            die('charge_apply_failed');
+        if (charge_number(read(path), low, high) != value)
+            die('charge_apply_failed');
+    }
+
+    function battery_temp() {
+        let value = charge_number(read(BAT + '/temp'), -400, 1000);
+        return value == null ? null : value;
+    }
+
+    // Match the stock charger-manager selection: walk the ascending table
+    // from hot to cold, return i + 1, and treat 0 / table length as a stop.
+    // The next row supplies current and voltage: 10 C -> 1.4 A,
+    // 30 C -> 3.0 A, 50 C -> 2.4 A/4.1 V, 55 C -> stop.
+    function jeita_zone(temp) {
+        let status = 0;
+        if (temp == null)
+            return 3;
+        for (let i = length(JEITA) - 1; i >= 0; i--)
+            if ((i > 0 && temp >= JEITA[i].temp) ||
+                (i == 0 && temp > JEITA[0].temp))
+                return i + 1;
+        return 0;
+    }
+
+    function jeita_row(zone) {
+        if (zone <= 0 || zone >= length(JEITA))
+            return null;
+        return JEITA[zone];
+    }
+
+    function sync_jeita(old, stopped, source, temp) {
+        let zone = jeita_zone(temp);
+        let active = !stopped && !source;
+        let row = jeita_row(zone);
+        let current = DEFAULT_CHARGE_CURRENT;
+        if (active) {
+            current = row ? row.current : 0;
+            if (current > DEFAULT_CHARGE_CURRENT)
+                current = DEFAULT_CHARGE_CURRENT;
+        }
+        let voltage = active ? (row ? row.voltage : DEFAULT_CHARGE_VOLTAGE) : DEFAULT_CHARGE_VOLTAGE;
+        if (fs.stat(CHG + '/constant_charge_current') == null ||
+            fs.stat(CHG + '/constant_charge_voltage') == null)
+            return zone;
+        if (charge_number(read(CHG + '/constant_charge_current'), 0, 5000000) != current)
+            write_charge_prop('constant_charge_current', current, 0, 5000000);
+        if (charge_number(read(CHG + '/constant_charge_voltage'), 3000000, 5000000) != voltage)
+            write_charge_prop('constant_charge_voltage', voltage, 3000000, 5000000);
+        return zone;
+    }
+
     // BQ256xx keeps VBUS feeding VSYS after stop. Limit input current while
     // stopped so the battery supplies the system load and drops toward start,
     // matching upstream's HiZ discharge behavior on no-power-path chargers.
@@ -180,6 +260,8 @@ export function controller(root, config) {
         let now = int(read('/proc/uptime'));
         // Never count or complete a charge while the port is sourcing OTG.
         let source = otg_source();
+        let temp = battery_temp();
+        let jeita = sync_jeita(old, false, false, temp);
         let at_max = c.full_once && !c.paused && !source &&
             s.online && s.capacity == 100;
         let since = null;
@@ -204,8 +286,10 @@ export function controller(root, config) {
         // previous stop. Dropping pending would make the next tick a no-op.
         if (!stopped && source && (owned || old.stopped)) {
             sync_input_limit(old, false, source);
+            jeita = sync_jeita(old, true, source, temp);
             remember({owned: true, stopped: true, reason: old.reason || '',
-                pending: true, iindpm_restore: null});
+                pending: true, iindpm_restore: null, jeita_zone: jeita,
+                jeita_temp: temp});
             return snapshot(c);
         }
         // Default-disabled policy does not take ownership of the charger.
@@ -214,8 +298,10 @@ export function controller(root, config) {
                 old.stopped !== stopped || !old.owned || old.pending) {
                 let text = stopped ? 'N/A' : 'Fast';
                 if (!stopped && source) {
+                    jeita = sync_jeita(old, true, source, temp);
                     remember({owned, stopped: false, reason: '', pending: false,
-                        iindpm_restore: null});
+                        iindpm_restore: null, jeita_zone: jeita,
+                        jeita_temp: temp});
                     return snapshot(c);
                 }
                 if (fs.writefile(CHG + '/charge_type', text) != length(text))
@@ -226,8 +312,10 @@ export function controller(root, config) {
             }
         }
         let iindpm_restore = sync_input_limit(old, stopped, source);
+        jeita = sync_jeita(old, stopped, source, temp);
         remember({owned, stopped, reason, pending: false, since, last: now,
-            iindpm_restore: stopped ? iindpm_restore : null});
+            iindpm_restore: stopped ? iindpm_restore : null,
+            jeita_zone: jeita, jeita_temp: temp});
         return snapshot(c);
     }
 
@@ -337,6 +425,7 @@ export function controller(root, config) {
         let old = previous();
         let source = otg_source();
         sync_input_limit(old, false, source);
+        sync_jeita(old, false, source, battery_temp());
         if (!available()) return;
         if (!source && read(CHG + '/charge_type') != 'Fast') {
             let text = 'Fast';

@@ -1,5 +1,5 @@
 1790e680428fcab4079095c931d72f0f295ef88c90633168cd8c20be79e7846d  root/etc/init.d/nx-charge-mode
+395f8f1863b0a65e65b877f54b481ed70bc72c1d454c514fdf7e7661a8da14d5  root/usr/libexec/e5-charge-core.uc
+6032c9c4f45efb721de74eaf7941006d4eb503466dcd3be598e9795c2bce0b57  manifest.json
 951553fd55ff2997594e815de5097ddc0e3bdc971005ca32386f7186201bbde0  root/usr/libexec/nx302j/nx-charge-mode.py
-99b416273fbb454143f9d30dee5a30fa32d6df30fe0fc444cbc136578c342adf  manifest.json
-c1ce5f5e885aa2d72fb2a047b648447397c032ef4a068a88228394bfb0ae3a1e  root/usr/libexec/e5-charge-core.uc
 symlink -> ../init.d/nx-charge-mode  root/etc/rc.d/S08nx-charge-mode
