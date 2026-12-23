@@ -1,29 +1,31 @@
 # 努比亚小牛 NX302J · P720S15
 
-2026-12-23 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
-当前真机运行候选 `nx302j-r20261223.044708-ge63708eb-s58cf2284`（源码 `e5-linux@e63708e`，
-内核仍为 `c598f27` 的 `6.18.54-nx302j-lts3 #10`，`Image` `2d43e2ca…` 未变）。
-该候选已完成 `android_once` 跨重启自动返回，以及真实 `nx-trial-guard` 180 秒超时写入
-Android B（`misc_changed=1`）后自动返回 OpenWrt；返回 boot `fac4ff66` 控制页恢复 `2f/9e`，
-健康标记匹配，ModemManager、IPv4/IPv6、热点与 40/80 限充回读正常，
-真实屏幕锁屏截图与返回首启显示自愈记录见父仓库
-`docs/30-hardware/NX302J-Android返回与180秒健康门禁复验-20261223.md`。
-返回首启偶发 `dpu underflow → TE esd timeout → DPHY PLL 重试 → ESD recovery end`
-仍保留为显示稳定性缺口。
-本轮补齐本机原厂 JEITA 充电分级与恢复闭环：解析原厂 DTB 的
-`battery/dcp-jeita-temp-table`，在 `nx-charge.uc` 中按 0/5/10/45/55℃ 与 recovery
-温度限制恒流/恒压；停充、暂停、OTG 时优先保持默认 3.0 A/4.4 V，恢复充电时同时写回
-`constant_charge_current`、`constant_charge_voltage` 和 `input_current_limit`（100 mA
-停充、500 mA 恢复），避免只改 `charge_type` 的恢复不完整。整机包 SHA256 `7315727b…`，
-官方安装器 `SUCCESS 45.8 s`，boot `0cfa6570…`，真机 30℃ 正常档与 pause/resume 回环
-均回读 3.0A/4.4V/500mA，故障计数为 0。证据在父仓库
-`artifacts/acceptance/20261223-jeita-e63708e/`；GPU profiling 与硬件 DVFS 对齐核对也在
-`gpu-align-check.txt`。此前 `647d95c` 的 UFI 字段证据仍在
-`artifacts/acceptance/20261223-ufifields-647d95c/`。
-此前 `2b6ddbd` 的信息屏“下次重启进入 Linux”词法修复证据仍在
-`artifacts/acceptance/20261223-nextboot-2b6ddbd/`。
-此前 `c598f27` 的 BQ256xx 健康解码修复、6 轮冷启动、`full_once` 自动复位、GPU profiling 约 384 MHz
-（上游 glue 索引 3，DT `sprd,dvfs-default=0`）证据仍在 `artifacts/acceptance/20261223-charge-c598f27/`。
+2026-12-24 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
+当前真机运行候选 `nx302j-r20261223.213330-g84ee4041-s9c9ff01f`（源码
+`e5-linux@84ee40418aa4b2a3f7066251cd63137174431e13`，本地 `nx302j` 合并提交
+`0e5e0b9` 采用同一实现）。
+
+本轮确认 `sprd-drm.ko` 在 initramfs 阶段由 `/linux-modules` 加载，位置早于
+`switch_root`，仅替换持久根模块无法影响首启。此前 H3 在
+`dpu_wait_all_update_done()` 前加 20 ms 的实验已证伪。本轮在
+`sprd_dsi_encoder_enable()` 的 `sprd_dpu_resume()` 返回后、首次
+`sprd_dpu_run()` 之前加入 `mdelay(20)`，并把模块纳入完整 boot/initramfs。
+整机包 SHA256 `8f2e318b…`，官方安装器 `SUCCESS 48.7 s`，boot_a 前 48 MiB
+SHA256 `bff5d746…`。安装首启与连续 12 轮冷启动全部 PASS，ready 58.11–64.72 秒，
+全部日志无 DPU/TE/DPHY/ESD recovery、IRQ 54、hard/soft lockup、panic、OOM 或
+NETDEV WATCHDOG。真机锁屏与解锁概览截图、每轮证据和结构化摘要位于父仓库
+`artifacts/acceptance/20261224-dpu-exp-delay/`，完整记录见
+`docs/30-hardware/NX302J-首启DPU稳定、系统OTA回滚与12轮冷启动验收-20261224.md`。
+
+系统 OTA 差异补丁已完成真实正反路径验收。非法 ID 与错误 ID 均被拒绝，错误请求保留
+上传补丁且不修改版本。合法补丁完成 `apply → rollback → apply` 三次跨重启，LuCI 系统
+补丁页真实显示目标版本与 325.5 MiB 恢复副本。证据位于
+`artifacts/acceptance/20261224-ota/`。当前仍缺签名 HTTPS 更新源、签名校验、卸载、
+中断恢复与 `release_ready=true`。
+
+此前 `e63708e` 的 `android_once` 跨重启自动返回与 180 秒真实健康门禁、`e63708e`
+的 JEITA 充电分级、`647d95c` 的 UFI 字段、`2b6ddbd` 的下次重启词法与 `c598f27`
+的 BQ256xx 健康解码证据继续保留在 `profile.json` notes 和父仓库各验收目录。
 
 ## 设备验证范围
 
@@ -35,7 +37,7 @@ Android B（`misc_changed=1`）后自动返回 OpenWrt；返回 boot `fac4ff66` 
   （`brif/usb0` 或 `master` 指向 `br-lan`）、`br-lan` 有 global IPv4、`dropbear`
   运行四项同时成立后，才写入 `/run/stay`、取消旧 c13 定时器并有界重新武装。
 - 6.18 已实测 ModemManager 接管模组，5G NR 蜂窝 IPv4/IPv6 与 DNS 可用；SC27xx FGU
-  与 BQ256xx 充电节点、70/80 限充和 RPC 回读可用；标准 UCI/wpad 热点默认
+  与 BQ256xx 充电节点、40/80 限充和 RPC 回读可用；标准 UCI/wpad 热点默认
   `Xiaoniu-OpenWrt`、5 GHz 信道 149、VHT80；`e5-sms` 收件箱可读；Panfrost、
   Cage、Cog 与 WPE 打开 `renderD128`；UFI-TOOLS 2333 可访问。TD4160 触摸与
   屏幕恢复门禁已完成多轮 Android 返回验收；UFI-TOOLS 运行 e5-linux rootfs Python
