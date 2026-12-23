@@ -116,6 +116,7 @@ class DisplayLtsTests(unittest.TestCase):
                     mod.KCONFIG,
                     mod.DPHY_API,
                     mod.DPHY,
+                    mod.DRM,
                     mod.DPU,
                     mod.CRTC,
                     mod.DSI,
@@ -135,10 +136,16 @@ class DisplayLtsTests(unittest.TestCase):
             encoder.index("sprd_dsi_prepare_glb(dsi);"),
             encoder.index("sprd_dphy_enable(dsi->phy);"),
         )
+        self.assertIn("if (sprd_dsi_system_resume_pending)", encoder)
+        self.assertIn("clock_prepared = true;", encoder)
+        self.assertIn("sprd_dsi_enable(dsi, clock_prepared);", encoder)
         self.assertLess(
             encoder.index("sprd_dphy_enable(dsi->phy);"),
-            encoder.index("sprd_dsi_enable(dsi);"),
+            encoder.index("sprd_dsi_enable(dsi, clock_prepared);"),
         )
+        drm = (self.root / mod.DRM).read_text(encoding="utf-8")
+        self.assertIn("extern void sprd_dsi_mark_system_resume(void);", drm)
+        self.assertIn("sprd_dsi_mark_system_resume();", drm)
         self.assertIn("static bool sprd_dsi_first_enable_done;", dsi)
         self.assertIn(
             "(sprd_dsi_first_enable_done &&\n"

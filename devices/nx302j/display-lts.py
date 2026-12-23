@@ -129,7 +129,14 @@ DSI_SKIP_RESET = TextPatch(
 
 	sprd_dsi_init(dsi);
 """,
-    r"""static void sprd_dsi_prepare_glb(struct sprd_dsi *dsi)
+    r"""static bool sprd_dsi_system_resume_pending;
+
+void sprd_dsi_mark_system_resume(void)
+{
+	sprd_dsi_system_resume_pending = true;
+}
+
+static void sprd_dsi_prepare_glb(struct sprd_dsi *dsi)
 {
 	if (dsi->glb->power)
 		dsi->glb->power(&dsi->ctx, true);
@@ -137,8 +144,10 @@ DSI_SKIP_RESET = TextPatch(
 		dsi->glb->enable(&dsi->ctx);
 }
 
-static void sprd_dsi_enable(struct sprd_dsi *dsi)
+static void sprd_dsi_enable(struct sprd_dsi *dsi, bool clock_prepared)
 {
+	if (!clock_prepared)
+		sprd_dsi_prepare_glb(dsi);
 	/*
 	 * NX302J-LTS: skip dsi->glb->reset().  On the measured NX302J path,
 	 * reset-syscon 0x04 bit1 pulses the DPHY reset and leaves its AHB port
@@ -156,18 +165,63 @@ DSI_DPHY_FIRST = TextPatch(
 """,
     r"""	umb9230s_enable(dsi->umb9230s);
 	/*
-	 * NX302J-LTS: enable the DSI/DPU clock gates before DPHY register
-	 * access. System suspend can power-cycle the display domain, while
-	 * the cold-boot and runtime screen-off paths can keep these gates
-	 * alive and mask the missing clock restore.
+	 * NX302J-LTS: record whether the system-resume pre-enable path
+	 * already restored the DSI/DPU clock gates.
 	 */
-	sprd_dsi_prepare_glb(dsi);
-	if (dsi->dsi_slave)
-		sprd_dsi_prepare_glb(dsi->dsi_slave);
+	bool clock_prepared = false;
+	/*
+	 * NX302J-LTS: only the system-resume path restores the DSI/DPU clock
+	 * gates before DPHY access. Cold boot and runtime screen-off keep the
+	 * measured DPHY-before-DSI order to avoid a first-frame underflow.
+	 */
+	if (sprd_dsi_system_resume_pending) {
+		sprd_dsi_prepare_glb(dsi);
+		if (dsi->dsi_slave)
+			sprd_dsi_prepare_glb(dsi->dsi_slave);
+		sprd_dsi_system_resume_pending = false;
+		clock_prepared = true;
+	}
 	/* measured 7.2.8 order; the powered core needs live DPHY. */
 	sprd_dphy_enable(dsi->phy);
-	sprd_dsi_enable(dsi);
+	sprd_dsi_enable(dsi, clock_prepared);
 """,
+)
+
+DSI_RECURSIVE_CLOCK_PREPARED = TextPatch(
+    DSI,
+    r"""	if (dsi->dsi_slave)
+		sprd_dsi_enable(dsi->dsi_slave);
+""",
+    r"""	if (dsi->dsi_slave)
+		sprd_dsi_enable(dsi->dsi_slave, clock_prepared);
+""",
+    "sprd_dsi_enable(dsi->dsi_slave, clock_prepared)",
+)
+
+DRM_SYSTEM_RESUME_DECL = TextPatch(
+    DRM,
+    r"""static int sprd_drm_pm_resume(struct device *dev)
+{
+""",
+    r"""extern void sprd_dsi_mark_system_resume(void);
+
+static int sprd_drm_pm_resume(struct device *dev)
+{
+""",
+    "extern void sprd_dsi_mark_system_resume",
+)
+
+DRM_SYSTEM_RESUME_CALL = TextPatch(
+    DRM,
+    r"""	if (sprd->state) {
+		drm_atomic_helper_resume(drm, sprd->state);
+""",
+    r"""	if (sprd->state) {
+		/* NX302J-LTS: the next panel enable must restore clock gates. */
+		sprd_dsi_mark_system_resume();
+		drm_atomic_helper_resume(drm, sprd->state);
+""",
+    "sprd_dsi_mark_system_resume();",
 )
 
 DSI_DELAY_INCLUDE = TextPatch(
@@ -824,9 +878,16 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec(
         "td4160.dsi.global_clocks_before_dphy",
         "td4160",
-        "Enable DSI/DPU clock gates before DPHY register access",
+        "Restore DSI/DPU clock gates before DPHY access only after system resume",
         DSI,
-        (DSI_SKIP_RESET, DSI_DPHY_FIRST),
+        (DSI_SKIP_RESET, DSI_DPHY_FIRST, DSI_RECURSIVE_CLOCK_PREPARED),
+    ),
+    CheckSpec(
+        "td4160.drm.system_resume_clock_restore",
+        "td4160",
+        "Mark the next panel enable for clock restore after system resume",
+        DRM,
+        (DRM_SYSTEM_RESUME_DECL, DRM_SYSTEM_RESUME_CALL),
     ),
     CheckSpec(
         "td4160.dsi.skip_glb_reset",
@@ -1209,6 +1270,7 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
     root = Path(kernel).resolve()
     files = [
         DSI,
+        DRM,
         CRTC,
         DPU,
         DPHY,
@@ -1251,6 +1313,7 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
         (
             DSI_SKIP_RESET,
             DSI_DPHY_FIRST,
+            DSI_RECURSIVE_CLOCK_PREPARED,
             DSI_GUARD_DECL,
             DSI_GUARD_COND,
             DSI_GUARD_CTX,
@@ -1258,6 +1321,10 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
             DSI_DELAY_INCLUDE,
             DSI_SETTLE_BEFORE_RUN,
         ),
+    )
+    apply_parts(
+        DRM,
+        (DRM_SYSTEM_RESUME_DECL, DRM_SYSTEM_RESUME_CALL),
     )
     apply_parts(CRTC, (CRTC_GUARD_DECL, CRTC_GUARD_COND, CRTC_GUARD_SET))
     apply_parts(
