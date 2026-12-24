@@ -118,6 +118,7 @@ class DisplayLtsTests(unittest.TestCase):
                     mod.DPHY,
                     mod.DRM,
                     mod.DPU,
+                    mod.GLOBAL_DPU,
                     mod.CRTC,
                     mod.DSI,
                     mod.PANEL,
@@ -190,6 +191,32 @@ class DisplayLtsTests(unittest.TestCase):
             encoder.index("mdelay(20);"),
             encoder.index("sprd_dpu_run(crtc->priv);"),
         )
+        global_dpu = (self.root / mod.GLOBAL_DPU).read_text(encoding="utf-8")
+        self.assertIn(
+            "NX302J-LTS: dispc0-dpi parent re-latched 384m -> 416m7",
+            global_dpu,
+        )
+        relatch = global_dpu.split(
+            "NX302J-LTS: force a real dispc0-dpi parent transition", 1
+        )[1].split("div6_uboot_enable = false;", 1)[0]
+        self.assertIn("clk_ctx->clk_src_384m", relatch)
+        self.assertIn("udelay(10);", relatch)
+        self.assertIn("clk_ctx->clk_src_416m7", relatch)
+        self.assertIn(
+            "clk_ctx->clk_src_384m);\n"
+            "\t\t\tif (ret)\n"
+            "\t\t\t\tpr_warn(\"NX302J: set temporary 384m dpi source failed: %d\\n\", ret);\n"
+            "\t\t\tudelay(10);\n"
+            "\t\t\tret = clk_set_parent(clk_ctx->clk_dpu_dpi,\n"
+            "\t\t\t\t\t     clk_ctx->clk_src_416m7);",
+            relatch,
+        )
+        check = next(
+            item
+            for item in mod.audit_sources(self.root)["checks"]
+            if item["id"] == "td4160.dpu.dpi_parent_relatch"
+        )
+        self.assertEqual(check["status"], "present")
 
         crtc = (self.root / mod.CRTC).read_text(encoding="utf-8")
         self.assertIn("static bool sprd_crtc_first_enable_done;", crtc)

@@ -295,6 +295,40 @@ DSI_SETTLE_BEFORE_RUN = TextPatch(
     "NX302J-LTS: let the DPU core and DPI clock settle",
 )
 
+DPU_DPI_PARENT_RELATCH = TextPatch(
+    GLOBAL_DPU,
+    r"""	if (dpu->dsi->ctx.dpi_clk_div) {
+		if (div6_uboot_enable) {
+			div6_uboot_enable = false;
+			return 0;
+		}
+""",
+    r"""	if (dpu->dsi->ctx.dpi_clk_div) {
+		if (div6_uboot_enable) {
+			/*
+			 * NX302J-LTS: force a real dispc0-dpi parent transition on the
+			 * first enable. The ESD recovery path re-latches the mux by
+			 * switching 384 MHz -> 416.7 MHz and restores scanout even when
+			 * the cold-boot mux value already reads 416.7 MHz.
+			 */
+			ret = clk_set_parent(clk_ctx->clk_dpu_dpi,
+					     clk_ctx->clk_src_384m);
+			if (ret)
+				pr_warn("NX302J: set temporary 384m dpi source failed: %d\n", ret);
+			udelay(10);
+			ret = clk_set_parent(clk_ctx->clk_dpu_dpi,
+					     clk_ctx->clk_src_416m7);
+			if (ret)
+				pr_warn("NX302J: restore 416m7 dpi source failed: %d\n", ret);
+			else
+				pr_info("NX302J-LTS: dispc0-dpi parent re-latched 384m -> 416m7\n");
+			div6_uboot_enable = false;
+			return 0;
+		}
+""",
+    "NX302J-LTS: dispc0-dpi parent re-latched",
+)
+
 DSI_GUARD_DECL = TextPatch(
     DSI,
     r"""static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
@@ -975,6 +1009,13 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
         (DSI_DELAY_INCLUDE, DSI_SETTLE_BEFORE_RUN),
     ),
     CheckSpec(
+        "td4160.dpu.dpi_parent_relatch",
+        "td4160",
+        "Force a real dispc0-dpi parent transition on the first enable",
+        GLOBAL_DPU,
+        (DPU_DPI_PARENT_RELATCH,),
+    ),
+    CheckSpec(
         "td4160.dpu.initial_stopped",
         "td4160",
         "Start the primary DPU from stopped when DT omits initial-stop-state",
@@ -1316,6 +1357,7 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
         DRM,
         CRTC,
         DPU,
+        GLOBAL_DPU,
         DPHY,
         PANEL,
         LCD_BIAS,
@@ -1374,6 +1416,7 @@ def apply(kernel: str | os.PathLike[str]) -> dict:
         DPU,
         (DPU_IRQ_TRANSITION, DPU_DEFER_RESUME, DPU_INITIAL_STOP),
     )
+    apply_parts(GLOBAL_DPU, (DPU_DPI_PARENT_RELATCH,))
     apply_parts(DPHY, (DPHY_DELAY_INCLUDE, DPHY_PLL_RETRY))
     apply_parts(DPHY_API, (DPHY_SKIP_PREAMBLE,))
     apply_parts(
