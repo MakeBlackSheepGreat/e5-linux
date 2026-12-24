@@ -141,7 +141,8 @@ device_files_tar() {
     mkdir -p "$VIEW" && mount --bind "$src" "$VIEW"
     if [ -f "$VIEW/lib/firmware/wcnmodem.bin" ] && [ -x "$VIEW/opt/e5/android/vendor/bin/modem_control" ]; then
         list=$(cd "$VIEW" && for f in lib/firmware/wcnmodem.bin lib/firmware/gnssmodem.bin \
-                   lib/firmware/wifi_board_config*.ini lib/firmware/tsx_data lib/firmware/l_agdsp_a.img \
+                   lib/firmware/wifi_board_config*.ini lib/firmware/tsx_data \
+                   lib/firmware/l_agdsp_a.img lib/firmware/l_agdsp_b.img \
                    lib/firmware/audio_structure lib/firmware/dsp_vbc lib/firmware/cvs \
                    lib/firmware/codec.xml \
                    lib/firmware/y60-audio_route.xml lib/firmware/y60-audio_pga.xml \

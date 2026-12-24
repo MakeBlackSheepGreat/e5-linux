@@ -51,10 +51,12 @@ find "$S/opt/e5/android" -type d -exec chmod 755 {} + || exit 1
 find "$S/opt/e5/android" -type f -exec chmod 644 {} + || exit 1
 find "$S/opt/e5/android" -type f -path '*/bin/*' -exec chmod 755 {} + || exit 1
 find "$S/opt/e5/android/dev/__properties__" -type f -exec chmod 444 {} + || exit 1
-for f in lib/firmware/wcnmodem.bin lib/firmware/l_agdsp_a.img lib/firmware/sprd/marlin3lite_pskey.bin \
+for f in lib/firmware/wcnmodem.bin lib/firmware/sprd/marlin3lite_pskey.bin \
          opt/e5/android/vendor/bin/modem_control opt/e5/android/dev/__properties__/property_info; do
   [ -s "$S/$f" ] || { echo "E5-COLLECT-FAIL no $f"; exit 1; }
 done
+[ -s "$S/lib/firmware/l_agdsp_a.img" ] || [ -s "$S/lib/firmware/l_agdsp_b.img" ] ||
+  { echo "E5-COLLECT-FAIL no lib/firmware/l_agdsp_a.img or l_agdsp_b.img"; exit 1; }
 mkdir -p "$(dirname "$OUT")"
 (cd "$S" && tar -cf "$OUT.part" lib opt etc) || { echo "E5-COLLECT-FAIL tar"; exit 1; }
 mv "$OUT.part" "$OUT"

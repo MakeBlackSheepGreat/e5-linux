@@ -724,7 +724,7 @@ def pull_device_files(work, out=None):
     with open(img, 'rb') as f:
         head = f.read(11)
     if os.path.getsize(img) < 6291456 or not head.startswith(b'SharkL5_AUD'):
-        die('the audio DSP image (l_agdsp_a) is not the expected one')
+        die(f'the audio DSP image ({dsp_name}) is not the expected one')
 
     fw = os.path.join(work, 'lib', 'firmware')
     os.makedirs(os.path.join(fw, 'sprd'))

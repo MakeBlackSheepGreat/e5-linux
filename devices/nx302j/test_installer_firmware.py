@@ -42,6 +42,17 @@ class InstallerFirmwareTests(unittest.TestCase):
         self.assertIn(f'/vendor/firmware/{ALIAS}', script)
         self.assertIn(f'"$raw/{CANONICAL}"', script)
 
+    def test_installer_scripts_accept_both_nx302j_dsp_images(self):
+        for relative in (
+            'openwrt/bundle/collect-device-files.sh',
+            'openwrt/device-stage-part-update.sh',
+            'openwrt/device-install-part.sh',
+            'openwrt/device-install-image.sh',
+        ):
+            script = (ROOT / relative).read_text(encoding='utf-8')
+            self.assertIn('l_agdsp_a.img', script, relative)
+            self.assertIn('l_agdsp_b.img', script, relative)
+
 
 if __name__ == '__main__':
     unittest.main()
