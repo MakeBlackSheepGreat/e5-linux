@@ -193,8 +193,6 @@ class ReleaseMetadataTests(Fixture):
         comparisons = {
             "etc/init.d/unisoc-ota": "root/etc/init.d/unisoc-ota",
             "usr/lib/unisoc-ota/engine.py": "root/usr/lib/unisoc-ota/engine.py",
-            "usr/lib/unisoc-ota/rpc.py": "root/usr/lib/unisoc-ota/rpc.py",
-            "usr/lib/unisoc-ota/boot.py": "root/usr/lib/unisoc-ota/boot.py",
             "usr/lib/unisoc-ota/proxy.sh": "root/usr/lib/unisoc-ota/proxy.sh",
             "usr/share/rpcd/acl.d/unisoc-ota.json": "root/usr/share/rpcd/acl.d/unisoc-ota.json",
             "usr/share/luci/menu.d/unisoc-ota.json": "root/usr/share/luci/menu.d/unisoc-ota.json",
@@ -204,6 +202,30 @@ class ReleaseMetadataTests(Fixture):
         for target, source in comparisons.items():
             expected = (INSTALLER_RUNTIME / source).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual((self.root / target).read_bytes(), expected, target)
+        upstream_rpc = (
+            (INSTALLER_RUNTIME / "root/usr/lib/unisoc-ota/rpc.py").read_bytes()
+            .replace(b"\r\n", b"\n")
+            .decode("utf-8")
+        )
+        self.assertEqual(upstream_rpc.count("        source = STATE/runtime\n"), 1)
+        expected_rpc = upstream_rpc.replace(
+            "        source = STATE/runtime\n",
+            "        source = STATE / runtime\n",
+        )
+        self.assertEqual(
+            (self.root / "usr/lib/unisoc-ota/rpc.py").read_text(encoding="utf-8"),
+            expected_rpc,
+        )
+        staged_boot = (self.root / "usr/lib/unisoc-ota/boot.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(release_align.OTA_RECOVERY_VERSION, staged_boot)
+        self.assertIn(
+            '"backup":"backup-[0-9][0-9]*"', staged_boot
+        )
+        self.assertNotIn(
+            "cp -a /newroot/etc/unisoc-ota/runtime/.", staged_boot
+        )
         self.assertEqual(
             (self.root / "usr/lib/unisoc-ota/lz4raw-aarch64.so").read_bytes(),
             (OTA_NATIVE / "lz4raw-aarch64.so").read_bytes(),
@@ -253,6 +275,147 @@ class ReleaseMetadataTests(Fixture):
         grant = acl["luci-app-unisoc-ota"]
         self.assertIn("generate", grant["write"]["ubus"]["unisoc-ota"])
         self.assertIn("inspect_begin", grant["write"]["ubus"]["unisoc-ota"])
+
+    def test_ota_boot_recovery_uses_current_runtime_and_migrates_v2(self) -> None:
+        self.stage()
+        boot_path = self.root / "usr/lib/unisoc-ota/boot.py"
+        spec = importlib.util.spec_from_file_location(
+            "nx302j_staged_ota_boot_recovery", boot_path
+        )
+        if spec is None or spec.loader is None:
+            self.fail("cannot load staged OTA boot helper")
+        boot_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(boot_module)
+        hook = boot_module.HOOK
+        self.assertTrue(
+            hook.lstrip().startswith(release_align.OTA_RECOVERY_VERSION)
+        )
+        self.assertNotIn("# unisoc-ota-recovery-v2", hook)
+        self.assertIn(
+            'cp -a "/newroot/etc/unisoc-ota/$ota_runtime/." "$ota_ram/"',
+            hook,
+        )
+
+        # Run the exact runtime-selection lines from the boot hook.  The
+        # journal has a nested previous transaction and two existing backup
+        # runtimes; only the top-level current transaction may be selected.
+        fixture = self.base / "hook-shell"
+        current_backup = fixture / "newroot/etc/unisoc-ota/backup-200"
+        previous_backup = fixture / "newroot/etc/unisoc-ota/backup-100"
+        (current_backup / "runtime/ota").mkdir(parents=True)
+        (previous_backup / "runtime/ota").mkdir(parents=True)
+        journal = fixture / "newroot/etc/unisoc-ota/journal.json"
+        journal.write_text(
+            json.dumps(
+                {
+                    "backup": "backup-200",
+                    "previous_transaction": {
+                        "backup": "backup-100",
+                        "runtime": "backup-100/runtime",
+                        "status": "rolled_back",
+                    },
+                    "runtime": "backup-200/runtime",
+                    "status": "applying",
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        lines = hook.splitlines()
+        start = next(
+            index
+            for index, line in enumerate(lines)
+            if line.strip() == "ota_runtime=runtime"
+        )
+        end = next(
+            index
+            for index, line in enumerate(lines)
+            if index > start and line.startswith("    cp -a ")
+        )
+        snippet = (
+            "\n".join(lines[start:end])
+            + '\nprintf "%s\\n" "$ota_runtime"\n'
+        ).replace("/newroot", str(fixture.as_posix()) + "/newroot")
+        shell = shutil.which("bash") or shutil.which("sh")
+        if shell is None:
+            git_bash = Path(r"C:\Program Files\Git\bin\bash.exe")
+            git_sh = Path(r"C:\Program Files\Git\usr\bin\sh.exe")
+            if git_bash.is_file():
+                shell = str(git_bash)
+            elif git_sh.is_file():
+                shell = str(git_sh)
+        if shell is None:
+            self.skipTest("POSIX shell is unavailable for boot hook syntax test")
+        selected = subprocess.run(
+            [shell, "-eu", "-c", snippet],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        self.assertEqual(selected.stdout.strip(), "backup-200/runtime")
+
+        journal.write_text(
+            '{"status":"applying","runtime":"runtime"}\n',
+            encoding="utf-8",
+        )
+        legacy = subprocess.run(
+            [shell, "-eu", "-c", snippet],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        self.assertEqual(legacy.stdout.strip(), "runtime")
+
+        old_v2 = """#!/bin/sh
+
+# unisoc-ota-recovery-v2
+if [ -s /newroot/etc/unisoc-ota/journal.json ] && grep -Eq '"status":"(applying|rolling_back)"' /newroot/etc/unisoc-ota/journal.json; then
+    touch /run/stay
+    kill ${persist_job:-} ${timer_job:-} $(jobs -p) 2>/dev/null || :
+    ota_ram=/run/unisoc-ota-recovery
+    mkdir -p "$ota_ram"
+    mount -t tmpfs -o mode=700 tmpfs "$ota_ram" || exec /bin/sh
+    cp -a /newroot/etc/unisoc-ota/runtime/. "$ota_ram/" || exec /bin/sh
+    mkdir -p "$ota_ram/target" "$ota_ram/dev" "$ota_ram/proc"
+    mount --bind /newroot "$ota_ram/target" || exec /bin/sh
+    mount --bind /dev "$ota_ram/dev" || exec /bin/sh
+    mount --bind /dev "$ota_ram/target/dev" || exec /bin/sh
+    mount -t proc proc "$ota_ram/proc" || exec /bin/sh
+    chroot "$ota_ram" /usr/bin/python3 /ota/engine.py recover --root /target || exec /bin/sh
+    sync
+    reboot -f
+    exec /bin/sh
+fi
+
+    log "stage=switch-root root=$rootdir init=$init"
+"""
+        boot_module.metadata = lambda image, family, wanted: {
+            "init": (old_v2.encode("utf-8"), stat.S_IFREG | 0o755)
+        }
+        boot_module.layout = lambda image, family: (
+            4096,
+            1024,
+            65536,
+            64,
+            56 << 20,
+        )
+        binder = boot_module.Binder(bytes(4096), "e5")
+        self.assertTrue(binder.needs_guard)
+        _, extra, _, _, _, _ = binder.parts(bytes(65536), original=True)
+        cpio = b"".join(boot_module.archives(extra))
+        staged = {
+            name: data
+            for name, data, mode in boot_module.entries(cpio)
+        }
+        migrated = staged["init"].decode("utf-8")
+        self.assertEqual(migrated.count(release_align.OTA_RECOVERY_VERSION), 1)
+        self.assertNotIn("# unisoc-ota-recovery-v2", migrated)
+        self.assertIn("ota_runtime=runtime", migrated)
+        self.assertIn('log "stage=switch-root root=', migrated)
 
     def test_guard_preserves_upstream_and_is_idempotent(self) -> None:
         original = (self.root / "usr/share/e5-infoscreen/updates.uc").read_bytes()
@@ -393,6 +556,14 @@ class UpdateGuardTests(Fixture):
         return {
             "e5-infoscreen.main.update_url": "https://updates.example.invalid/nx302j/latest.json"
         }
+
+    def test_update_url_regex_is_safe_for_ucode_paths_with_s(self) -> None:
+        source = (MODULE / "runtime/updates.uc").read_text(encoding="utf-8")
+        self.assertIn(
+            r"/^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[!-~]*$/",
+            source,
+        )
+        self.assertNotIn(r"[^\s]*$", source)
 
     def test_missing_component_degrades_without_loading_or_spawning(self) -> None:
         request = self.run_guard(

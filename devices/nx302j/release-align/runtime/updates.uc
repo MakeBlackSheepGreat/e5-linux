@@ -64,7 +64,12 @@ function preflight() {
 	source = source == null ? '' : trim('' + source);
 	if (!source)
 		return { ok: false, error: 'update_source_missing' };
-	if (whole(source, /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[^\s]*$/) == null)
+	/*
+	 * ucode treats \s as a literal 's' inside this expression; use the
+	 * explicit printable-ASCII range so HTTPS paths containing 's' (including
+	 * latest.json) remain valid while whitespace is still rejected.
+	 */
+	if (whole(source, /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[!-~]*$/) == null)
 		return { ok: false, error: 'update_source_invalid' };
 	return { ok: true, error: null };
 }

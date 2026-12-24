@@ -57,6 +57,30 @@ OTA_INPUTS = (
     "www/luci-static/resources/view/system/unisoc-ota.js",
     "www/luci-static/resources/unisoc-ota/errors.js",
 )
+OTA_RECOVERY_VERSION = "# unisoc-ota-recovery-v3"
+OTA_RECOVERY_RUNTIME_MARKER = "ota_runtime=runtime"
+OTA_RECOVERY_HOOK = r"""# unisoc-ota-recovery-v3
+if [ -s /newroot/etc/unisoc-ota/journal.json ] && grep -Eq '"status":"(applying|rolling_back)"' /newroot/etc/unisoc-ota/journal.json; then
+    touch /run/stay
+    kill ${persist_job:-} ${timer_job:-} $(jobs -p) 2>/dev/null || :
+    ota_ram=/run/unisoc-ota-recovery
+    mkdir -p "$ota_ram"
+    mount -t tmpfs -o mode=700 tmpfs "$ota_ram" || exec /bin/sh
+    ota_runtime=runtime
+    ota_backup=$(grep -Eo '"backup":"backup-[0-9][0-9]*"' /newroot/etc/unisoc-ota/journal.json | head -n 1 | sed -n 's/^"backup":"\([^"]*\)"$/\1/p')
+    if [ -n "$ota_backup" ] && [ -d "/newroot/etc/unisoc-ota/$ota_backup/runtime/ota" ]; then
+        ota_runtime="$ota_backup/runtime"
+    fi
+    cp -a "/newroot/etc/unisoc-ota/$ota_runtime/." "$ota_ram/" || exec /bin/sh
+    mkdir -p "$ota_ram/target" "$ota_ram/dev" "$ota_ram/proc"
+    mount --bind /newroot "$ota_ram/target" || exec /bin/sh
+    mount --bind /dev "$ota_ram/dev" || exec /bin/sh
+    mount -t proc proc "$ota_ram/proc" || exec /bin/sh
+    chroot "$ota_ram" /usr/bin/python3 /ota/engine.py recover --root /target || exec /bin/sh
+    sync
+    reboot -f
+    exec /bin/sh
+fi"""
 SECURE_DIRS = {"etc/unisoc-ota", "etc/unisoc-ota/builder"}
 ACTIVE_OTA = {"preparing", "applying", "rolling_back"}
 
@@ -248,6 +272,95 @@ def _feature_port(existing: bytes | None, profile: dict) -> dict:
     return value
 
 
+def _stabilize_ota_runtime(
+    files: dict[str, tuple[bytes, int]],
+) -> None:
+    """Keep OTA recovery able to find the per-transaction runtime after reboot.
+
+    The pinned openwrt-tools runtime stores the isolated recovery runtime in
+    ``etc/unisoc-ota/backup-<id>/runtime`` while its boot hook and manual
+    rollback helper still look for the retired ``etc/unisoc-ota/runtime``
+    path.  Patch the generated NX302J root in place without modifying the
+    openwrt-tools submodule.
+    """
+    boot_name = "usr/lib/unisoc-ota/boot.py"
+    rpc_name = "usr/lib/unisoc-ota/rpc.py"
+    for name in (boot_name, rpc_name):
+        if name not in files:
+            raise StageError(f"Upstream OTA staging missed {name}")
+
+    boot, boot_mode = files[boot_name]
+    boot_text = boot.decode("utf-8").replace("\r\n", "\n")
+    hook_open = "HOOK = '''\n"
+    hook_close = "\n'''\n"
+    hook_start = boot_text.find(hook_open)
+    if hook_start < 0:
+        raise StageError("Cannot locate upstream OTA recovery hook")
+    body_start = hook_start + len(hook_open)
+    body_end = boot_text.find(hook_close, body_start)
+    if body_end < 0:
+        raise StageError("Cannot locate upstream OTA recovery hook terminator")
+    boot_text = (
+        boot_text[:hook_start]
+        + "HOOK = r'''\n"
+        + OTA_RECOVERY_HOOK
+        + boot_text[body_end:]
+    )
+
+    old_guard_check = (
+        "        self.needs_guard = ('# unisoc-ota-recovery-v2' not in self.init or\n"
+        "                            'mount --bind /dev \"$ota_ram/target/dev\"' not in self.init)\n"
+    )
+    new_guard_check = (
+        f"        self.needs_guard = ('{OTA_RECOVERY_VERSION}' not in self.init or\n"
+        f"                            '{OTA_RECOVERY_RUNTIME_MARKER}' not in self.init)\n"
+    )
+    if boot_text.count(old_guard_check) != 1:
+        raise StageError("Cannot locate upstream OTA guard freshness check")
+    boot_text = boot_text.replace(old_guard_check, new_guard_check)
+
+    old_migration = """        if '# unisoc-ota-recovery-v2' in init:
+            old = '    mount --bind /newroot "$ota_ram/target" || exec /bin/sh'
+            if 'mount --bind /dev "$ota_ram/target/dev"' not in init:
+                if init.count(old) != 1: raise ValueError('Cannot migrate existing boot recovery hook')
+                init = init.replace(old, old+'\\n    mount --bind /dev "$ota_ram/target/dev" || exec /bin/sh')
+        else:
+            anchor = ("log 'stage=switch-root platform=u30pro'" if
+                      '# U30PRO-MU300 storage bootstrap' in init else
+                      '    log "stage=switch-root root=')
+            if init.count(anchor) != 1: raise ValueError('Cannot locate boot recovery hook')
+            init = init.replace(anchor, HOOK+'\\n'+anchor)
+"""
+    new_migration = f"""        if ('{OTA_RECOVERY_VERSION}' not in init or
+                '{OTA_RECOVERY_RUNTIME_MARKER}' not in init):
+            anchor = ("log 'stage=switch-root platform=u30pro'" if
+                      '# U30PRO-MU300 storage bootstrap' in init else
+                      '    log "stage=switch-root root=')
+            if init.count(anchor) != 1: raise ValueError('Cannot locate boot recovery hook')
+            marker = next((tag for tag in ('{OTA_RECOVERY_VERSION}', '# unisoc-ota-recovery-v2')
+                           if tag in init), None)
+            if marker:
+                if init.count(marker) != 1: raise ValueError('Duplicate boot recovery hook')
+                start = init.index(marker)
+                end = init.index(anchor, start)
+                init = init[:start] + HOOK.lstrip('\\n') + '\\n' + init[end:]
+            else:
+                init = init.replace(anchor, HOOK+'\\n'+anchor)
+"""
+    if boot_text.count(old_migration) != 1:
+        raise StageError("Cannot locate upstream OTA guard migration")
+    boot_text = boot_text.replace(old_migration, new_migration)
+    files[boot_name] = (boot_text.encode("utf-8"), boot_mode)
+
+    rpc, rpc_mode = files[rpc_name]
+    rpc_text = rpc.decode("utf-8").replace("\r\n", "\n")
+    old_rollback_source = "        source = STATE/runtime\n"
+    if rpc_text.count(old_rollback_source) != 1:
+        raise StageError("Cannot locate upstream OTA rollback runtime path")
+    rpc_text = rpc_text.replace(old_rollback_source, "        source = STATE / runtime\n")
+    files[rpc_name] = (rpc_text.encode("utf-8"), rpc_mode)
+
+
 def _ota_plan() -> tuple[set[str], dict[str, tuple[bytes, int]], dict[str, str]]:
     stage_tool = UPSTREAM_ROOT / "installer/stage-ota.py"
     for relative in (
@@ -289,6 +402,7 @@ def _ota_plan() -> tuple[set[str], dict[str, tuple[bytes, int]], dict[str, str]]
         grants = acl["luci-app-unisoc-ota"]
         if "generate" not in grants["write"]["ubus"]["unisoc-ota"]:
             raise StageError("Upstream OTA ACL lacks generated-patch permissions")
+        _stabilize_ota_runtime(files)
         return directories, files, links
 
 
