@@ -14,6 +14,10 @@
 保持 `62496750-b9b7-4c1b-92dd-b341a5538112`，`suspend_stats.success` 0→3；唤醒后
 `DSI-1 connected/enabled/On`、六个显示时钟硬件 enable、目标故障计数为 0。真实
 `/dev/dri/card0` 截图显示 5G、IPv4/IPv6、`Xiaoniu-OpenWrt`、USB 设备模式与 37% 充电。
+随后 6 轮重启回归中 5 轮无异常，第 4 轮 boot
+`e3c0dbc6-da8f-49be-86dc-11c274cc8301` 在首启出现 DPU update done、TE ESD 和
+DPHY PLL 失败各 1 次并自愈，首启冷启动显示稳定性仍未关闭；结构化结果位于
+`artifacts/acceptance/20261224-suspend/coldboot6-summary.json`。
 证据位于父仓库 `artifacts/acceptance/20261224-suspend/`，完整记录见
 `docs/30-hardware/NX302J-系统休眠唤醒与显示门控恢复验收-20261224.md`。
 
