@@ -305,6 +305,10 @@ class ReleaseMetadataTests(Fixture):
         self.assertNotIn("|| exec /bin/sh", hook)
         self.assertIn("persist 2>/dev/null", hook)
         self.assertIn("restore_slot_a 2>/dev/null", hook)
+        self.assertIn(
+            "write_misc_bc /etc/misc-bc-slot-b-trial.bin ota-recovery-rearm",
+            hook,
+        )
         self.assertIn("reboot -f", hook)
 
         # Run the exact runtime-selection lines from the boot hook.  The
@@ -446,6 +450,40 @@ fi
         self.assertIn('mount --bind /dev "$ota_ram/target/dev"', migrated)
         self.assertIn("ota_runtime=runtime", migrated)
         self.assertIn('log "stage=switch-root root=', migrated)
+
+        old_v4 = (
+            release_align.OTA_RECOVERY_HOOK.replace(
+                release_align.OTA_RECOVERY_VERSION,
+                "# unisoc-ota-recovery-v4",
+            )
+            .replace(
+                "    command -v write_misc_bc >/dev/null 2>&1 && "
+                "write_misc_bc /etc/misc-bc-slot-b-trial.bin ota-recovery-rearm || "
+                "ota_recovery_fail rearm\n",
+                "",
+            )
+            + '\n    log "stage=switch-root root=$rootdir init=$init"\n'
+        )
+        boot_module.metadata = lambda image, family, wanted: {
+            "init": (old_v4.encode("utf-8"), stat.S_IFREG | 0o755)
+        }
+        binder = boot_module.Binder(bytes(4096), "e5")
+        self.assertTrue(binder.needs_guard)
+        _, extra, _, _, _, _ = binder.parts(bytes(65536), original=True)
+        cpio = b"".join(boot_module.archives(extra))
+        staged = {
+            name: data
+            for name, data, mode in boot_module.entries(cpio)
+        }
+        migrated_v4 = staged["init"].decode("utf-8")
+        self.assertEqual(
+            migrated_v4.count(release_align.OTA_RECOVERY_VERSION), 1
+        )
+        self.assertNotIn("# unisoc-ota-recovery-v4", migrated_v4)
+        self.assertIn(
+            "write_misc_bc /etc/misc-bc-slot-b-trial.bin ota-recovery-rearm",
+            migrated_v4,
+        )
 
     def test_guard_preserves_upstream_and_is_idempotent(self) -> None:
         original = (self.root / "usr/share/e5-infoscreen/updates.uc").read_bytes()

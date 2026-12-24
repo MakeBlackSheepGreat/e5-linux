@@ -57,9 +57,9 @@ OTA_INPUTS = (
     "www/luci-static/resources/view/system/unisoc-ota.js",
     "www/luci-static/resources/unisoc-ota/errors.js",
 )
-OTA_RECOVERY_VERSION = "# unisoc-ota-recovery-v4"
+OTA_RECOVERY_VERSION = "# unisoc-ota-recovery-v5"
 OTA_RECOVERY_RUNTIME_MARKER = "ota_runtime=runtime"
-OTA_RECOVERY_HOOK = r"""# unisoc-ota-recovery-v4
+OTA_RECOVERY_HOOK = r"""# unisoc-ota-recovery-v5
 ota_recovery_fail() {
     log "stage=ota-recovery-failed reason=${1:-unknown} runtime=${ota_runtime:-runtime}"
     command -v persist >/dev/null 2>&1 && persist 2>/dev/null || :
@@ -88,6 +88,7 @@ if [ -s /newroot/etc/unisoc-ota/journal.json ] && grep -Eq '"status":"(applying|
     mount --bind /dev "$ota_ram/dev" || ota_recovery_fail dev
     mount -t proc proc "$ota_ram/proc" || ota_recovery_fail proc
     chroot "$ota_ram" /usr/bin/python3 /ota/engine.py recover --root /target || ota_recovery_fail recover
+    command -v write_misc_bc >/dev/null 2>&1 && write_misc_bc /etc/misc-bc-slot-b-trial.bin ota-recovery-rearm || ota_recovery_fail rearm
     sync
     reboot -f
     exec /bin/sh
@@ -349,7 +350,7 @@ def _stabilize_ota_runtime(
                       '# U30PRO-MU300 storage bootstrap' in init else
                       '    log "stage=switch-root root=')
             if init.count(anchor) != 1: raise ValueError('Cannot locate boot recovery hook')
-            marker = next((tag for tag in ('{OTA_RECOVERY_VERSION}', '# unisoc-ota-recovery-v3', '# unisoc-ota-recovery-v2')
+            marker = next((tag for tag in ('{OTA_RECOVERY_VERSION}', '# unisoc-ota-recovery-v4', '# unisoc-ota-recovery-v3', '# unisoc-ota-recovery-v2')
                            if tag in init), None)
             if marker:
                 if init.count(marker) != 1: raise ValueError('Duplicate boot recovery hook')
