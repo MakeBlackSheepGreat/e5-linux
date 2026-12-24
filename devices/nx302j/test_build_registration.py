@@ -136,6 +136,13 @@ class BuildRegistration(unittest.TestCase):
         stage_source = (HERE / "stage.py").read_text(encoding="utf-8")
         self.assertIn("def stage_prepared_root(root):", stage_source)
         self.assertIn("return stage(root, panfrost=True)", stage_source)
+        self.assertIn("post_prepare(root)", source)
+        self.assertLess(
+            source.index("installer/stage-ota.py"),
+            source.index("post_prepare(root)"),
+        )
+        self.assertIn("def post_prepare(root):", stage_source)
+        self.assertIn("return stage_release_align(root)", stage_source)
         prepare = runpy.run_path(str(TOP / "devices/m8/prepare-root.py"))
         self.assertEqual(prepare["profile_hostname"]("nx302j"), "Xiaoniu")
 

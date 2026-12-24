@@ -178,6 +178,9 @@ def prepare(base, root, defaults, profile='m8'):
     runpy.run_path(str(TOP / 'installer/stage-ota.py'))['stage'](root)
     runpy.run_path(str(TOP / 'tools/stage-ra-renew.py'))['stage'](root)
     runpy.run_path(str(TOP / 'tools/stage-ntp.py'))['stage'](root)
+    post_prepare = stage_module.get('post_prepare')
+    if post_prepare is not None:
+        post_prepare(root)
     # The base ships kernel Docker support only, not a Docker installation.
     if (root / 'usr/bin/dockerd').exists():
         raise ValueError('Unexpected preinstalled Docker')

@@ -3199,6 +3199,11 @@ def stage_prepared_root(root):
     return stage(root, panfrost=True)
 
 
+def post_prepare(root):
+    """Reapply NX302J's stabilized OTA runtime after shared OTA staging."""
+    return stage_release_align(root)
+
+
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
