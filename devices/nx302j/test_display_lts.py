@@ -132,17 +132,24 @@ class DisplayLtsTests(unittest.TestCase):
         self.assertNotIn("dsi->glb->reset(&dsi->ctx);", dsi)
         encoder = dsi.split("static void sprd_dsi_encoder_enable", 1)[1]
         self.assertIn("static void sprd_dsi_prepare_glb", dsi)
+        self.assertIn("static void sprd_dsi_force_hw_gate_restore", dsi)
+        self.assertNotIn("sprd_dsi_restore_glb", dsi)
         self.assertLess(
-            encoder.index("sprd_dsi_restore_glb(dsi);"),
+            encoder.index("sprd_dsi_force_hw_gate_restore();"),
             encoder.index("sprd_dphy_enable(dsi->phy);"),
+        )
+        self.assertLess(
+            encoder.index("sprd_dsi_force_hw_gate_restore();"),
+            encoder.index("sprd_dsi_prepare_glb(dsi);"),
         )
         self.assertIn("if (sprd_dsi_system_resume_pending)", encoder)
         self.assertIn("clock_prepared = true;", encoder)
-        self.assertIn(
-            "dpu->glb->disable(&dpu->ctx);\n"
-            "\t\t\tdpu_r6p0_glb_enable(&dpu->ctx);",
-            encoder,
-        )
+        resume_block = encoder.split("if (sprd_dsi_system_resume_pending)", 1)[1]
+        resume_block = resume_block.split(
+            "sprd_dsi_system_resume_pending = false;", 1
+        )[0]
+        self.assertNotIn("dpu->glb->disable", resume_block)
+        self.assertNotIn("sprd_dsi_restore_glb", resume_block)
         self.assertIn("sprd_dsi_enable(dsi, clock_prepared);", encoder)
         self.assertLess(
             encoder.index("sprd_dphy_enable(dsi->phy);"),
@@ -168,6 +175,13 @@ class DisplayLtsTests(unittest.TestCase):
             dsi,
         )
         self.assertIn("#include <linux/delay.h>", dsi)
+        self.assertIn("#include <linux/io.h>", dsi)
+        gate_restore = dsi.split("static void sprd_dsi_force_hw_gate_restore", 1)[1]
+        gate_restore = gate_restore.split("static void sprd_dsi_enable", 1)[0]
+        self.assertIn("sprd,ums9620-dpu-vsp-gate", gate_restore)
+        self.assertIn("writel(BIT(0) | BIT(1)", gate_restore)
+        self.assertIn("sprd,ums9620-aon-gate", gate_restore)
+        self.assertIn("writel(BIT(21)", gate_restore)
         self.assertLess(
             encoder.index("sprd_dpu_resume(dpu);"),
             encoder.index("mdelay(20);"),

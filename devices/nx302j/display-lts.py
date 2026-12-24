@@ -144,11 +144,38 @@ static void sprd_dsi_prepare_glb(struct sprd_dsi *dsi)
 		dsi->glb->enable(&dsi->ctx);
 }
 
-static void sprd_dsi_restore_glb(struct sprd_dsi *dsi)
+/*
+ * NX302J-LTS: system suspend clears the display hardware gates while CCF
+ * keeps non-zero reference counts for the shared DSI/DPU gates.  Toggling
+ * through CCF therefore does not write the gate set registers.  Restore the
+ * three UMS9620 display gates explicitly so DPU register access is valid.
+ */
+static void sprd_dsi_force_hw_gate_restore(void)
 {
-	if (dsi->glb->disable)
-		dsi->glb->disable(&dsi->ctx);
-	sprd_dsi_prepare_glb(dsi);
+	struct device_node *np;
+	void __iomem *base;
+
+	np = of_find_compatible_node(NULL, NULL, "sprd,ums9620-dpu-vsp-gate");
+	if (np) {
+		base = of_iomap(np, 0);
+		if (base) {
+			writel(BIT(0) | BIT(1), base + 0x1000);
+			(void)readl(base + 0x1000);
+			iounmap(base);
+		}
+		of_node_put(np);
+	}
+
+	np = of_find_compatible_node(NULL, NULL, "sprd,ums9620-aon-gate");
+	if (np) {
+		base = of_iomap(np, 0);
+		if (base) {
+			writel(BIT(21), base + 0x1000);
+			(void)readl(base + 0x1000);
+			iounmap(base);
+		}
+		of_node_put(np);
+	}
 }
 
 static void sprd_dsi_enable(struct sprd_dsi *dsi, bool clock_prepared)
@@ -182,14 +209,17 @@ DSI_DPHY_FIRST = TextPatch(
 	 * measured DPHY-before-DSI order to avoid a first-frame underflow.
 	 */
 	if (sprd_dsi_system_resume_pending) {
-		sprd_dsi_restore_glb(dsi);
+		/*
+		 * NX302J-LTS: system suspend clears the display gate hardware.
+		 * Restore the three gate bits directly, then restore the normal
+		 * CCF references so a subsequent runtime screen-off/on cycle is
+		 * balanced.  Do not disable/unprepare here: those calls would
+		 * consume probe or consumer references.
+		 */
+		sprd_dsi_force_hw_gate_restore();
+		sprd_dsi_prepare_glb(dsi);
 		if (dsi->dsi_slave)
-			sprd_dsi_restore_glb(dsi->dsi_slave);
-		if (!strcmp(dpu->ctx.version, "dpu-r6p0")) {
-			if (dpu->glb->disable)
-				dpu->glb->disable(&dpu->ctx);
-			dpu_r6p0_glb_enable(&dpu->ctx);
-		}
+			sprd_dsi_prepare_glb(dsi->dsi_slave);
 		sprd_dsi_system_resume_pending = false;
 		clock_prepared = true;
 	}
@@ -241,6 +271,7 @@ DSI_DELAY_INCLUDE = TextPatch(
     r"""#include <linux/pm_runtime.h>
 """,
     r"""#include <linux/delay.h>
+#include <linux/io.h>
 #include <linux/pm_runtime.h>
 """,
     "#include <linux/delay.h>",
@@ -890,7 +921,7 @@ TD4160_CHECKS: tuple[CheckSpec, ...] = (
     CheckSpec(
         "td4160.dsi.global_clocks_before_dphy",
         "td4160",
-        "Restore DSI/DPU clock gates before DPHY access only after system resume",
+        "Restore DSI/DPU hardware clock gates before DPHY access after system resume",
         DSI,
         (DSI_SKIP_RESET, DSI_DPHY_FIRST, DSI_RECURSIVE_CLOCK_PREPARED),
     ),
