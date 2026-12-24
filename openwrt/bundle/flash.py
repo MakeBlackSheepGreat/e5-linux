@@ -623,6 +623,22 @@ def android_checks():
 
 # ------------------------------------------------------ the device's files
 
+NX_TOUCH_FIRMWARE = 'ovt_6_56_default_firmware_huaying.img'
+NX_TOUCH_FIRMWARE_ALIAS = 'ovt_tcm_fw_huaying.img'
+
+
+def normalize_nx_touch_firmware(raw):
+    """Accept Android builds that renamed the NX302J touch firmware."""
+    expected = os.path.join(raw, NX_TOUCH_FIRMWARE)
+    if os.path.isfile(expected):
+        return True
+    alias = os.path.join(raw, NX_TOUCH_FIRMWARE_ALIAS)
+    if os.path.isfile(alias):
+        shutil.copyfile(alias, expected)
+        return True
+    return False
+
+
 def pull_device_files(work, out=None):
     """The firmware off Android, converted here; the vendor subset collected
     and everything packed on the device (collect-device-files.sh), into out
@@ -667,6 +683,8 @@ def pull_device_files(work, out=None):
             '/odm/etc/audio_params/sprd/audio_pga.xml',
             '/vendor/firmware/ovt_6_56_default_firmware_huaying.img',
             '/odm/firmware/ovt_6_56_default_firmware_huaying.img',
+            '/vendor/firmware/ovt_tcm_fw_huaying.img',
+            '/odm/firmware/ovt_tcm_fw_huaying.img',
         ]
     wanted += ['/odm/firmware/' + n for n in su('ls /odm/firmware/').split()
                if n.startswith('wifi_board_config') and n.endswith('.ini')]
@@ -683,6 +701,8 @@ def pull_device_files(work, out=None):
         adb('pull', f'{st}/{n}', os.path.join(raw, n), check=True)
         bar((i + 1) / len(names), '固件 / firmware', n)
     su(f'rm -rf {st}')
+    if nx:
+        normalize_nx_touch_firmware(raw)
     need = ['wcnmodem.bin', pskey, rf, 'btmac.txt',
             dsp_name, 'audio_structure.xml', 'dsp_vbc.xml', 'cvs.xml']
     if board:

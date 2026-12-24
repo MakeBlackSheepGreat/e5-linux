@@ -37,6 +37,8 @@ def convert(raw, out, tools, default_ssid, profile=''):
     import shutil
     board=profile=='yuanhang41s'
     nx=profile=='nx302j'
+    if nx and not (raw/'ovt_6_56_default_firmware_huaying.img').is_file() and (raw/'ovt_tcm_fw_huaying.img').is_file():
+        shutil.copyfile(raw/'ovt_tcm_fw_huaying.img', raw/'ovt_6_56_default_firmware_huaying.img')
     for p in raw.iterdir():
         if p.name in ('wcnmodem.bin', 'gnssmodem.bin', 'l_agdsp_a.img', 'l_agdsp_b.img', 'aw87xxx_acf.bin', 'tsx_data', 'codec.xml') or (nx and p.name in (
                 'fm_board_config.ini','bt_configure_pskey.ini','bt_configure_pskey_aa.ini',

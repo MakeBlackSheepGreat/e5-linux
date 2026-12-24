@@ -111,6 +111,10 @@ prepare_firmware() {
             cp /vendor/firmware/ovt_6_56_default_firmware_huaying.img "$raw/"
         elif [ -s /odm/firmware/ovt_6_56_default_firmware_huaying.img ]; then
             cp /odm/firmware/ovt_6_56_default_firmware_huaying.img "$raw/"
+        elif [ -s /vendor/firmware/ovt_tcm_fw_huaying.img ]; then
+            cp /vendor/firmware/ovt_tcm_fw_huaying.img "$raw/ovt_6_56_default_firmware_huaying.img"
+        elif [ -s /odm/firmware/ovt_tcm_fw_huaying.img ]; then
+            cp /odm/firmware/ovt_tcm_fw_huaying.img "$raw/ovt_6_56_default_firmware_huaying.img"
         else
             fail 'missing NX302J touch firmware'
         fi

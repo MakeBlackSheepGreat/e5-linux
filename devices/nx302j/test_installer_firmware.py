@@ -1,0 +1,47 @@
+import runpy
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+FLASH = ROOT / 'openwrt/bundle/flash.py'
+MAGISK = ROOT / 'openwrt/bundle/magisk-tf-install.sh'
+CANONICAL = 'ovt_6_56_default_firmware_huaying.img'
+ALIAS = 'ovt_tcm_fw_huaying.img'
+
+
+class InstallerFirmwareTests(unittest.TestCase):
+    def setUp(self):
+        self.flash = runpy.run_path(str(FLASH))
+
+    def test_alias_is_copied_to_canonical_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = Path(directory)
+            (raw / ALIAS).write_bytes(b'NX302J touch firmware')
+
+            self.assertTrue(self.flash['normalize_nx_touch_firmware'](str(raw)))
+            self.assertEqual((raw / CANONICAL).read_bytes(), b'NX302J touch firmware')
+
+    def test_canonical_file_is_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = Path(directory)
+            (raw / CANONICAL).write_bytes(b'canonical')
+            (raw / ALIAS).write_bytes(b'alias')
+
+            self.assertTrue(self.flash['normalize_nx_touch_firmware'](str(raw)))
+            self.assertEqual((raw / CANONICAL).read_bytes(), b'canonical')
+
+    def test_missing_firmware_returns_false(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertFalse(self.flash['normalize_nx_touch_firmware'](directory))
+
+    def test_magisk_collector_accepts_both_android_names(self):
+        script = MAGISK.read_text(encoding='utf-8')
+        self.assertIn(f'/vendor/firmware/{CANONICAL}', script)
+        self.assertIn(f'/vendor/firmware/{ALIAS}', script)
+        self.assertIn(f'"$raw/{CANONICAL}"', script)
+
+
+if __name__ == '__main__':
+    unittest.main()
