@@ -297,9 +297,14 @@ class ReleaseMetadataTests(Fixture):
         )
         self.assertIn("ota_recovery_fail()", hook)
         self.assertIn("|| ota_recovery_fail runtime", hook)
+        self.assertIn(
+            'mount --bind /dev "$ota_ram/target/dev" || ota_recovery_fail target-dev',
+            hook,
+        )
         self.assertIn("|| ota_recovery_fail recover", hook)
         self.assertNotIn("|| exec /bin/sh", hook)
         self.assertIn("persist 2>/dev/null", hook)
+        self.assertIn("restore_slot_a 2>/dev/null", hook)
         self.assertIn("reboot -f", hook)
 
         # Run the exact runtime-selection lines from the boot hook.  The
@@ -438,6 +443,7 @@ fi
         migrated = staged["init"].decode("utf-8")
         self.assertEqual(migrated.count(release_align.OTA_RECOVERY_VERSION), 1)
         self.assertNotIn("# unisoc-ota-recovery-v2", migrated)
+        self.assertIn('mount --bind /dev "$ota_ram/target/dev"', migrated)
         self.assertIn("ota_runtime=runtime", migrated)
         self.assertIn('log "stage=switch-root root=', migrated)
 

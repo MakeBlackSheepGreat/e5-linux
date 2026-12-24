@@ -57,12 +57,13 @@ OTA_INPUTS = (
     "www/luci-static/resources/view/system/unisoc-ota.js",
     "www/luci-static/resources/unisoc-ota/errors.js",
 )
-OTA_RECOVERY_VERSION = "# unisoc-ota-recovery-v3"
+OTA_RECOVERY_VERSION = "# unisoc-ota-recovery-v4"
 OTA_RECOVERY_RUNTIME_MARKER = "ota_runtime=runtime"
-OTA_RECOVERY_HOOK = r"""# unisoc-ota-recovery-v3
+OTA_RECOVERY_HOOK = r"""# unisoc-ota-recovery-v4
 ota_recovery_fail() {
     log "stage=ota-recovery-failed reason=${1:-unknown} runtime=${ota_runtime:-runtime}"
     command -v persist >/dev/null 2>&1 && persist 2>/dev/null || :
+    command -v restore_slot_a >/dev/null 2>&1 && restore_slot_a 2>/dev/null || :
     sync
     reboot -f
     exec /bin/sh
@@ -82,6 +83,8 @@ if [ -s /newroot/etc/unisoc-ota/journal.json ] && grep -Eq '"status":"(applying|
     cp -a "/newroot/etc/unisoc-ota/$ota_runtime/." "$ota_ram/" || ota_recovery_fail runtime
     mkdir -p "$ota_ram/target" "$ota_ram/dev" "$ota_ram/proc"
     mount --bind /newroot "$ota_ram/target" || ota_recovery_fail target
+    mkdir -p "$ota_ram/target/dev"
+    mount --bind /dev "$ota_ram/target/dev" || ota_recovery_fail target-dev
     mount --bind /dev "$ota_ram/dev" || ota_recovery_fail dev
     mount -t proc proc "$ota_ram/proc" || ota_recovery_fail proc
     chroot "$ota_ram" /usr/bin/python3 /ota/engine.py recover --root /target || ota_recovery_fail recover
@@ -346,7 +349,7 @@ def _stabilize_ota_runtime(
                       '# U30PRO-MU300 storage bootstrap' in init else
                       '    log "stage=switch-root root=')
             if init.count(anchor) != 1: raise ValueError('Cannot locate boot recovery hook')
-            marker = next((tag for tag in ('{OTA_RECOVERY_VERSION}', '# unisoc-ota-recovery-v2')
+            marker = next((tag for tag in ('{OTA_RECOVERY_VERSION}', '# unisoc-ota-recovery-v3', '# unisoc-ota-recovery-v2')
                            if tag in init), None)
             if marker:
                 if init.count(marker) != 1: raise ValueError('Duplicate boot recovery hook')
