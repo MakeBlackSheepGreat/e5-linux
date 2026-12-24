@@ -60,26 +60,35 @@ OTA_INPUTS = (
 OTA_RECOVERY_VERSION = "# unisoc-ota-recovery-v3"
 OTA_RECOVERY_RUNTIME_MARKER = "ota_runtime=runtime"
 OTA_RECOVERY_HOOK = r"""# unisoc-ota-recovery-v3
+ota_recovery_fail() {
+    log "stage=ota-recovery-failed reason=${1:-unknown} runtime=${ota_runtime:-runtime}"
+    command -v persist >/dev/null 2>&1 && persist 2>/dev/null || :
+    sync
+    reboot -f
+    exec /bin/sh
+    exit 1
+}
 if [ -s /newroot/etc/unisoc-ota/journal.json ] && grep -Eq '"status":"(applying|rolling_back)"' /newroot/etc/unisoc-ota/journal.json; then
     touch /run/stay
     kill ${persist_job:-} ${timer_job:-} $(jobs -p) 2>/dev/null || :
     ota_ram=/run/unisoc-ota-recovery
     mkdir -p "$ota_ram"
-    mount -t tmpfs -o mode=700 tmpfs "$ota_ram" || exec /bin/sh
+    mount -t tmpfs -o mode=700 tmpfs "$ota_ram" || ota_recovery_fail tmpfs
     ota_runtime=runtime
     ota_backup=$(grep -Eo '"backup":"backup-[0-9][0-9]*"' /newroot/etc/unisoc-ota/journal.json | head -n 1 | sed -n 's/^"backup":"\([^"]*\)"$/\1/p')
     if [ -n "$ota_backup" ] && [ -d "/newroot/etc/unisoc-ota/$ota_backup/runtime/ota" ]; then
         ota_runtime="$ota_backup/runtime"
     fi
-    cp -a "/newroot/etc/unisoc-ota/$ota_runtime/." "$ota_ram/" || exec /bin/sh
+    cp -a "/newroot/etc/unisoc-ota/$ota_runtime/." "$ota_ram/" || ota_recovery_fail runtime
     mkdir -p "$ota_ram/target" "$ota_ram/dev" "$ota_ram/proc"
-    mount --bind /newroot "$ota_ram/target" || exec /bin/sh
-    mount --bind /dev "$ota_ram/dev" || exec /bin/sh
-    mount -t proc proc "$ota_ram/proc" || exec /bin/sh
-    chroot "$ota_ram" /usr/bin/python3 /ota/engine.py recover --root /target || exec /bin/sh
+    mount --bind /newroot "$ota_ram/target" || ota_recovery_fail target
+    mount --bind /dev "$ota_ram/dev" || ota_recovery_fail dev
+    mount -t proc proc "$ota_ram/proc" || ota_recovery_fail proc
+    chroot "$ota_ram" /usr/bin/python3 /ota/engine.py recover --root /target || ota_recovery_fail recover
     sync
     reboot -f
     exec /bin/sh
+    exit 1
 fi"""
 SECURE_DIRS = {"etc/unisoc-ota", "etc/unisoc-ota/builder"}
 ACTIVE_OTA = {"preparing", "applying", "rolling_back"}

@@ -295,6 +295,12 @@ class ReleaseMetadataTests(Fixture):
             'cp -a "/newroot/etc/unisoc-ota/$ota_runtime/." "$ota_ram/"',
             hook,
         )
+        self.assertIn("ota_recovery_fail()", hook)
+        self.assertIn("|| ota_recovery_fail runtime", hook)
+        self.assertIn("|| ota_recovery_fail recover", hook)
+        self.assertNotIn("|| exec /bin/sh", hook)
+        self.assertIn("persist 2>/dev/null", hook)
+        self.assertIn("reboot -f", hook)
 
         # Run the exact runtime-selection lines from the boot hook.  The
         # journal has a nested previous transaction and two existing backup
@@ -348,6 +354,24 @@ class ReleaseMetadataTests(Fixture):
                 shell = str(git_sh)
         if shell is None:
             self.skipTest("POSIX shell is unavailable for boot hook syntax test")
+        syntax = subprocess.run(
+            [shell, "-n"],
+            input=(
+                "#!/bin/sh\n"
+                "log() { :; }\n"
+                "persist() { :; }\n"
+                + hook
+                + '\n    log "stage=switch-root root=$rootdir init=$init"\n'
+            ),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            syntax.returncode,
+            0,
+            syntax.stderr,
+        )
         selected = subprocess.run(
             [shell, "-eu", "-c", snippet],
             capture_output=True,
