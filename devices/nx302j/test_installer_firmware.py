@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FLASH = ROOT / 'openwrt/bundle/flash.py'
 MAGISK = ROOT / 'openwrt/bundle/magisk-tf-install.sh'
+TWO_STAGE = ROOT / 'openwrt/bundle/part-two-stage.py'
 CANONICAL = 'ovt_6_56_default_firmware_huaying.img'
 ALIAS = 'ovt_tcm_fw_huaying.img'
 
@@ -52,6 +53,22 @@ class InstallerFirmwareTests(unittest.TestCase):
             script = (ROOT / relative).read_text(encoding='utf-8')
             self.assertIn('l_agdsp_a.img', script, relative)
             self.assertIn('l_agdsp_b.img', script, relative)
+
+    def test_installer_rewrite_accepts_nx302j_legacy_root_partition_name(self):
+        two_stage = runpy.run_path(str(TWO_STAGE))
+        identity = '0123456789abcdef0123456789abcdef'
+        rows = two_stage['probe']({
+            'package_profile': lambda: {'profile': 'nx302j'},
+            'storage_script': lambda: '',
+            'su_checked': lambda *args, **kwargs: (
+                f'sda76 {identity} 1 2 PARTNAME=userdata\n'
+                f'sda77 {identity} 3 4 PARTNAME=mu300root'
+            ),
+        })
+        self.assertEqual(rows['e5root']['node'], 'sda77')
+        writer = (ROOT / 'openwrt/bundle/part-write.sh').read_text(encoding='utf-8')
+        self.assertIn('E5_PROFILE=nx302j', TWO_STAGE.read_text(encoding='utf-8'))
+        self.assertIn('PARTNAME=mu300root', writer)
 
 
 if __name__ == '__main__':

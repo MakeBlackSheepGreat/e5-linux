@@ -115,11 +115,15 @@ def validate_state(state):
 
 
 def probe(g):
+    profile = (g.get('package_profile')() or {}).get('profile')
+    labels = ['userdata', 'e5root']
+    if profile == 'nx302j':
+        labels.append('mu300root')
     script = g['storage_script']() + r"""
 set -e
 disk=$(e5_storage_disk)
 cid=$(e5_storage_identity "$disk")
-for name in userdata e5root; do
+for name in """ + ' '.join(labels) + r"""; do
     node=$(e5_storage_part "$name" "$disk") || continue
     printf '%s %s %s %s PARTNAME=%s\n' "$node" "$cid" "$(cat /sys/class/block/$node/start)" "$(cat /sys/class/block/$node/size)" "$name"
 done
@@ -135,6 +139,10 @@ done
         if not re.fullmatch('[0-9a-f]{32}', cid):
             raise ValueError('unsupported device identity')
         name = name.removeprefix('PARTNAME=')
+        if name == 'mu300root':
+            if profile != 'nx302j':
+                raise ValueError('legacy NX302J root partition is not allowed for this profile')
+            name = 'e5root'
         if name not in ('userdata', 'e5root') or name in rows:
             raise ValueError('ambiguous partition name')
         rows[name] = dict(node=node, cid=cid, start=int(start), size=int(size))
@@ -386,9 +394,14 @@ def installed_settings(g):
     defaults instead.
     """
     mount = '/data/local/tmp/e5-reinstall-mnt'
+    profile = (g.get('package_profile')() or {}).get('profile')
+    root_selector = 'root=/dev/block/by-name/e5root; '
+    if profile == 'nx302j':
+        root_selector += '[ -e "$root" ] || root=/dev/block/by-name/mu300root; '
     text = g['su'](
-        f'rm -rf {mount}; mkdir -p {mount}; '
-        f'if mount -t ext4 -o ro,noload /dev/block/by-name/e5root {mount} 2>/dev/null; then '
+        f'{root_selector}rm -rf {mount}; mkdir -p {mount}; '
+        f'if (mount -t ext4 -o ro,noload "$root" {mount} 2>/dev/null || '
+        f'mount -t ext4 -o ro "$root" {mount} 2>/dev/null); then '
         f'cat {mount}/etc/e5/install.conf 2>/dev/null; umount {mount} 2>/dev/null; '
         f'else echo __E5_NO_OLD_SYSTEM__; fi; true')
     if '__E5_NO_OLD_SYSTEM__' in text:
@@ -584,6 +597,9 @@ def finish(g, a, path, state):
             state['phase'] = 'writing'; save(path, state)
             command = g['android_shell']('/data/local/tmp/e5-part-write.sh',
                        f'{target} {state["need"]} {state["raw_size"]} {int(state["grow"])} {state["token"]}')
+            profile = (g.get('package_profile')() or {}).get('profile')
+            if profile == 'nx302j':
+                command = 'E5_PROFILE=nx302j ' + command
             if state.get('prepared_token'):
                 command = 'E5_PREPARED_TOKEN='+state['prepared_token']+' '+command
             try:

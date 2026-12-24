@@ -14,7 +14,10 @@ case "$grow" in 0|1) ;; *) exit 2 ;; esac
 case "$token" in *[!0-9a-f]*) exit 2 ;; esac
 [ "${#token}" = 32 ]
 [ -b "$dev" ]
-grep -qx PARTNAME=e5root /sys/class/block/$node/uevent
+if ! grep -qx PARTNAME=e5root /sys/class/block/$node/uevent; then
+    [ "${E5_PROFILE:-}" = nx302j ] || exit 1
+    grep -qx PARTNAME=mu300root /sys/class/block/$node/uevent || exit 1
+fi
 [ "$(cat /sys/class/block/$node/size)" = "$sectors" ]
 [ -z "$(ls -A /sys/class/block/$node/holders)" ]
 number=$(cat /sys/class/block/$node/dev)
