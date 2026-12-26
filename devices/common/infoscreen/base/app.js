@@ -1895,7 +1895,8 @@ async function btPoll(v) {
 		if (r) v.bt = r;
 		const top = stTop();
 		if (top === v || (top?.view == 'btdev' && top.parent === v)) stRender();
-		await new Promise((res) => setTimeout(res, 2000));
+		const busy = r?.devices?.some((d) => d.state == 'pairing' || d.state == 'connecting');
+		await new Promise((res) => setTimeout(res, busy ? 1000 : 2000));
 	}
 }
 

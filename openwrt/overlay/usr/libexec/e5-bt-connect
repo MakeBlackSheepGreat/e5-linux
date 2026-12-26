@@ -24,13 +24,15 @@
 M=$(echo "${1:?MAC}" | tr a-f A-F)
 case "$M" in [0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]) ;;
 	*) echo "not a MAC: $M" >&2; exit 2 ;; esac
+U=$(echo "$M" | tr : _)
 S=/tmp/run/e5-bt; mkdir -p "$S"
-F=$S/$(echo "$M" | tr : _)
+F=$S/$U
 say() { echo "$1" > "$F"; }
 fail() { say "failed: $1"; logger -t e5-bt "$M: $1"; exit 1; }
 info() { bluetoothctl info "$M" 2>/dev/null; }
 # (not "info": for an unknown device it says "Device <MAC> not available")
 known() { bluetoothctl devices 2>/dev/null | grep -q "^Device $M"; }
+bluez_audio() { pactl list sinks short 2>/dev/null | grep -q "^[0-9][[:space:]]\+bluez_sink\.$U\."; }
 
 killall bluetoothctl 2>/dev/null
 bluetoothctl pairable on >/dev/null 2>&1
@@ -63,8 +65,20 @@ else
 	bluetoothctl trust "$M" </dev/null >/dev/null 2>&1
 fi
 
+# A headset can connect at boot before PulseAudio registers its A2DP
+# endpoint. The link then says Connected: yes while no bluez sink exists.
+# Recreate the link once PulseAudio is available, so a user-visible
+# "connected" state also means that media audio can use it.
+if info | grep -q "Connected: yes" && pidof pulseaudio >/dev/null && ! bluez_audio; then
+	logger -t e5-bt "$M: link connected without A2DP, reconnecting"
+	bluetoothctl disconnect "$M" </dev/null >/dev/null 2>&1
+	sleep 1
+fi
+
 say connecting
-# (25 s: longer than the page timeout, about 17 s, so "no answer" is told)
+# (external timeout, 25 s: longer than the page timeout, about 17 s, so
+# "no answer" is told. bluetoothctl --timeout N waits the full N seconds even
+# after a successful command on this BlueZ, which made every connect take 25 s.)
 # always asked: after a pairing, "Connected: yes" is the link alone, not the
 # audio profile (already connected, the answer comes at once)
 timeout 25 bluetoothctl connect "$M" </dev/null > "$F.log" 2>&1
@@ -78,6 +92,11 @@ if ! grep -qE "Connection successful|AlreadyConnected" "$F.log"; then
 	grep -q "page-timeout" "$F.log" && fail noanswer
 	fail "$(grep -oE "Failed to connect: [^ ]+( [^ ]+)?" "$F.log" | head -1 | cut -d' ' -f4-)"
 fi
+i=0
+while [ "$i" -lt 5 ] && ! bluez_audio; do
+	sleep 1
+	i=$((i + 1))
+done
 say connected
 rm -f "$F.log"
 logger -t e5-bt "$M: connected"

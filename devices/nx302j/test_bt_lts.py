@@ -527,6 +527,8 @@ class BtLtsOffline(unittest.TestCase):
         self.assertIn('timeout 40 bluetoothctl scan on', connect)
         self.assertIn('timeout 20 bluetoothctl --agent NoInputNoOutput pair', connect)
         self.assertIn('timeout 25 bluetoothctl connect', connect)
+        self.assertIn('bluez_audio()', connect)
+        self.assertIn('link connected without A2DP', connect)
         api = (top / 'devices/common/infoscreen/base/api.uc').read_text(
             encoding='utf-8')
         self.assertNotIn('bluetoothctl --timeout', api)
