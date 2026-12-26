@@ -10,6 +10,14 @@
 USE_PROCD=1
 PROG=/usr/bin/pulseaudio
 
+refresh_bt_audio() {
+	command -v bluetoothctl >/dev/null 2>&1 || return 0
+	for mac in $(bluetoothctl devices Connected 2>/dev/null | awk '{print $2}'); do
+		bluetoothctl info "$mac" 2>/dev/null | grep -q 'UUID: Audio Sink' || continue
+		/usr/libexec/e5-bt-connect "$mac" >/dev/null 2>&1
+	done
+}
+
 start_service() {
 	mkdir -p -m 0750 /var/run/pulse /var/lib/pulse
 	chown pulse:pulse /var/run/pulse /var/lib/pulse
@@ -30,7 +38,13 @@ service_started() {
 		for attempt in $(seq 1 30); do
 			if PULSE_SERVER=unix:/var/run/pulse/native pactl list short sinks 2>/dev/null | grep -q '[[:space:]]speaker[[:space:]]'; then
 				/usr/libexec/e5-volume apply
-				exit $?
+				apply_rc=$?
+				# Headphones may have connected during the boot gap before
+				# PulseAudio registered its A2DP endpoint. Repair the link
+				# once the sink exists.
+				sleep 2
+				refresh_bt_audio
+				exit "$apply_rc"
 			fi
 			sleep 1
 		done

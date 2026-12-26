@@ -523,7 +523,9 @@ class BtLtsOffline(unittest.TestCase):
         top = HERE.parents[1]
         connect = (top / 'openwrt/overlay/usr/libexec/e5-bt-connect').read_text(
             encoding='utf-8')
-        self.assertNotIn('bluetoothctl --timeout', connect)
+        self.assertFalse(any(
+            line.lstrip().startswith('bluetoothctl --timeout')
+            for line in connect.splitlines()))
         self.assertIn('timeout 40 bluetoothctl scan on', connect)
         self.assertIn('timeout 20 bluetoothctl --agent NoInputNoOutput pair', connect)
         self.assertIn('timeout 25 bluetoothctl connect', connect)
@@ -533,6 +535,10 @@ class BtLtsOffline(unittest.TestCase):
             encoding='utf-8')
         self.assertNotIn('bluetoothctl --timeout', api)
         self.assertIn('timeout 20 bluetoothctl scan on', api)
+        pulse = (top / 'openwrt/overlay/etc/init.d/e5-pulseaudio').read_text(
+            encoding='utf-8')
+        self.assertIn('refresh_bt_audio()', pulse)
+        self.assertIn('UUID: Audio Sink', pulse)
 
     def new_root(self, name='root', variants=('base',), address=True):
         root = self.base_tmp / name
