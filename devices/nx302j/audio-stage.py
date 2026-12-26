@@ -81,7 +81,7 @@ BOOLEAN_CONTROLS = {
     'Speaker Function', 'Earpiece Function', 'HeadPhone Function', 'HP Virt Switch',
     'Speaker Mute', 'Earpiece Mute', 'HeadPhone Mute', 'Speaker1 Function',
     'HPL Mixer DACLHPL Switch', 'HPR Mixer DACRHPR Switch',
-    'EAR_HPL Mixer DACHPL Switch', 'HP_CROSSTALK_EN',
+    'EAR_HPL Mixer DACHPL Switch', 'HP_3P_CROSSTALK_EN', 'HP_4P_CROSSTALK_EN',
     'AO Mixer AOL Switch', 'AO Mixer AOR Switch', 'DA AOR Switch',
     'ADC_1 Mixer HPMICPGA_1 Switch', 'ADC_2 Mixer HPMICPGA_2 Switch',
     'ADC_1 Mixer MIC1PGA_1 Switch', 'HP Mic Function', 'Mic Function',
@@ -382,8 +382,20 @@ def _patch_ucm(text, controls, codec_iis, maximum, ao, dac, headset_adc1, headse
     speaker_off = controls['devices/speaker/off']
     main_mic = controls['devices/main_mic/on']
     main_mic_off = controls['devices/main_mic/off']
-    headphone = controls['devices/headphone3p/on']
-    headphone_off = controls['devices/headphone3p/off']
+    def expand_headphone_crosstalk(values):
+        expanded = dict(values)
+        enabled = expanded.pop('HP_CROSSTALK_EN', None)
+        gain = expanded.pop('HP_CROSSTALK_GAIN', None)
+        if enabled is not None:
+            expanded['HP_3P_CROSSTALK_EN'] = enabled
+            expanded['HP_4P_CROSSTALK_EN'] = enabled
+        if gain is not None:
+            expanded['HP_3P_CROSSTALK_GAIN'] = gain
+            expanded['HP_4P_CROSSTALK_GAIN'] = gain
+        return expanded
+
+    headphone = expand_headphone_crosstalk(controls['devices/headphone3p/on'])
+    headphone_off = expand_headphone_crosstalk(controls['devices/headphone3p/off'])
     headset_mic = controls['devices/headset-mic/on']
     headset_mic_off = controls['devices/headset-mic/off']
     handset_scene = controls["usecase_device/voice_playback[@device='0x1']/on"]

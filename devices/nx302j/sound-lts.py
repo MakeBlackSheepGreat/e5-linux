@@ -1506,6 +1506,10 @@ def _validate_generated_audio(shadow, blobs):
         'JackControl "Headset Jack"',
         "name='AOL EAR Sel' AOL",
         "name='HeadPhone Function' on",
+        "name='HP_3P_CROSSTALK_EN' on",
+        "name='HP_4P_CROSSTALK_EN' on",
+        "name='HP_3P_CROSSTALK_GAIN' 16400,16400",
+        "name='HP_4P_CROSSTALK_GAIN' 16400,16400",
         "name='ADC_1 Gain ADC_1 Capture Volume' " + str(headset_adc1),
         "name='ADC_2 Gain ADC_2 Capture Volume' " + str(headset_adc2),
     )

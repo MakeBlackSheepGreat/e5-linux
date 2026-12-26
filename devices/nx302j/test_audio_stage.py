@@ -263,6 +263,12 @@ class AudioStage(unittest.TestCase):
         self.assertIn('JackControl "Headset Jack"', ucm)
         self.assertIn("cset \"name='AOL EAR Sel' AOL\"", ucm)
         self.assertIn("cset \"name='HeadPhone Function' on\"", ucm)
+        self.assertIn("cset \"name='HP_3P_CROSSTALK_EN' on\"", ucm)
+        self.assertIn("cset \"name='HP_4P_CROSSTALK_EN' on\"", ucm)
+        self.assertIn("cset \"name='HP_3P_CROSSTALK_GAIN' 16400,16400\"", ucm)
+        self.assertIn("cset \"name='HP_4P_CROSSTALK_GAIN' 16400,16400\"", ucm)
+        self.assertNotIn("name='HP_CROSSTALK_EN'", ucm)
+        self.assertNotIn("name='HP_CROSSTALK_GAIN'", ucm)
         self.assertIn("cset \"name='ADC_1 Gain ADC_1 Capture Volume' 5\"", ucm)
         self.assertIn("cset \"name='ADC_2 Gain ADC_2 Capture Volume' 6\"", ucm)
 
