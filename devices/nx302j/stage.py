@@ -1186,7 +1186,7 @@ def stage_runtime_modules(root, candidate):
 
 
 def stage_lts_runtime(root, candidate):
-    """Integrate NX302J 6.18 Bluetooth, WLAN and ModemManager runtime assets."""
+    """Integrate NX302J 6.18 Bluetooth, WLAN, audio and ModemManager runtime assets."""
     root = Path(root).resolve()
     candidate = Path(candidate).resolve()
     marker = root / 'etc/e5/device-profile'
@@ -1225,11 +1225,15 @@ def stage_lts_runtime(root, candidate):
         blockers = '; '.join(mm_report.get('blockers') or [])
         raise ValueError('NX302J ModemManager integration failed: ' + blockers)
     sound = runpy.run_path(str(HERE / 'sound-lts.py'))
+    audio_options = {
+        'candidate_config': candidate / 'config',
+    }
+    if (candidate / 'SHA256SUMS').is_file():
+        audio_options['candidate'] = candidate
     audio_report = sound['stage_sound'](
         root,
         candidate / 'modules',
-        candidate_config=candidate / 'config',
-        candidate=candidate,
+        **audio_options,
     )
     modules_report = stage_runtime_modules(root, candidate)
     return {
