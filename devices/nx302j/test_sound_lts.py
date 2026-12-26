@@ -496,7 +496,9 @@ class SoundLts(unittest.TestCase):
             pga=CALIBRATION / 'audio_pga.xml',
             config=CALIBRATION / 'audio_config.xml',
             codec=CALIBRATION / 'codec.xml')
-        for relative in (ROUTES_PATH, MEDIA_MAX_PATH, VOLUME_PATH, UCM_PATH):
+        for relative in (
+                ROUTES_PATH, MEDIA_MAX_PATH, VOLUME_PATH, UCM_PATH,
+                Path('etc/e5/receiver-wiring')):
             self.assertEqual(
                 (self.root / relative).read_bytes(),
                 (reference / relative).read_bytes(),
@@ -511,10 +513,21 @@ class SoundLts(unittest.TestCase):
                 '7': 25, '9': 25, '11': 24, '12': 24,
             },
         })
-        self.assertEqual(routes['RECEIVER']['aw87xxx_profile_switch_0'], 'Receiver')
+        self.assertEqual(routes['RECEIVER_AOL']['aw87xxx_profile_switch_0'], 'Receiver')
+        self.assertEqual(routes['RECEIVER_AOL']['Earpiece Function'], 'off')
+        self.assertEqual(routes['RECEIVER_AOL']['EAR_HPL Mixer DACHPL Switch'], 'off')
+        self.assertEqual(routes['RECEIVER_AOL']['AOL EAR Sel'], 'AOL')
+        self.assertEqual(routes['RECEIVER_AOL']['Speaker Function'], '1')
         self.assertEqual(routes['SPEAKER']['aw87xxx_profile_switch_0'], 'Music')
+        self.assertEqual((self.root / 'etc/e5/receiver-wiring').read_text(
+            encoding='utf-8').strip(), 'aol')
         ucm = (self.root / UCM_PATH).read_text(encoding='utf-8')
         self.assertIn("name='VBC DAC0 DG Set' 34,34", ucm)
+        self.assertIn('SectionDevice."Headphones"', ucm)
+        self.assertIn('SectionDevice."Headset Mic"', ucm)
+        self.assertIn('JackControl "Headset Jack"', ucm)
+        self.assertIn("name='ADC_1 Gain ADC_1 Capture Volume' 5", ucm)
+        self.assertIn("name='ADC_2 Gain ADC_2 Capture Volume' 6", ucm)
         self.assertNotIn('39,39', ucm)
         volume = (self.root / VOLUME_PATH).read_text(encoding='utf-8')
         self.assertIn('HW_MAX=$(cat /lib/firmware/nx302j-media-max)', volume)

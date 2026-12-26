@@ -25,18 +25,63 @@ ROUTE_XML = '''<audio>
     <handset><on>
       <ctl name="Speaker Function" val="1"/>
       <ctl name="AOL EAR Sel" val="AOL"/>
-      <ctl name="NX_HANDSET_PATH" val="own-handset"/>
-    </on></handset>
+      <ctl name="AO Mixer AOL Switch" val="1"/>
+      <ctl name="AO Mixer AOR Switch" val="1"/>
+      <ctl name="DA AOR Switch" val="1"/>
+    </on><off>
+      <ctl name="Speaker Function" val="0"/>
+      <ctl name="AOL EAR Sel" val="EAR"/>
+    </off></handset>
     <speaker><on>
       <ctl name="Speaker Function" val="1"/>
       <ctl name="AOL EAR Sel" val="AOL"/>
-      <ctl name="NX_SPEAKER_PATH" val="own-speaker"/>
-    </on></speaker>
+      <ctl name="AO Mixer AOL Switch" val="1"/>
+      <ctl name="AO Mixer AOR Switch" val="1"/>
+      <ctl name="DA AOR Switch" val="1"/>
+    </on><off>
+      <ctl name="Speaker Function" val="0"/>
+      <ctl name="AOL EAR Sel" val="EAR"/>
+    </off></speaker>
     <main_mic><on>
       <ctl name="Mic Function" val="1"/>
       <ctl name="ADD0 DATA SEL" val="ADD0_DATA_MIC13"/>
       <ctl name="NX_MIC_PATH" val="own-mic"/>
-    </on></main_mic>
+    </on><off>
+      <ctl name="Mic Function" val="0"/>
+      <ctl name="ADD0 DATA SEL" val="ADD0_DATA_MIC13"/>
+    </off></main_mic>
+    <headphone3p><on>
+      <ctl name="HP mix mode" val="0"/>
+      <ctl name="HPL Mixer DACLHPL Switch" val="1"/>
+      <ctl name="HPR Mixer DACRHPR Switch" val="1"/>
+      <ctl name="HPL EAR Sel" val="HPL"/>
+      <ctl name="HP Virt Switch" val="1"/>
+      <ctl name="HeadPhone Function" val="1"/>
+      <ctl name="HP_CROSSTALK_EN" val="1"/>
+      <ctl name="HP_CROSSTALK_GAIN" val="16400" count="2"/>
+    </on><off>
+      <ctl name="HeadPhone Function" val="0"/>
+      <ctl name="HP Virt Switch" val="0"/>
+      <ctl name="HPL Mixer DACLHPL Switch" val="0"/>
+      <ctl name="HPR Mixer DACRHPR Switch" val="0"/>
+      <ctl name="HPL EAR Sel" val="EAR"/>
+      <ctl name="HP_CROSSTALK_EN" val="0"/>
+    </off></headphone3p>
+    <headset-mic><on>
+      <ctl name="ADD0 DATA SEL" val="ADD0_DATA_MIC12"/>
+      <ctl name="ADC_1 Mixer HPMICPGA_1 Switch" val="1"/>
+      <ctl name="ADC_2 Mixer HPMICPGA_2 Switch" val="1"/>
+      <ctl name="HP Mic Function" val="1"/>
+      <ctl name="AUD ADC0L Switch" val="1"/>
+      <ctl name="AUD ADC0R Switch" val="1"/>
+    </on><off>
+      <ctl name="AUD ADC0L Switch" val="0"/>
+      <ctl name="AUD ADC0R Switch" val="0"/>
+      <ctl name="HP Mic Function" val="0"/>
+      <ctl name="ADC_1 Mixer HPMICPGA_1 Switch" val="0"/>
+      <ctl name="ADC_2 Mixer HPMICPGA_2 Switch" val="0"/>
+      <ctl name="ADD0 DATA SEL" val="ADD0_DATA_MIC13"/>
+    </off></headset-mic>
   </devices>
   <usecase_device>
     <voice_playback device="0x1"><on>
@@ -79,7 +124,10 @@ CODEC_XML = '''<codec><Music><Handsfree><Playback>
   <dacs_playback_volume><volume6 val="0x2"/></dacs_playback_volume>
   <dacl_playback_volume><volume6 val="0x1"/></dacl_playback_volume>
   <ear_playback_volume><volume6 val="0xf"/></ear_playback_volume>
-</Playback></Handsfree></Music></codec>
+</Playback></Handsfree><Headset><Record>
+  <adc1_capture_volume val="0x5"/>
+  <adc2_capture_volume val="0x6"/>
+</Record></Headset></Music></codec>
 '''
 
 INPUT_PATHS = {
@@ -165,21 +213,28 @@ class AudioStage(unittest.TestCase):
 
         self.assertEqual(routes['GAINS'], before_manifest['GAINS'])
         self.assertEqual(routes['BLUETOOTH'], before_manifest['BLUETOOTH'])
+        self.assertEqual(routes['RECEIVER'], before_manifest['RECEIVER'])
         self.assertEqual(routes['ROUTES']['S_VOICE_P_CODEC SWITCH'], 'on')
         self.assertEqual(routes['ROUTES']['NX_MIC_PATH'], 'own-mic')
-        for group in ('RECEIVER', 'RECEIVER_AOL'):
-            self.assertEqual(routes[group]['NX_HANDSET_PATH'], 'own-handset')
-            self.assertEqual(routes[group]['NX_VOICE_SCENE'], 'own-receiver')
-            self.assertEqual(routes[group]['aw87xxx_profile_switch_0'], 'Receiver')
-        self.assertEqual(routes['SPEAKER']['NX_SPEAKER_PATH'], 'own-speaker')
+        self.assertEqual(routes['RECEIVER_AOL']['NX_VOICE_SCENE'], 'own-receiver')
+        self.assertEqual(routes['RECEIVER_AOL']['aw87xxx_profile_switch_0'], 'Receiver')
+        self.assertEqual(routes['RECEIVER_AOL']['Earpiece Function'], 'off')
+        self.assertEqual(routes['RECEIVER_AOL']['EAR_HPL Mixer DACHPL Switch'], 'off')
+        self.assertEqual(routes['RECEIVER_AOL']['HPL EAR Sel'], 'HPL')
+        self.assertEqual(routes['RECEIVER_AOL']['AOL EAR Sel'], 'AOL')
+        self.assertEqual(routes['RECEIVER_AOL']['Speaker Function'], '1')
+        self.assertEqual(routes['SPEAKER']['AO Mixer AOL Switch'], '1')
         self.assertEqual(routes['SPEAKER']['NX_VOICE_SCENE'], 'own-speaker')
         self.assertEqual(routes['SPEAKER']['aw87xxx_profile_switch_0'], 'Music')
+        self.assertEqual(routes['SPEAKER']['Earpiece Function'], 'off')
+        self.assertEqual(routes['SPEAKER']['Speaker Function'], '1')
         self.assertEqual(routes['CODEC_IIS']['VBC_IIS_TX0_WD_SEL'], 'WD_24BIT')
         self.assertEqual(routes['CODEC_IIS']['VBC_IIS_MST_WIDTH_SET'], 'MST_WD_16BIT')
         self.assertEqual(routes['CODEC_IIS']['NX_IIS_WIDTH'], '32,32')
         self.assertEqual(routes['CODEC_IIS']['NX_CODEC_CAPTURE'], 'iis2')
         self.assertEqual(routes['VOICE_VOLUME'], EXPECTED_VOICE_VOLUME)
         self.assertEqual((self.root / MEDIA_MAX_PATH).read_bytes(), b'83\n')
+        self.assertEqual((self.root / STAGE['RECEIVER_WIRING_FILE']).read_bytes(), b'aol\n')
 
         volume_text = volume.read_text(encoding='utf-8')
         self.assertIn('HW_MAX=$(cat /lib/firmware/nx302j-media-max) || exit 1\n', volume_text)
@@ -201,6 +256,15 @@ class AudioStage(unittest.TestCase):
         self.assertIn("name='DAC Gain DAC Playback Volume' 2", ucm)
         self.assertNotIn('39,39', ucm)
         self.assertIn('SectionDevice."Speaker"', ucm)
+        self.assertIn('SectionDevice."Earpiece"', ucm)
+        self.assertIn('SectionDevice."Headphones"', ucm)
+        self.assertIn('SectionDevice."Mic"', ucm)
+        self.assertIn('SectionDevice."Headset Mic"', ucm)
+        self.assertIn('JackControl "Headset Jack"', ucm)
+        self.assertIn("cset \"name='AOL EAR Sel' AOL\"", ucm)
+        self.assertIn("cset \"name='HeadPhone Function' on\"", ucm)
+        self.assertIn("cset \"name='ADC_1 Gain ADC_1 Capture Volume' 5\"", ucm)
+        self.assertIn("cset \"name='ADC_2 Gain ADC_2 Capture Volume' 6\"", ucm)
 
         STAGE['stage_audio'](self.root)
         self.assertEqual(self.snapshot(), first)
@@ -273,11 +337,17 @@ class AudioStage(unittest.TestCase):
                     lambda: self.put(INPUT_PATHS['route'], '<audio/>\n'))
 
         def empty_mic():
-            start = ROUTE_XML.index('<main_mic>')
-            end = ROUTE_XML.index('</main_mic>', start) + len('</main_mic>')
-            text = ROUTE_XML[:start] + '<main_mic><on></on></main_mic>' + ROUTE_XML[end:]
+            start = ROUTE_XML.index('<main_mic><on>') + len('<main_mic>')
+            end = ROUTE_XML.index('</on>', start) + len('</on>')
+            text = ROUTE_XML[:start] + '<on></on>' + ROUTE_XML[end:]
             self.put(INPUT_PATHS['route'], text)
         self.reject('Empty NX302J audio route: devices/main_mic/on', empty_mic)
+
+        def mismatched_transducer():
+            self.put(INPUT_PATHS['route'], ROUTE_XML.replace(
+                '<speaker><on>\n      <ctl name="Speaker Function" val="1"/>',
+                '<speaker><on>\n      <ctl name="Speaker Function" val="0"/>', 1))
+        self.reject('no longer share the verified AOL transducer', mismatched_transducer)
 
         self.reject('Invalid NX302J route control syntax',
                     lambda: self.put(INPUT_PATHS['route'], ROUTE_XML.replace('own-mic', "bad'value")))
@@ -320,6 +390,10 @@ class AudioStage(unittest.TestCase):
                     lambda: self.put(INPUT_PATHS['codec'],
                                      CODEC_XML.replace('<volume6 val="0x2"/>',
                                                        '<volume6 val="4"/>')))
+        self.reject('Invalid NX302J codec gains',
+                    lambda: self.put(INPUT_PATHS['codec'],
+                                     CODEC_XML.replace('adc1_capture_volume val="0x5"',
+                                                       'adc1_capture_volume val="0x8"')))
 
     def test_uni_handsfree_curve_uses_conservative_scalar(self):
         import xml.etree.ElementTree as ET

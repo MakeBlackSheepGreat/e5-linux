@@ -1439,19 +1439,41 @@ def _validate_generated_audio(shadow, blobs):
         ).get('val'),
         'NX302J codec DAC gain',
     )
-    if not (1 <= maximum <= 127 and 0 <= ao <= 7 and 0 <= dac <= 3):
+    headset_adc1 = _integer(
+        _xml_control(
+            codec, 'Music/Headset/Record/adc1_capture_volume',
+            'NX302J headset ADC1 gain',
+        ).get('val'),
+        'NX302J headset ADC1 gain',
+    )
+    headset_adc2 = _integer(
+        _xml_control(
+            codec, 'Music/Headset/Record/adc2_capture_volume',
+            'NX302J headset ADC2 gain',
+        ).get('val'),
+        'NX302J headset ADC2 gain',
+    )
+    if (not (1 <= maximum <= 127 and 0 <= ao <= 7 and 0 <= dac <= 3) or
+            not 0 <= headset_adc1 <= 7 or not 0 <= headset_adc2 <= 7):
         raise ValueError('Generated NX302J codec/media gain is out of range')
 
     media = (shadow / MEDIA_MAX_PATH).read_bytes()
     if media != (str(maximum) + '\n').encode('ascii'):
         raise ValueError('Staged NX302J media maximum does not match factory PGA')
 
+    wiring = (shadow / Path('etc/e5/receiver-wiring')).read_text(encoding='utf-8').strip()
+    if wiring != 'aol':
+        raise ValueError('Staged NX302J receiver wiring mismatch')
+
     routes = json.loads((shadow / ROUTE_MANIFEST).read_text(encoding='utf-8'))
-    for group in ('RECEIVER', 'RECEIVER_AOL'):
-        control = routes.get(group, {})
-        if (control.get('aw87xxx_profile_switch_0') != 'Receiver' or
-                control.get('Earpiece Function') != 'on'):
-            raise ValueError('Staged NX302J receiver route/PA profile mismatch')
+    receiver = routes.get('RECEIVER_AOL', {})
+    if (receiver.get('aw87xxx_profile_switch_0') != 'Receiver' or
+            receiver.get('Earpiece Function') != 'off' or
+            receiver.get('EAR_HPL Mixer DACHPL Switch') != 'off' or
+            receiver.get('HPL EAR Sel') != 'HPL' or
+            receiver.get('AOL EAR Sel') != 'AOL' or
+            receiver.get('Speaker Function') != '1'):
+        raise ValueError('Staged NX302J receiver route/PA profile mismatch')
     speaker = routes.get('SPEAKER', {})
     if (speaker.get('aw87xxx_profile_switch_0') != 'Music' or
             speaker.get('Earpiece Function') != 'off' or
@@ -1479,6 +1501,13 @@ def _validate_generated_audio(shadow, blobs):
         "name='DAC Gain DAC Playback Volume' " + str(dac),
         'SectionDevice."Speaker"',
         'SectionDevice."Earpiece"',
+        'SectionDevice."Headphones"',
+        'SectionDevice."Headset Mic"',
+        'JackControl "Headset Jack"',
+        "name='AOL EAR Sel' AOL",
+        "name='HeadPhone Function' on",
+        "name='ADC_1 Gain ADC_1 Capture Volume' " + str(headset_adc1),
+        "name='ADC_2 Gain ADC_2 Capture Volume' " + str(headset_adc2),
     )
     for item in required_ucm:
         if item not in ucm:
@@ -1488,12 +1517,19 @@ def _validate_generated_audio(shadow, blobs):
     return {
         'voice_volume': {'steps': steps, 'dac_gain': gains},
         'media_max': maximum,
-        'codec_gains': {'ao': ao, 'dac': dac},
-        'pa_profiles': {
-            'RECEIVER': 'Receiver', 'RECEIVER_AOL': 'Receiver', 'SPEAKER': 'Music',
+        'codec_gains': {
+            'ao': ao, 'dac': dac,
+            'headset_adc1': headset_adc1, 'headset_adc2': headset_adc2,
         },
+        'pa_profiles': {
+            'RECEIVER_AOL': 'Receiver', 'SPEAKER': 'Music',
+        },
+        'receiver_wiring': 'aol',
         'volume_script': 'HW_MAX from nx302j-media-max',
-        'ucm': ['VBC DAC0 DG Set', 'AO Gain', 'DAC Gain', 'Speaker', 'Earpiece'],
+        'ucm': [
+            'VBC DAC0 DG Set', 'AO Gain', 'DAC Gain',
+            'Speaker', 'Earpiece', 'Headphones', 'Mic', 'Headset Mic',
+        ],
     }
 
 
