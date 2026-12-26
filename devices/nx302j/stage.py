@@ -73,6 +73,7 @@ DEVICE_OVERLAY_ABSOLUTE_SYMLINKS = {
 }
 RUNTIME_MODULE_ORDER = HERE / 'module-order.txt'
 RUNTIME_MODULE_FILE = 'etc/modules.d/10-nx302j-runtime'
+OUTPUT_POWER_MARKER = b'NX302J_PWM0_OUTPUT_GATE_V1'
 RUNTIME_MODULE_EXCLUDED = frozenset({
     'wcn_bsp.ko',
     'sprdbt_tty.ko',
@@ -1063,6 +1064,55 @@ def stage_touch(root):
             '../init.d/nx-touch-recover',
             replace=False,
         )
+
+
+def stage_pwm_gate(root):
+    """Keep the shared screen policy intact and gate NX302J's inherited PWM0."""
+    root = Path(root)
+    target = root / 'usr/libexec/e5-infoscreen/output-power'
+    upstream = target.with_name('output-power.upstream')
+    wrapper = HERE / 'overlay/usr/libexec/e5-infoscreen/output-power'
+
+    if target.is_symlink() or upstream.is_symlink():
+        raise ValueError('PWM output policy must not be a symlink')
+    if not target.is_file() or not wrapper.is_file():
+        raise ValueError('Missing shared or NX302J screen output policy')
+    if upstream.exists():
+        if OUTPUT_POWER_MARKER not in target.read_bytes():
+            raise ValueError('Unexpected existing PWM output policy')
+    else:
+        if OUTPUT_POWER_MARKER in target.read_bytes():
+            raise ValueError('NX302J PWM wrapper has no preserved upstream policy')
+        upstream.write_bytes(target.read_bytes())
+        upstream.chmod(0o755)
+    target.write_bytes(wrapper.read_bytes().replace(b'\r\n', b'\n'))
+    target.chmod(0o755)
+
+    for source, destination in (
+        ('overlay/usr/libexec/nx302j/pwm-gate',
+         'usr/libexec/nx302j/pwm-gate'),
+        ('overlay/etc/init.d/nx-pwm-gate',
+         'etc/init.d/nx-pwm-gate'),
+    ):
+        path = root / destination
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((HERE / source).read_bytes().replace(b'\r\n', b'\n'))
+        path.chmod(0o755)
+    link = root / 'etc/rc.d/S93nx-pwm-gate'
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink():
+        if link.readlink().as_posix() != '../init.d/nx-pwm-gate':
+            raise ValueError('Unexpected nx-pwm-gate autostart link')
+    elif link.exists():
+        raise ValueError('nx-pwm-gate autostart path is occupied')
+    else:
+        link.symlink_to('../init.d/nx-pwm-gate')
+    return {
+        'wrapper': 'usr/libexec/e5-infoscreen/output-power',
+        'upstream': 'usr/libexec/e5-infoscreen/output-power.upstream',
+        'service': 'etc/init.d/nx-pwm-gate',
+        'module': '/lib/modules/<release>/nx302j_bl.ko',
+    }
 
 
 def _validate_device_overlay(source):
@@ -3121,6 +3171,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         screen_controls = stage_screen_controls(planned_root)
         screen_recovery = stage_screen_recovery(planned_root)
         stage_touch(planned_root)
+        pwm_gate = stage_pwm_gate(planned_root)
         _write_planned_file(
             planned_root,
             'etc/e5/storage-kind',
@@ -3164,6 +3215,7 @@ def stage(root, *, profile='nx302j', audio=False, bluetooth=None, panfrost=False
         'boot_ready': boot_ready,
         'screen_controls': screen_controls,
         'screen_recovery': screen_recovery,
+        'pwm_gate': pwm_gate,
         'nv_compat': nv_compat,
         'charge_rpc': charge_rpc,
         'charge_boot_gate': charge_boot_gate,

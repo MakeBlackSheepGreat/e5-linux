@@ -1,0 +1,27 @@
+#!/bin/sh
+# NX302J_PWM0_OUTPUT_GATE_V1
+# NX302J c13 has no PWM framework. Gate the inherited PWM0 waveform around
+# the unmodified shared output policy. LCD off happens before DRM sleep; LCD
+# on happens only after the shared helper has restored scanout.
+set -u
+
+upstream=/usr/libexec/e5-infoscreen/output-power.upstream
+gate=/usr/libexec/nx302j/pwm-gate
+
+case "${1:-}" in
+	off)
+		[ -x "$gate" ] && "$gate" off >/dev/null 2>&1 || :
+		exec "$upstream" "$@"
+		;;
+	on)
+		"$upstream" "$@"
+		rc=$?
+		if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then
+			[ -x "$gate" ] && "$gate" on >/dev/null 2>&1 || :
+		fi
+		exit "$rc"
+		;;
+	*)
+		exec "$upstream" "$@"
+		;;
+esac

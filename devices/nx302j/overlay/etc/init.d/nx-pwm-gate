@@ -1,0 +1,40 @@
+#!/bin/sh /etc/rc.common
+# NX302J c13 has no PWM framework. The board module gates the bootloader's
+# PWM0 waveform without taking ownership of the panel backlight.
+START=93
+STOP=09
+USE_PROCD=1
+
+start_service()
+{
+	module=/lib/modules/"$(uname -r)"/nx302j_bl.ko
+	[ -f "$module" ] || return 0
+	[ "$(cat /etc/e5/device-profile 2>/dev/null)" = nx302j ] || return 0
+	# Do not compete with the upstream PWM driver if a future kernel enables it.
+	if [ -r /proc/config.gz ] &&
+	   zcat /proc/config.gz 2>/dev/null | grep -qE '^CONFIG_PWM=(y|m)'; then
+		return 0
+	fi
+	if [ -e /sys/bus/platform/drivers/pwm-sprd/64030000.pwm ]; then
+		return 0
+	fi
+	vermagic=$(strings "$module" 2>/dev/null |
+		sed -n 's/^vermagic=//p' | head -n 1)
+	vermagic=${vermagic%% *}
+	if [ "$vermagic" != "$(uname -r)" ]; then
+		logger -t nx-pwm-gate 'module vermagic does not match the running kernel'
+		return 0
+	fi
+	if ! grep -q '^nx302j_bl ' /proc/modules 2>/dev/null; then
+		insmod "$module" || {
+			logger -t nx-pwm-gate 'PWM0 module unavailable'
+			return 0
+		}
+	fi
+	if [ "$(basename "$(readlink -f /sys/bus/platform/devices/64030000.pwm/driver 2>/dev/null)")" != nx302j-bl ]; then
+		logger -t nx-pwm-gate 'PWM0 device did not bind to the NX302J gate'
+		return 0
+	fi
+	/usr/libexec/nx302j/pwm-gate init 2>/dev/null || \
+		logger -t nx-pwm-gate 'PWM0 initial state could not be applied'
+}

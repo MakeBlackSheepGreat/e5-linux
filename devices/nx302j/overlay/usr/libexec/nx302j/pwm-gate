@@ -1,0 +1,46 @@
+#!/bin/sh
+# Keep the inherited PWM0 waveform in sync with the NX302J information screen.
+# The module refuses writes unless the boot PWM0 state is the verified one.
+set -u
+
+gate=/sys/bus/platform/devices/64030000.pwm/pwm0_gate
+brightness=/sys/class/backlight/sprd_backlight/brightness
+enabled=/sys/class/drm/card0-DSI-1/enabled
+
+[ -r "$gate" ] || exit 0
+
+current()
+{
+	cat "$gate" 2>/dev/null || echo 0
+}
+
+set_gate()
+{
+	want=$1
+	[ "$(current)" = "$want" ] && exit 0
+	[ -w "$gate" ] || exit 1
+	printf '%s\n' "$want" > "$gate" || exit 1
+}
+
+case "${1:-}" in
+	off)
+		set_gate 0
+		;;
+	on)
+		# Do not expose the inherited waveform before DRM owns the panel.
+		[ "$(cat "$enabled" 2>/dev/null)" = enabled ] || exit 0
+		set_gate 1
+		;;
+	init)
+		# At boot, leave a lit panel lit and keep a sleeping panel dark.
+		if [ "$(cat "$enabled" 2>/dev/null)" = enabled ] &&
+		   [ "$(cat "$brightness" 2>/dev/null)" -gt 0 ] 2>/dev/null; then
+			set_gate 1
+		else
+			set_gate 0
+		fi
+		;;
+	*)
+		exit 2
+		;;
+esac

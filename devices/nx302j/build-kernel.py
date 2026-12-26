@@ -30,6 +30,7 @@ COMMON_DISPLAY_VALIDATORS = (
 EXCLUDED_MODULES = frozenset({
     'snd-soc-sprd-platform.ko',
 })
+BOARD_MODULE = 'nx302j_bl.ko'
 
 
 def delivery_module_names(module_order, excluded=EXCLUDED_MODULES):
@@ -103,9 +104,31 @@ def main(*, profile='nx302j', here=HERE):
     subprocess.run(command + ['olddefconfig'], env=env, check=True)
     nx['validate']((build / '.config').read_text())
     subprocess.run(command + ['-j' + str(args.jobs), 'Image', 'modules'], env=env, check=True)
+    module_source = build / 'nx302j-bl-source'
+    if module_source.exists():
+        shutil.rmtree(module_source)
+    module_source.mkdir()
+    for name in ('Makefile', 'nx302j_bl.c'):
+        shutil.copy2(here / 'pwm' / name, module_source / name)
+    subprocess.run(
+        command + [f'M={module_source}', '-j' + str(args.jobs), 'modules'],
+        env=env,
+        check=True,
+    )
+    board_module = module_source / BOARD_MODULE
+    if not board_module.is_file():
+        raise ValueError('NX302J board module was not built')
     release = (build / 'include/config/kernel.release').read_text().strip()
     if '-nx302j-' not in release:
         raise ValueError('Wrong profile release: ' + release)
+    module_vermagic = re.search(
+        rb'vermagic=([^\s\x00]+)', board_module.read_bytes()
+    )
+    if (
+        not module_vermagic
+        or module_vermagic[1] != release.encode('ascii')
+    ):
+        raise ValueError('NX302J board module vermagic differs from kernel')
     for source, target in (('arch/arm64/boot/Image', 'Image'), ('.config', 'config'),
             ('System.map', 'System.map'), ('modules.builtin', 'modules.builtin'),
             ('modules.builtin.modinfo', 'modules.builtin.modinfo'),
@@ -124,6 +147,15 @@ def main(*, profile='nx302j', here=HERE):
         target = modules / source.name
         shutil.copy2(source, target)
         subprocess.run(['aarch64-linux-gnu-strip', '--strip-debug', str(target)], check=True)
+    if BOARD_MODULE in names:
+        raise ValueError('Kernel build already owns the NX302J board module')
+    names.add(BOARD_MODULE)
+    shutil.copy2(board_module, modules / BOARD_MODULE)
+    subprocess.run(
+        ['aarch64-linux-gnu-strip', '--strip-debug',
+         str(modules / BOARD_MODULE)],
+        check=True,
+    )
     for stale in modules.glob('*.ko'):
         if stale.name not in names:
             stale.unlink()
