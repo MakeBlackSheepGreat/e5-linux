@@ -123,11 +123,36 @@ LEGACY_CPU_VOLTAGE_FILES = (
 LEGACY_CPU_VOLTAGE_LINKS = re.compile(
     r'[SK][0-9]+(nx-voltage|unisoc-cpu)', re.ASCII
 )
-CPU_VOLTAGE_GUARD_MARKER = b'NX302J CPU voltage offsets are disabled'
+CPU_VOLTAGE_GUARD_MARKER = b'# NX302J_CPU_VOLTAGE_GUARD_V2'
 CPU_VOLTAGE_GUARD_ANCHOR = (
     b"        compatibles = read(self.root/'sys/firmware/devicetree/base/compatible').split('\\0')\n"
 )
 CPU_VOLTAGE_GUARD_CODE = (
+    b"        if read(self.root / 'etc/e5/device-profile') == 'nx302j':\n"
+    b"            # NX302J_CPU_VOLTAGE_GUARD_V2\n"
+    b"            from hashlib import sha256 as nx_sha256\n"
+    b"            verified = '10e247da35258d8378ce3690ebcc9517e5d185965e93fb170a67b9275e125166'\n"
+    b"            slots = {}\n"
+    b"            for entry in (self.root / 'sys/class/block').glob('*/uevent'):\n"
+    b"                fields = dict(line.split('=', 1) for line in read(entry).splitlines() if '=' in line)\n"
+    b"                name = fields.get('PARTNAME')\n"
+    b"                if name not in ('sml_a', 'sml_b'):\n"
+    b"                    continue\n"
+    b"                try:\n"
+    b"                    with (self.root / 'dev' / entry.parent.name).open('rb') as stream:\n"
+    b"                        data = stream.read(1024 * 1024)\n"
+    b"                except OSError:\n"
+    b"                    slots[name] = None\n"
+    b"                    continue\n"
+    b"                slots[name] = nx_sha256(data).hexdigest()\n"
+    b"            if slots != {'sml_a': verified, 'sml_b': verified}:\n"
+    b"                self.voltage_unavailable_reason = (\n"
+    b"                    'NX302J CPU voltage offsets require verified dual-slot SML '\n"
+    b"                    '10e247; current slots do not match'\n"
+    b"                )\n"
+    b"                return False\n"
+)
+CPU_VOLTAGE_GUARD_LEGACY = (
     b"        if read(self.root / 'etc/e5/device-profile') == 'nx302j':\n"
     b"            self.voltage_unavailable_reason = (\n"
     b"                'NX302J CPU voltage offsets are disabled: nonzero offsets '\n"
@@ -1078,7 +1103,9 @@ def stage_pwm_gate(root):
     if not target.is_file() or not wrapper.is_file():
         raise ValueError('Missing shared or NX302J screen output policy')
     if upstream.exists():
-        if OUTPUT_POWER_MARKER not in target.read_bytes():
+        current = target.read_bytes()
+        if (OUTPUT_POWER_MARKER not in current
+                and current != upstream.read_bytes()):
             raise ValueError('Unexpected existing PWM output policy')
     else:
         if OUTPUT_POWER_MARKER in target.read_bytes():
@@ -2184,7 +2211,7 @@ def cleanup_legacy_cpu_voltage(root):
 
 
 def stage_cpu_voltage_guard(root):
-    """Keep upstream CPU control but fail closed for NX302J voltage offsets."""
+    """Allow NX302J voltage offsets only with the verified dual-slot SML."""
     root = Path(root).resolve()
     relative = 'usr/libexec/unisoc-modem/cpu-control'
     path = _safe_target(root, relative, output=False)
@@ -2195,11 +2222,20 @@ def stage_cpu_voltage_guard(root):
         return ()
     if data.count(CPU_VOLTAGE_GUARD_ANCHOR) != 1:
         raise ValueError('Unexpected upstream CPU voltage capability anchor')
-    patched = data.replace(
-        CPU_VOLTAGE_GUARD_ANCHOR,
-        CPU_VOLTAGE_GUARD_CODE + CPU_VOLTAGE_GUARD_ANCHOR,
-        1,
-    )
+    if CPU_VOLTAGE_GUARD_LEGACY in data:
+        patched = data.replace(
+            CPU_VOLTAGE_GUARD_LEGACY,
+            CPU_VOLTAGE_GUARD_CODE,
+            1,
+        )
+    else:
+        if b'NX302J CPU voltage offsets are disabled' in data:
+            raise ValueError('Partial legacy NX302J CPU voltage guard')
+        patched = data.replace(
+            CPU_VOLTAGE_GUARD_ANCHOR,
+            CPU_VOLTAGE_GUARD_CODE + CPU_VOLTAGE_GUARD_ANCHOR,
+            1,
+        )
     compile(patched, relative, 'exec')
     if not _write_planned_file(root, relative, patched, 0o755):
         return ()

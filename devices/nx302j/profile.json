@@ -30,7 +30,7 @@
     "storage_ufs_4096": true,
     "kernel_boots": true,
     "usb_gadget_ncm": true,
-    "wifi_scan_rx": false,
+    "wifi_scan_rx": true,
     "wifi_tx_ap_multicast": false,
     "wifi_completion_pop_reclaim": false,
     "wifi_ap_beacon": true,

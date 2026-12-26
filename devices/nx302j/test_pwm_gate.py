@@ -43,6 +43,13 @@ class PwmGateStage(unittest.TestCase):
             self.assertEqual(target.read_bytes(), first)
             self.assertEqual(upstream.read_bytes(), common)
 
+            # A subsequent shared-screen staging pass may restore the common
+            # output policy before this board wrapper runs again.
+            target.write_bytes(common)
+            stage['stage_pwm_gate'](root)
+            self.assertEqual(target.read_bytes(), first)
+            self.assertEqual(upstream.read_bytes(), common)
+
     def test_rejects_foreign_output_policy(self):
         stage = runpy.run_path(str(HERE / 'stage.py'))
         with tempfile.TemporaryDirectory(prefix='nx302j-pwm-foreign-') as temporary:
