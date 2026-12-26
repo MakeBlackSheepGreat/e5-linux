@@ -138,7 +138,7 @@ class UpstreamRecognition(unittest.TestCase):
         self.assertIn(digest, stage.UPSTREAM_HOTSPOT_SHA256)
 
     def test_current_common_api_and_dash_restore_to_upstream_blob_bytes(self):
-        api = git_blob('devices/common/infoscreen/base/api.uc')
+        api = COMMON_API_UPSTREAM.read_bytes().replace(b'\r\n', b'\n')
         dash = git_blob('openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc')
         self.assertEqual(
             stage.patch_common_api(COMMON_API_UPSTREAM.read_bytes()),

@@ -81,6 +81,10 @@ UPSTREAM_COMMON_API_SHA256 = {
         'devices/common/infoscreen/stage.py staged api.uc',
     '0d36ddac395ee39098ccf3701c4596c695792f9202bccfe815a2286462358b1a':
         'devices/common/infoscreen/stage.py staged api.uc with brightness sync',
+    'cf046b93c45f3b4bcfb468cf30f5294dbadd836d20f293b16f507887f30a3b34':
+        'devices/common/infoscreen/base/api.uc with external Bluetooth scan timeout',
+    '0bea2c136454df6d05ac9d47955cf25a35a1e9a8da5701befc53f5673c6dc068':
+        'devices/common/infoscreen/stage.py staged api.uc with external Bluetooth scan timeout',
     'a821e399dd7132437a3a986942a8b70873c5c5f84f74d274f9e9bf419bd6d77f':
         'NX302J staged api.uc with screen power paths',
     'be2ba6b03c6478d030e63528c8e772c610a894c47e27a642892c44d38d2ca805':
@@ -89,6 +93,8 @@ UPSTREAM_COMMON_API_SHA256 = {
         'NX302J staged api.uc with board paths, live LAN and brightness sync',
     'b4f2499eb0c74d067c1297c90e3277f416475626cef6d46ef6e3047fe4e3baad':
         'NX302J staged api.uc with async modem cache',
+    '4202caae691d3e899bce75e3d7102fd046032f1db01f083e190c7d8557e00c34':
+        'NX302J staged api.uc with async modem cache and external Bluetooth scan timeout',
     '69d0ec1139f194ad811c76b4cee55d8596a9d52411c11420dad05c11a68381a3':
         'tools/nx-display/build_native_ui.py staged NX api.uc',
 }
@@ -104,7 +110,7 @@ LEGACY_PATCHED_COMMON_API_SHA256 = (
     'c6fc2e2d126c5b3e264cf4fc86be3802bc75d17d694fcb758ce18ab911ae677f'
 )
 LEGACY_PATCHED_STAGED_COMMON_API_SHA256 = (
-    '7902e95e2b4622fe9f5afcf705b28d6b8010e7c0b25adaa2cf5c0c61cc52f82e'
+    'ba8e897c94898d532dfadf5926685bf777c47f3a9aab2c0cd4bbf89a47d60550'
 )
 LEGACY_PATCHED_E5_DASH_SHA256 = (
     '12053e889936343806741d714d5165eeb6f89f9baf9fbd74d9e44b32752ae037'
