@@ -1224,11 +1224,19 @@ def stage_lts_runtime(root, candidate):
     if mm_report.get('status') != 'applied':
         blockers = '; '.join(mm_report.get('blockers') or [])
         raise ValueError('NX302J ModemManager integration failed: ' + blockers)
+    sound = runpy.run_path(str(HERE / 'sound-lts.py'))
+    audio_report = sound['stage_sound'](
+        root,
+        candidate / 'modules',
+        candidate_config=candidate / 'config',
+        candidate=candidate,
+    )
     modules_report = stage_runtime_modules(root, candidate)
     return {
         'bluetooth': bt_report,
         'wlan': wlan_report,
         'mm': mm_report,
+        'audio': audio_report,
         'runtime_modules': modules_report,
     }
 
@@ -2434,35 +2442,6 @@ def _stage_native_modem_defaults(root, changed):
                 changed.append(
                     'www/luci-static/resources/protocol/modemmanager.js'
                 )
-
-    notify = root / 'etc/config/e5-notify'
-    if not notify.exists():
-        source = TOP / 'openwrt/overlay/etc/config/e5-notify'
-        data = re.sub(
-            rb"(?m)^(\s*option\s+sound\s+)'1'",
-            rb"\1'0'",
-            source.read_bytes().replace(b'\r\n', b'\n'),
-            count=1,
-        )
-        if _write_planned_file(
-            root, 'etc/config/e5-notify', data, 0o644
-        ):
-            changed.append('etc/config/e5-notify')
-    elif notify.is_file() and not notify.is_symlink():
-        text = notify.read_text(encoding='utf-8')
-        updated = re.sub(
-            r"(?m)^(\s*option\s+sound\s+)'1'",
-            r"\1'0'",
-            text,
-            count=1,
-        )
-        if updated != text and _write_planned_file(
-            root,
-            'etc/config/e5-notify',
-            updated.encode('utf-8'),
-            _mode_for(notify, 0o644),
-        ):
-            changed.append('etc/config/e5-notify')
 
     adapter = HERE / 'overlay/usr/libexec/unisoc-battery/adapter.uc'
     if _write_planned_file(

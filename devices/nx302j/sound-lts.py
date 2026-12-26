@@ -1654,6 +1654,36 @@ def _ensure_symlink(path, target):
     return True
 
 
+def _remove_stock_pulseaudio_links(root):
+    """Remove package links that would open the card before the AGDSP starts."""
+    removed = []
+    rc_d = root / 'etc' / 'rc.d'
+    for name in ('S99pulseaudio', 'K65pulseaudio'):
+        path = rc_d / name
+        if not path.is_symlink():
+            continue
+        target = os.readlink(path).replace('\\', '/')
+        if target != '../init.d/pulseaudio':
+            raise ValueError(
+                'Unexpected stock PulseAudio service link: '
+                + name + ' -> ' + target
+            )
+        path.unlink()
+        removed.append('etc/rc.d/' + name)
+    for path in sorted(rc_d.glob('*e5-pulseaudio')) if rc_d.is_dir() else ():
+        if not path.is_symlink():
+            continue
+        target = os.readlink(path).replace('\\', '/')
+        if target != '../init.d/e5-pulseaudio':
+            raise ValueError(
+                'Unexpected on-demand PulseAudio service link: '
+                + path.name + ' -> ' + target
+            )
+        path.unlink()
+        removed.append('etc/rc.d/' + path.name)
+    return removed
+
+
 def _module_payloads(ordered, release):
     names = {record.filename: record for record in ordered}
     lookup = {}
@@ -2021,6 +2051,7 @@ def stage_sound(root, modules, *, release=None, candidate_config=None,
     for relative, data in planned.items():
         mode = 0o755 if relative in executable_paths else 0o644
         _write_if_changed(root / relative, data, mode=mode)
+    removed_service_links = _remove_stock_pulseaudio_links(root)
     for relative, target in SYMLINKS.items():
         _ensure_symlink(root / relative, target)
     _audio_stage()(root)
@@ -2037,6 +2068,7 @@ def stage_sound(root, modules, *, release=None, candidate_config=None,
         'packaged': True,
         'deployed': False,
         'hardware_verified': False,
+        'removed_service_links': removed_service_links,
         'remaining_hardware_gates': list(REMAINING_HARDWARE_GATES),
         'service_gate': service_report,
         'modprobe_gate': modprobe_report,

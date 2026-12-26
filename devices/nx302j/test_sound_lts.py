@@ -620,6 +620,26 @@ class SoundLts(unittest.TestCase):
         self.stage(self.root, calibration=CALIBRATION)
         self.assertEqual(snapshot(self.root), first)
 
+    def test_stock_pulseaudio_autostart_links_are_removed(self):
+        rc_d = self.root / 'etc/rc.d'
+        rc_d.mkdir(parents=True)
+        for name in ('S99pulseaudio', 'K65pulseaudio'):
+            path = rc_d / name
+            try:
+                path.symlink_to('../init.d/pulseaudio')
+            except OSError as exc:
+                self.skipTest('symlink creation unavailable: ' + str(exc))
+        result = self.stage(self.root, calibration=CALIBRATION)
+        self.assertEqual(
+            result['removed_service_links'],
+            ['etc/rc.d/K65pulseaudio', 'etc/rc.d/S99pulseaudio'],
+        )
+        self.assertFalse((rc_d / 'S99pulseaudio').is_symlink())
+        self.assertFalse((rc_d / 'K65pulseaudio').is_symlink())
+        audio_link = rc_d / 'S97e5-audio'
+        self.assertTrue(audio_link.is_symlink())
+        self.assertEqual(os.readlink(audio_link).replace('\\', '/'), '../init.d/e5-audio')
+
     def test_complete_root_keeps_other_module_indexes_and_audio_subdir(self):
         module_dir = self.root / 'lib/modules' / RELEASE
         (module_dir / 'audio').mkdir(parents=True)

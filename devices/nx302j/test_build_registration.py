@@ -111,6 +111,8 @@ class BuildRegistration(unittest.TestCase):
         self.assertIn("NX302J_GPU_LTS_LAUNCHER_V1", source)
         self.assertIn("system libgallium is required", source)
         self.assertIn("ucode-mod-socket", source)
+        self.assertIn("alsa-utils", source)
+        self.assertIn("pulseaudio-daemon-avahi", source)
         self.assertLess(
             source.index("upstream/stage-root-modules.py"),
             source.index("stage_lts_runtime"),
@@ -136,6 +138,8 @@ class BuildRegistration(unittest.TestCase):
         stage_source = (HERE / "stage.py").read_text(encoding="utf-8")
         self.assertIn("def stage_prepared_root(root):", stage_source)
         self.assertIn("return stage(root, panfrost=True)", stage_source)
+        self.assertIn("sound-lts.py", stage_source)
+        self.assertIn("stage_sound", stage_source)
         self.assertIn("post_prepare(root)", source)
         self.assertLess(
             source.index("installer/stage-ota.py"),

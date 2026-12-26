@@ -259,6 +259,8 @@ def main():
             'python3-openssl', 'ca-bundle', 'rpcd-mod-ucode', 'ucode-mod-fs',
             'ucode-mod-ubus', 'ucode-mod-uci', 'ucode-mod-uloop',
             'ucode-mod-rtnl', 'ucode-mod-nl80211', 'ucode-mod-socket',
+            'alsa-lib', 'alsa-ucm-conf', 'alsa-utils',
+            'pulseaudio-daemon-avahi', 'pulseaudio-tools',
         }
         missing = sorted(required - installed_packages(root))
         if missing:
@@ -297,7 +299,8 @@ def main():
             'apk_retry --root /target update >/dev/null && '
             'sh /upgrade-uhttpd.sh /target && '
             'apk_retry --root /target --no-scripts add dnsmasq-full ttyd luci-app-ttyd luci-i18n-ttyd-zh-cn luci-i18n-ttyd-tr iw-full '
-            'python3-openssl ca-bundle rpcd-mod-ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop ucode-mod-rtnl ucode-mod-nl80211 ucode-mod-socket && '
+            'python3-openssl ca-bundle rpcd-mod-ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci ucode-mod-uloop ucode-mod-rtnl ucode-mod-nl80211 ucode-mod-socket '
+            'alsa-lib alsa-ucm-conf alsa-utils pulseaudio-daemon-avahi pulseaudio-tools && '
             'sh /target/usr/libexec/e5-ttyd-bind /target && '
             'ln -sf ../init.d/ttyd /target/etc/rc.d/S99ttyd && '
             'ln -sf ../init.d/ttyd /target/etc/rc.d/K50ttyd && '
