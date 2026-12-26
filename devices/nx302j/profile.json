@@ -42,8 +42,8 @@
     "battery_charging": true
   },
   "trial": {
-    "candidate": "nx302j-r20261224.001937-gd47f57dd-s0d45397b",
-    "boot_head48_sha256": "035bae6cce69c07330f71b2d9936ddaaf40f91f141be1cda58f0e2bc5cc2ad37",
+    "candidate": "nx302j-r20261226.162122-gbbe726be-s90526b10",
+    "boot_head48_sha256": "2a6d9f63bf6e2e1a6e98404c8229304607c26c2310635b403120c7ddb790b216",
     "root": "sda77:/",
     "android_control_restored": true,
     "timed_reboot_verified": true,
@@ -60,6 +60,16 @@
     "touch_cold_boot_verified": false,
     "wifi_manual_load": true,
     "wifi_dhcp_client_verified": true,
+    "wifi_ap_sta_scan_verified": true,
+    "cpu_voltage_domains_verified": [
+      0,
+      1,
+      2
+    ],
+    "cpu_voltage_steps_verified_uv": [
+      -3125,
+      3125
+    ],
     "screen_runtime_settings_sync": true,
     "screen_auto_off_bias_gate_verified": true,
     "screen_power_cycles_verified": 20,
@@ -84,6 +94,7 @@
     "battery_charging": true
   },
   "notes": [
+    "2026-12-27 CPU 调压与 Wi-Fi 扫描收口：提交 bbe726b 在 NX302J staging 中把一刀切 CPU 调压禁用改为双槽 SML 完整性门禁，只有 sml_a 与 sml_b 前 1 MiB 均为 10e247da35258d8378ce3690ebcc9517e5d185965e93fb170a67b9275e125166 时才进入上游 SML ABI 检查。真机完成域 2 +3125 µV（boot b801cc7c-b497-4585-b3b8-cbf4028be84f）和 -3125 µV（boot 552acaa6-5c40-4137-9405-1eb8afa7970c）跨重启测试，策略 7 电压表分别增加和减少 3125 µV，策略 0、4 不变，运行超过 120 秒且无 DPU/TE/DPHY、IRQ 54、lockup 或 panic。新整机候选 nx302j-r20261226.162122-gbbe726be-s90526b10 实机通过 e5-cpu RPC 保存域 0 +3125 µV 并干净重启（boot 9b9413c3-1a33-41a7-b9e4-169ae0b4f103），策略 0 首档 650000→653125 µV、最高档 875000→878125 µV，运行 117.6 秒无故障，随后通过 RPC 恢复 0 并重启到 boot 25482573-22a0-4674-a2df-98b77f7c0d2a，模块参数为 0,0,0。真机在同一 phy0-ap0 信道 149 VHT80 热点保持运行期间创建 managed vif nxscan0，managed scan 返回 9 个 BSS，hostapd PID 和 AP 参数不变，证明 6.18 上 Wi-Fi STA 扫描与 AP 可并发。当前仅把最小 ±3125 µV 作为已验证范围，更大偏移仍未验收。上游 devices/t551m/ui-cleanup.py 会删除 3 个已废弃 e5-sms LuCI 资产，畅行 60 与 NX 均使用同字节 mu300/sms.js，因此该 3 项不属于差距。",
     "2026-12-24 DPU 父时钟重锁、信息屏 HTTPS 更新与 OTA 恢复修复：提交 fb09346 在首次 DPU 启用前执行 dispc0-dpi 384 MHz -> 416.7 MHz 父时钟重锁，候选 nx302j-r20261224.013046-gd47f57dd-s0d45397b 连续 18 轮冷启动全部 PASS，ready 58.64-65.44 s，第 10-18 轮 DPU/TE/DPHY/ESD 故障计数为 0，第 13-18 轮显式 display_clean 与 parent_relatch 检查通过；证据在父仓库 artifacts/acceptance/20261224-mux-relatch/。信息屏 ucode HTTPS 路径正则改为 [!-~]*，真机完成 TLS 检查、篡改 SHA256 拒绝、1.6.7 -> 1.6.8 安装与回退，临时 CA bundle 已恢复、UCI update_url 已清空。系统 OTA 中断测试暴露两处恢复缺陷：v2 boot hook 读取旧的 etc/unisoc-ota/runtime，实际运行时在 backup-<id>/runtime；rpc 手工回滚校验 journal 路径后仍读取 STATE/runtime；提交 e9aa8a4、3f1188b 与 762fb98 在 NX staging 中注入 unisoc-ota-recovery-v3、按当前 backup 选择运行时、增加 prepare-root post_prepare，并在恢复任一步失败时记录日志、同步并 reboot，由 bootloader 有界尝试回退 Android B；openwrt-tools 子模块未修改。最终干净候选 nx302j-r20261224.033427-g762fb988-s4bf79070 已构建：包 195712991 字节、SHA256 ec4304b8…、boot.img SHA256 60c1f1ec…、sprd-drm.ko SHA256 db0d5f87…，官方 --verify-package SUCCESS，干净 boot.img 经 staged Binder 注入得到 v3_count=1、v2_count=0，失败路径通过 POSIX shell 语法检查。当前真机因旧 v2 钩子在 OTA 中断后停在 initramfs ttyS1 shell，只有 USB NCM IPv6 链路本地地址可达，该候选尚未部署；需物理重启进入 Android B 或恢复通道后清理 interrupted journal，再部署并重跑 OTA 中断恢复验收。",
     "2026-12-24 系统 suspend/resume 与显示门控恢复：提交 d47f57dd 将 system resume 路径改为 sprd_dsi_force_hw_gate_restore()+sprd_dsi_prepare_glb()，直接恢复 UMS9620 的 dpu-eb、dsi0-eb、dpu-vsp-eb 硬件门控 set 寄存器并保持 CCF 引用平衡，移除会消耗共享引用的 restore_glb 与 DPU glb disable/enable 组合；test_display_lts 11 项通过。正式候选 nx302j-r20261224.001937-gd47f57dd-s0d45397b，整机包 195713709 字节、SHA256 3e559ac5…，官方安装器 SUCCESS 51.6 s，部署后 sprd-drm.ko SHA256 1b7db363…、boot_id 62496750-b9b7-4c1b-92dd-b341a5538112、boot_a 前 48 MiB SHA256 035bae6c…。真机完成 3 次成功 deep suspend/RTC 唤醒，boot_id 全程不变，suspend_stats.success 0→3；期间 alarmtimer.0.auto 以 -16 返回 4 次重试，重试后均成功，无 SError/panic/lockup。唤醒后 DSI-1 connected/enabled/On，dphy-416m7、dpu-vsp-eb、dpu-eb、dsi0-eb、dispc0、dispc0-dpi 全部硬件 enable；随后 3 轮普通息屏/点亮均通过且同一 boot_id。真实 /dev/dri/card0 截图 official-after-resume-unlocked.png 显示 5G、IPv4/IPv6、Xiaoniu-OpenWrt、USB 设备模式、37% 充电、28.2℃、+187 mA / 3.94 V；e5-charge 返回 Fast、40/80、capacity=37，e5-infoscreen/e5-charge/uhttpd/rpcd 运行，ModemManager 进程存在，br-lan 192.168.77.1/24 与 2409:8962:f9db:e83c::1/64，sipa_eth0 10.217.186.227/8，目标故障计数 0。证据位于父仓库 artifacts/acceptance/20261224-suspend/ 与 docs/30-hardware/NX302J-系统休眠唤醒与显示门控恢复验收-20261224.md。追加正式候选六轮重启回归：5 轮干净，第 4 轮 boot e3c0dbc6-da8f-49be-86dc-11c274cc8301 首启出现 dpu_wait_update_done timeout、TE esd timeout、dphy pll can not be locked 各 1 次并自愈，显示仍 connected/enabled/On；其余 5 轮为 b81f0d87、4514b212、c84f3112、1efb67b9、1ed2f9d0，目标故障计数 0。首启冷启动显示稳定性仍未关闭，证据位于 artifacts/acceptance/20261224-suspend/coldboot6-summary.json。",
     "2026-12-24 交互性能与上游差异复核：当前 84ee404 候选保持 USB NCM 管理通道，不切换宿主机 Wi-Fi。10 次真实概览/设置页签切换的触摸释放到目标页可见为 97–136 ms，P50 122.5 ms、P95 132.85 ms。每次激活后 550 ms 观察到 117 次 framebuffer ID 变化和 107 个相邻间隔，P50 17 ms、P95 41.2 ms、最大 227 ms，10 个超过 33.4 ms。c13-fps-probe 12 秒真实交互窗口 trace loss=clean，但 vblank delivery tracepoint 无数据且 kretprobe 不可用，结果 NO_DATA，因此不能声明连续动画 FPS 或真实掉帧率。20 秒清醒窗口平均 CPU busy 4.531%，WPE 2.742%，WPE/Cog/Cage 允许 CPU 4-7 且均持有 Panfrost renderD128，WPE runqueue wait 8.776%，DRM fdinfo 仍无 drm-engine-* 活动计数。8088 /api/status 60 次回环采样 P50 64.29 ms、P95 116.83 ms、P99 130.57 ms、最大 141.26 ms；最小 /api/notifications P50 30.67 ms，请求解释器基线占主要部分。269 项非音频上游文件审计保持 232 相同、19 内容差异、运行时漂移 22。19 项已逐文件分类为安全边界 7、板级硬件/策略 6、运行时用户状态 3、可后续提交上游的通用修复 3，需直接回退的未适配公共文件为 0。真实解锁概览截图确认 5G、IPv4/IPv6、USB 设备、Xiaoniu-OpenWrt、34% 充电、+184 mA 与 3.89 V。证据在父仓库 artifacts/acceptance/20261224-perf-final/ 和 docs/30-hardware/NX302J-交互性能量化与19项上游差异复核-20261224.md。",
