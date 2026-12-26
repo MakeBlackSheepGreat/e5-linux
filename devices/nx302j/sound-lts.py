@@ -1684,6 +1684,29 @@ def _remove_stock_pulseaudio_links(root):
     return removed
 
 
+def _materialize_audio_module_links(root, module_root, ordered):
+    """Replace build-tree module symlinks with regular audio module files."""
+    for record in ordered:
+        path = root / module_root / 'audio' / record.filename
+        if not path.is_symlink():
+            continue
+        target = os.readlink(path).replace('\\', '/')
+        if target not in ('../' + record.filename, record.filename):
+            raise ValueError(
+                'Unexpected audio module symlink: '
+                + path.as_posix() + ' -> ' + target
+            )
+        source = path.parent / target
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(
+                'Audio module symlink target is not a regular file: '
+                + path.as_posix()
+            )
+        data = source.read_bytes()
+        path.unlink()
+        path.write_bytes(data)
+
+
 def _module_payloads(ordered, release):
     names = {record.filename: record for record in ordered}
     lookup = {}
@@ -2037,6 +2060,7 @@ def stage_sound(root, modules, *, release=None, candidate_config=None,
             root, module_root, ordered, resolved_release).items():
         planned[module_root / name] = text.encode('utf-8')
 
+    _materialize_audio_module_links(root, module_root, ordered)
     _validate_destinations(root, planned)
     packaged_report = _preflight_audio(
         shared, INPUT_PATHS, blobs, ordered=ordered,
