@@ -1461,7 +1461,7 @@ function bluetooth_action(b) {
 	if (a == 'power')
 		return system(`bluetoothctl power ${b.on ? 'on' : 'off'} >/dev/null 2>&1`) == 0 ? null : 'failed';
 	if (a == 'scan') {
-		system('(bluetoothctl --timeout 20 scan on </dev/null >/dev/null 2>&1 &)');
+		system('(timeout 20 bluetoothctl scan on </dev/null >/dev/null 2>&1 &)');
 		return null;
 	}
 	if (a == 'autostart') {

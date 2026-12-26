@@ -519,6 +519,19 @@ class BtLtsOffline(unittest.TestCase):
         self.candidate = make_candidate(self.base_tmp / 'candidate')
         put(self.root, 'mnt/vendor/btmac.txt', FACTORY_ADDRESS + '\n')
 
+    def test_connect_and_scan_use_external_timeout(self):
+        top = HERE.parents[1]
+        connect = (top / 'openwrt/overlay/usr/libexec/e5-bt-connect').read_text(
+            encoding='utf-8')
+        self.assertNotIn('bluetoothctl --timeout', connect)
+        self.assertIn('timeout 40 bluetoothctl scan on', connect)
+        self.assertIn('timeout 20 bluetoothctl --agent NoInputNoOutput pair', connect)
+        self.assertIn('timeout 25 bluetoothctl connect', connect)
+        api = (top / 'devices/common/infoscreen/base/api.uc').read_text(
+            encoding='utf-8')
+        self.assertNotIn('bluetoothctl --timeout', api)
+        self.assertIn('timeout 20 bluetoothctl scan on', api)
+
     def new_root(self, name='root', variants=('base',), address=True):
         root = self.base_tmp / name
         put(root, 'etc/e5/device-profile', 'nx302j\n')

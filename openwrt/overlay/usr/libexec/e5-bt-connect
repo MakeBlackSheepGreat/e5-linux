@@ -45,7 +45,7 @@ if ! info | grep -q "Bonded: yes"; then
 	# the inquiry.  (Not "seen just now": bluetoothd drops the RSSI the moment
 	# a search stops.)
 	if ! known; then
-		( bluetoothctl --timeout 40 scan on </dev/null >/dev/null 2>&1 & )
+		( timeout 40 bluetoothctl scan on </dev/null >/dev/null 2>&1 & )
 		i=0
 		until known; do
 			i=$((i + 1)); [ $i -gt 40 ] && break
@@ -55,19 +55,19 @@ if ! info | grep -q "Bonded: yes"; then
 		bluetoothctl scan off >/dev/null 2>&1
 		known || fail notfound
 	fi
-	bluetoothctl trust "$M" >/dev/null 2>&1
-	bluetoothctl --agent NoInputNoOutput --timeout 20 pair "$M" > "$F.log" 2>&1
+	bluetoothctl trust "$M" </dev/null >/dev/null 2>&1
+	timeout 20 bluetoothctl --agent NoInputNoOutput pair "$M" </dev/null > "$F.log" 2>&1
 	info | grep -q "Paired: yes" ||
 		fail "$(grep -oE "Failed to pair: [^ ]+" "$F.log" | head -1 | cut -d' ' -f4-)"
 else
-	bluetoothctl trust "$M" >/dev/null 2>&1
+	bluetoothctl trust "$M" </dev/null >/dev/null 2>&1
 fi
 
 say connecting
 # (25 s: longer than the page timeout, about 17 s, so "no answer" is told)
 # always asked: after a pairing, "Connected: yes" is the link alone, not the
 # audio profile (already connected, the answer comes at once)
-bluetoothctl --timeout 25 connect "$M" > "$F.log" 2>&1
+timeout 25 bluetoothctl connect "$M" </dev/null > "$F.log" 2>&1
 if ! grep -qE "Connection successful|AlreadyConnected" "$F.log"; then
 	if grep -q "Authentication Failed" "$F.log"; then
 		# the device no longer has the key: pair again, in pairing mode
