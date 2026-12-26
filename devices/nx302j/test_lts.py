@@ -39,6 +39,7 @@ class TestLTS(unittest.TestCase):
         for key in ['CONFIG_DRM_PANFROST=m', 'CONFIG_UNISOC_WCN_BT=m',
                     'CONFIG_UNISOC_WLAN_COMBO=m', 'CONFIG_UNISOC_SIPC_SETH=m',
                     'CONFIG_SND_SOC_UNISOC_CARD=m', 'CONFIG_INPUT_SC27XX_VIBRA=m',
+                    'CONFIG_BT_HIDP=y', 'CONFIG_UHID=y', 'CONFIG_INPUT_UINPUT=y',
                     'CONFIG_SUSPEND=y', 'CONFIG_CHARGER_BQ256XX=y',
                     'CONFIG_FUEL_GAUGE_UMP96XX=y',
                     'CONFIG_MFD_SC27XX_PMIC=y', 'CONFIG_REGULATOR=y',
