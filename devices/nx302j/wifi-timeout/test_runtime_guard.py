@@ -41,7 +41,9 @@ class RuntimeGuardTests(unittest.TestCase):
         (self.root / "etc/e5/device-profile").write_bytes(guard.PROFILE)
         (self.root / "etc/config/wireless").write_bytes(DISABLED_TEMPLATE)
         (self.root / "etc/board.json").write_bytes(b"{}\n")
-        (self.root / guard.HOTPLUG_RELATIVE).write_bytes(guard.UPSTREAM_HOTPLUG)
+        hotplug = self.root / guard.HOTPLUG_RELATIVE
+        hotplug.write_bytes(guard.UPSTREAM_HOTPLUG)
+        hotplug.chmod(0o755)
         self.wireless = self.root / "etc/config/wireless"
 
     def test_pinned_constants_match_historical_files(self) -> None:

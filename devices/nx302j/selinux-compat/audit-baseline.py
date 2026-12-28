@@ -10,8 +10,8 @@ import re
 
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[3]
-E5 = ROOT / "e5-linux"
+E5 = HERE.parents[2]
+ROOT = E5.parent
 CHANGXING = E5 / "devices/changxing60"
 MANIFEST = HERE / "fixtures/openwrt-25.12.5-armsr-armv8.manifest"
 OPENWRT_MANIFEST_SHA256 = (

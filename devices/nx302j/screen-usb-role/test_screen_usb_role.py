@@ -15,13 +15,13 @@ import unittest
 
 
 HERE = Path(__file__).resolve().parent
-WORKSPACE = HERE.parents[3]
+E5_ROOT = HERE.parents[2]
 HELPER = HERE / 'screen-usb-role'
 WRAPPER = HERE / 'device-usb-wrapper.sh'
 GENERATOR = HERE / 'generate.py'
 DEVICE_USB = (
-    WORKSPACE
-    / 'e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/device-usb'
+    E5_ROOT
+    / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/device-usb'
 )
 SH = shutil.which('sh')
 if not SH and os.name == 'nt':

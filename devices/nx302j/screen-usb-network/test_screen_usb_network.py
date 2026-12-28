@@ -16,17 +16,17 @@ from unittest import mock
 
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[3]
+E5_ROOT = HERE.parents[2]
 HELPER = HERE / 'screen-usb-network'
 WRAPPER = HERE / 'device-usb-wrapper.sh'
 GENERATOR = HERE / 'generate.py'
 LIVE_DEVICE_USB = (
-    REPO / 'e5-linux/openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/device-usb'
+    E5_ROOT / 'openwrt/luci-app-t551m/root/usr/libexec/unisoc-modem/device-usb'
 )
-ROLE_WRAPPER = REPO / 'e5-linux/devices/nx302j/screen-usb-role/device-usb-wrapper.sh'
-BASE_SETTINGS = REPO / 'e5-linux/devices/common/infoscreen/base/settings.uc'
+ROLE_WRAPPER = E5_ROOT / 'devices/nx302j/screen-usb-role/device-usb-wrapper.sh'
+BASE_SETTINGS = E5_ROOT / 'devices/common/infoscreen/base/settings.uc'
 CONTRACTS_PATH = (
-    REPO / 'e5-linux/devices/nx302j/screen-settings-contract/contracts.py'
+    E5_ROOT / 'devices/nx302j/screen-settings-contract/contracts.py'
 )
 CONSUMER_INIT = r'''#!/bin/sh
 read_usb_boot_policy() {
