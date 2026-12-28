@@ -1,74 +1,77 @@
 # 努比亚小牛 NX302J · P720S15
 
-2026-12-24 与畅行 60 共用 linux-lts-e5 6.18.54 基线和 `6.18.54-nx302j-lts3` 内核。
-当前真机运行候选 `nx302j-r20261224.001937-gd47f57dd-s0d45397b`（源码
-`e5-linux@d47f57ddf372d1e2b9395a44aed3df29d4765763`）。
+NX302J 的 Linux/OpenWrt 板级适配，构建在 `e5-linux` 畅行 60 公共实现之上。
+当前处于 bring-up 阶段，`release_ready=false`，尚未达到正式发行状态。
 
-当前候选完成系统 deep suspend/resume 与显示门控恢复验收。系统休眠会关闭
-`sprd-vpu-pd` 并清除 UMS9620 显示门控，而 CCF 引用计数仍为非零，直接通过
-`disable`/`enable` 无法把 set 寄存器重新写入。`display-lts.py` 在系统恢复路径直接恢复
-`dpu-vsp-eb`、`dpu-eb`、`dsi0-eb` set 位后调用 `sprd_dsi_prepare_glb()`，并保留
-普通冷启动/息屏/亮屏的 DPHY-before-DSI 顺序。整机包 SHA256 `3e559ac5…`，官方安装器
-`SUCCESS 51.6 s`，`sprd-drm.ko` SHA256 `1b7db363…`，boot_a 前 48 MiB SHA256
-`035bae6c…`。真机完成 3 次成功 deep suspend/RTC 唤醒和 3 轮普通息屏/点亮，boot_id
-保持 `62496750-b9b7-4c1b-92dd-b341a5538112`，`suspend_stats.success` 0→3；唤醒后
-`DSI-1 connected/enabled/On`、六个显示时钟硬件 enable、目标故障计数为 0。真实
-`/dev/dri/card0` 截图显示 5G、IPv4/IPv6、`Xiaoniu-OpenWrt`、USB 设备模式与 37% 充电。
-随后 6 轮重启回归中 5 轮无异常，第 4 轮 boot
-`e3c0dbc6-da8f-49be-86dc-11c274cc8301` 在首启出现 DPU update done、TE ESD 和
-DPHY PLL 失败各 1 次并自愈，首启冷启动显示稳定性仍未关闭；结构化结果位于
-`artifacts/acceptance/20261224-suspend/coldboot6-summary.json`。
-证据位于父仓库 `artifacts/acceptance/20261224-suspend/`，完整记录见
-`docs/30-hardware/NX302J-系统休眠唤醒与显示门控恢复验收-20261224.md`。
+## 当前候选（2026-12-27）
 
-前序 `84ee404` 候选确认 `sprd-drm.ko` 在 initramfs 阶段由 `/linux-modules` 加载，位置早于
-`switch_root`，仅替换持久根模块无法影响首启。此前 H3 在
-`dpu_wait_all_update_done()` 前加 20 ms 的实验已证伪。本轮在
-`sprd_dsi_encoder_enable()` 的 `sprd_dpu_resume()` 返回后、首次
-`sprd_dpu_run()` 之前加入 `mdelay(20)`，并把模块纳入完整 boot/initramfs。
-整机包 SHA256 `8f2e318b…`，官方安装器 `SUCCESS 48.7 s`，boot_a 前 48 MiB
-SHA256 `bff5d746…`。安装首启与连续 12 轮冷启动全部 PASS，ready 58.11–64.72 秒，
-全部日志无 DPU/TE/DPHY/ESD recovery、IRQ 54、hard/soft lockup、panic、OOM 或
-NETDEV WATCHDOG。真机锁屏与解锁概览截图、每轮证据和结构化摘要位于父仓库
-`artifacts/acceptance/20261224-dpu-exp-delay/`，完整记录见
-`docs/30-hardware/NX302J-首启DPU稳定、系统OTA回滚与12轮冷启动验收-20261224.md`。
+| 项目 | 值 |
+| --- | --- |
+| 整机候选 | `nx302j-r20261226.162122-gbbe726be-s90526b10` |
+| 源码 | `e5-linux@bbe726be6761b155a4515a94c245da74468517e9`，分支 `nx302j` |
+| 上游基线 | `e5-linux@e12e6b0`，固定内核 `020b970e` |
+| 内核 | `6.18.54-nx302j-lts3` |
+| 整机包 | `nx302j-openwrt-25.12.5-r20261226.162122-gbbe726be-s90526b10-k6.18.54.zip`，195955068 字节，SHA256 `f80236045e1d7a14e7ca5ab919950c9727af69646ec14b730d66df21c81ba9e1` |
+| 根镜像 | 2147483648 字节，SHA256 `cc9fda68d84fe9aeaa5d71d69ec82f17a8c874de032eb3024a4139a8ad3b8dfb` |
+| boot_a 前 48 MiB | SHA256 `2a6d9f63bf6e2e1a6e98404c8229304607c26c2310635b403120c7ddb790b216` |
+| 启动控制 | `default=openwrt`、`next_boot=openwrt`、`linux_successful=false`、Android B 保留 |
+| 发行状态 | `release_ready=false`、`installation_hardware_verified=false` |
 
-系统 OTA 差异补丁已完成真实正反路径验收。非法 ID 与错误 ID 均被拒绝，错误请求保留
-上传补丁且不修改版本。合法补丁完成 `apply → rollback → apply` 三次跨重启，LuCI 系统
-补丁页真实显示目标版本与 325.5 MiB 恢复副本。证据位于
-`artifacts/acceptance/20261224-ota/`。当前仍缺签名 HTTPS 更新源、签名校验、卸载、
-中断恢复与 `release_ready=true`。
+候选对应的父仓库证据为 `artifacts/acceptance/20261227-voltage-wifi-sms/summary.json`。
 
-`84ee404` 候选的交互性能与上游差异已再次采样。真实概览/设置页签切换的触摸释放
-到目标页可见为 P50 122.5 ms、P95 132.85 ms。激活后 550 ms 窗口记录 107 个 KMS
-间隔，P50 17 ms、P95 41.2 ms，10 个超过 33.4 ms。20 秒清醒窗口平均 CPU busy
-4.531%，WPE、Cog、Cage 均位于 CPU 4-7 并持有 Panfrost。8088 `/api/status` 60
-次回环采样 P50 64.29 ms、P95 116.83 ms。连续动画 FPS 仍未量化，`c13-fps-probe`
-当前返回 `NO_DATA`。269 项非音频共享文件中 232 项一致，19 项运行时内容差异已逐项
-分类，直接回退会损失的未适配公共文件数量为 0。证据位于父仓库
-`artifacts/acceptance/20261224-perf-final/` 与
-`docs/30-hardware/NX302J-交互性能量化与19项上游差异复核-20261224.md`。
+## 真机已验证能力
 
-此前 `e63708e` 的 `android_once` 跨重启自动返回与 180 秒真实健康门禁、`e63708e`
-的 JEITA 充电分级、`647d95c` 的 UFI 字段、`2b6ddbd` 的下次重启词法与 `c598f27`
-的 BQ256xx 健康解码证据继续保留在 `profile.json` notes 和父仓库各验收目录。
+| 功能域 | 状态 |
+| --- | --- |
+| 启动 | OpenWrt 默认启动、Linux A 有界试启动、Android B 保留、Android 单次启动自动返回、180 秒健康门禁 |
+| 蜂窝 | ModemManager + Unisoc 插件、5G NR、IPv4、IPv6 前缀与 DNS、短信收发、双卡 RPC 基础合同 |
+| 热点 | 标准 UCI/wpad、`Xiaoniu-OpenWrt`、5 GHz 信道 149、VHT80、WPA2、换密后旧密码拒绝、单客户端 63.81 Mbps |
+| 无线扫描 | AP 保持信道 149 VHT80 时创建 managed vif，扫描返回 9 个 BSS，hostapd PID 不变 |
+| 显示 | DRM/Panfrost/Cage/Cog/WPE、720×1612 TD4160、触摸、亮度联动、自动息屏、PWM0 门控彻底关屏 |
+| 电源 | UMP96xx FGU、BQ256xx、JEITA、40/80 限充、暂停与恢复、充电页面、系统 suspend/resume |
+| CPU 调压 | 双槽 SML 完整性门禁下域 0/1/2 最小 ±3125 µV 跨重启通过，公共 `cpu-control` 保持上游原样 |
+| 音频 | UMP9620 声卡、AGDSP B、PulseAudio、扬声器/听筒/主麦克风、媒体与通话音量、`e5-sounds` |
+| 蓝牙 | HCI、扫描、配对、HFP、A2DP、AVRCP uinput、连接延迟修复，EDIFIER W830NB 真机验证 |
+| 安装 | USB 设备模式 NCM 管理通道、官方安装器、OTA patch apply/rollback 与中断自动恢复 |
 
-## 设备验证范围
+## 剩余差距（8 项）
+
+| 优先级 | 功能域 | 当前状态 | 剩余工作 |
+| --- | --- | --- | --- |
+| P0 | 冷启动显示稳定性 | 单次冷启动与 18 轮历史回归均有零故障记录，仍出现过偶发 DPU underflow、TE ESD timeout、DPHY PLL 重试后自愈 | 完成连续多轮零故障冷启动并消除首启根因 |
+| P0 | 正式发行与 OTA | 官方安装与本地 OTA patch 可用，`release_ready=false` | 签名 HTTPS feed、升级、校验失败回滚、卸载、发行元数据 |
+| P1 | 电池完整周期 | 限充、JEITA、暂停恢复、100% 附近 `full_once` 通过，`power_on=0` | 40%→100% 完整周期、DCP 3 A 输入、`power_on=true` 插电冷启动、长时间温控 |
+| P1 | USB Host 硬件闭环 | `host_supported=1`，当前角色为 device，OTG 列表为空 | 外接 U 盘或网卡验证 VBUS 带载、枚举、Host LAN、网络模式写入、拔出恢复、once 跨重启 |
+| P1 | 音频外设与真实通话 | 扬声器、听筒、主麦克风、AGDSP B、音量、RTPC、`e5-sounds` 已验收 | 实体 3.5 mm 耳机与耳机麦克风、PulseAudio 插拔切换、真实蜂窝通话双向声学、蓝牙 HFP/A2DP 声学复验 |
+| P1 | 热点长期稳定性 | 标准 UCI 热点与单次真实客户端通过 | 持续吞吐、发送队列超时、换密后长时间重连、完整六轮冷启动 |
+| P1 | GPU 与交互性能 | 触摸到页签 P50 122.5 ms、P95 132.85 ms，`stable_fps_verified=false` | 连续动画 FPS、真实掉帧率、227 ms 尾部离群归因、触摸到画面完整时间戳 |
+| P1 | 24 小时长稳与异常场景 | 多轮冷启动、suspend/resume、OTA 中断恢复有证据 | 24 小时持续运行、异常断电、USB 拔出、网络断开与恢复 |
+
+UFI Panel APK 属于上游主线之外的可选扩展，单独记录，不计入上述 8 项。
+
+## 共享文件改动边界
+
+本分支 395 个改动文件中，65 个位于 `devices/nx302j/` 之外。按性质分为四类。
+
+1. 通用修复，其他机型同样受益。包括 `openwrt/build-rootfs.sh` 补 `ucode-mod-socket`、`openwrt/upgrade-uhttpd.sh` 的 apk 重试、`openwrt/build-block-mount-inner.sh` 只编译 fstools、`upstream/stage-root-modules.py` 按 CONFIG 判定可选模块、`boot/storage.sh` 的 UFS sysfs 身份回退、安装器补 `l_agdsp_b.img`、`openwrt/stage-lpac.py` 的 host-apk 路径、`build-bluez.sh` 的构建卷参数。
+2. 共享运行时的能力改进。包括信息屏动态设置刷新与背光恢复、`e5-infoscreen` reload、`e5-pulseaudio` 开机后 A2DP 重连、`e5-bt-connect` 外部超时、`e5-sms-receive` 空卡错误归一化、`nv_persistence.py` 只读 NV 边界、`unisoc-network-performance` 与 `unisoc-modem/euicc` 的 rpcd 类型修复。
+3. profile 注册点。包括 `openwrt/build-profile-tf.py`、`tools/build-profile-kernel.py`、`tools/build-layout.json`、`tools/build-release.py`、`devices/yuanhang41s/build-kernel.py` 的 `nx302j` 分支，均由 profile 名或设备树判定，其他机型走原路径。
+4. 测试更新。上述改动的 `boot/tests/`、`devices/*/test_*.py`、`openwrt/tests/` 用例。
+
+面向上游提交时，第 1、2 类适合拆成独立共享修复 PR，第 3 类随 NX302J bring-up PR 一起提交。
+
+## 设备与安全边界
 
 - 原厂 MyOS13.0.21_NX302J_UNI，UMS9620，UFS 4096。Android 保留 B 槽，OpenWrt 从
-  `/dev/sda77` 的 `/` 运行。当前启动未出现 IRQ 54 unbalanced enable、hard lockup
-  或 NETDEV WATCHDOG；Linux A 仍不写成功位。S99 `e5-boot-ok` 只启动 e12e6b0 上游
-  一次性 auto-default 实例，不在健康前重新武装；`nx-boot-ready` 在当前 `boot_id`
-  的屏幕健康标记，或 `usb0` operstate 为 `up`、`usb0` 已属于 `br-lan`
-  （`brif/usb0` 或 `master` 指向 `br-lan`）、`br-lan` 有 global IPv4、`dropbear`
-  运行四项同时成立后，才写入 `/run/stay`、取消旧 c13 定时器并有界重新武装。
+  `/dev/sda77` 的 `/` 运行。Linux A 不写成功位，`S99 e5-boot-ok` 只在上游一次性
+  auto-default 实例上运行；`nx-boot-ready` 在屏幕健康或 `usb0` 已入 `br-lan` 且有
+  全局 IPv4、`dropbear` 运行时才写 `/run/stay` 并有界重新武装。
 - 6.18 已实测 ModemManager 接管模组，5G NR 蜂窝 IPv4/IPv6 与 DNS 可用；SC27xx FGU
   与 BQ256xx 充电节点、40/80 限充和 RPC 回读可用；标准 UCI/wpad 热点默认
   `Xiaoniu-OpenWrt`、5 GHz 信道 149、VHT80；`e5-sms` 收件箱可读；Panfrost、
   Cage、Cog 与 WPE 打开 `renderD128`；UFI-TOOLS 2333 可访问。TD4160 触摸与
   屏幕恢复门禁已完成多轮 Android 返回验收；UFI-TOOLS 运行 e5-linux rootfs Python
   端口与 NX ufi-compat，`/api/ui/fields` 返回标准热点、电池和 USB 字段，强令牌生效。
-  真实通话音频、蓝牙耳机链路、真实 UFI Panel APK 写合同与稳定帧率另案量化。
 - 7.2.8 的 kbase、VirGL、nx-wlr、显示、触摸、单卡联网、热点及限充记录单独保留。当前版本不可沿用旧验收结果。
 - bq256xx 和 sc27xx-fgu 对应 5000 mAh 电池。严禁照搬其他机型充电参数和功放路由。
 - **禁止在线卸载 sprd_wlan_combo 或 wcn_bsp**。补丁依据、计数器测试和旧版诊断见[历史记录](history/20261122.md)，其中旧进度已失效。
@@ -84,20 +87,28 @@ python3 devices/nx302j/build-kernel.py --vendor-kernel /work/vendor54 --kernel /
 
 入口复用 41S 构建器、M8 公共平台、UFS、显示、电池和容器校验。使用 `prepare-lts.py` 和 `module-order-lts.txt`。独立准备入口 `prepare-kernel.py` 也使用相同的 LTS 准备器，勿与完整构建重复运行。历史 UFS 流程移至 `prepare-legacy-ufs.py`。两套模块不得混用。
 
-触摸源码取自 b50db5b6224c11db42a246e8fcdaad1e1d59f478 的 touchscreen_v2 和 rose 配置。nx302j_ovt.ko 排在 spi-sprd.ko 之后。输出仅供离线检查，仍缺整机启动包与已验证的回退链路。显示时钟保留 3/3，不能据此确认 TD4160 时序。AW87XXX 和 FSA4480 仅用于满足上游声音模块的链接依赖，不代表本机识别了这两种硬件。禁止将模块热换到 7.2.8。
+触摸源码取自 b50db5b6224c11db42a246e8fcdaad1e1d59f478 的 touchscreen_v2 和 rose 配置。nx302j_ovt.ko 排在 spi-sprd.ko 之后。构建入口同时把 `devices/nx302j/pwm/nx302j_bl.c` 编译成 `nx302j_bl.ko`，校验 vermagic 后写入完整模块清单，PWM0 门控由此进入 boot/initramfs。显示时钟保留 3/3，不能据此确认 TD4160 时序。AW87XXX 和 FSA4480 仅用于满足上游声音模块的链接依赖，不代表本机识别了这两种硬件。禁止将模块热换到 7.2.8。
 
 ## 可选的离线板级配置
 
 在 Linux 下对离线根目录运行 `stage.py --root ROOT`。以下两项默认关闭，输入缺失时不要发布相应镜像。
 
-- `--with-audio` 从该根的 lib/firmware 读取本机 nx302j-audio_route.xml、nx302j-audio_pga.xml、nx302j-audio_config.xml、codec.xml，生成语音路由、媒体音量与 UCM。驱动和实机声学验证仍需单独完成。
+- `--with-audio` 只在向外部根目录离线 staging 时使用，从该根的 lib/firmware 读取本机 nx302j-audio_route.xml、nx302j-audio_pga.xml、nx302j-audio_config.xml、codec.xml，生成语音路由、媒体音量与 UCM。正式构建由 `audio-stage.py` 自动执行同一流程，当前候选已完成真机播放、采集和 RPC 验收。
 - `--with-bluetooth PSKEY_INI RF_INI BTMAC_TXT` 接受同一台 NX302J 的 bt_configure_pskey.ini、bt_configure_rf.ini 或成对的 _aa 变体以及本机地址文件。调用上游打包器生成 176 和 252 字节的 Marlin3Lite 固件。仅在确认板型、变体和地址来源后使用。格式检查无法确认物料来源。不要分发带本机地址的产物。
 
 ## 离线回归
 
-在 e5-linux 根目录运行以下命令。
+在 e5-linux 根目录运行以下命令。`unittest discover` 只递归带 `__init__.py` 的目录，
+`boot-compat`、`charge-rpc`、`ufi-compat` 等 23 个板级子目录需要逐个起点运行。
 
     python -B -X utf8 -m unittest discover -s devices/nx302j -p 'test_*.py'
+    for d in devices/nx302j/*/; do
+        ls "$d"test_*.py >/dev/null 2>&1 || continue
+        python -B -X utf8 -m unittest discover -s "$d" -p 'test_*.py' || exit 1
+    done
+
+`boot-compat` 的原子写入用例依赖 Linux rename 语义，在 MSYS/Git Bash 下会报
+`mv: Bad file descriptor`，请在 Linux 构建机运行。
 
 profile.json 的 verified 只表示单项证据。编译、部署、整机启动、用户体验及发布验收各自独立。
 
@@ -173,3 +184,7 @@ NX302J 板级仍保留的必要适配仅有：`overlay/e5-sms-receive` 的空卡
 在工作区根目录运行补丁测试：
 
     python -B -X utf8 -m unittest discover -s e5-linux/devices/nx302j/selinux-compat -p 'test_*.py'
+
+## 历史状态
+
+2026-12-26 之前的候选、冷启动与性能叙述已移至 [HISTORY.md](HISTORY.md)。当前差距与证据以本文件和父仓库 `docs/30-hardware/` 为准。
