@@ -76,7 +76,7 @@ Linux A 的 `successful` 位始终保持为 0。新的 Linux A 模板保留 Andr
 | `--auto-default` | 上游 `unisoc-boot-default`、`unisoc/boot-default.uc` | 原样复用 e12e6b0 的 60 秒截止定时器与提升逻辑，不使用 NX 私有实现 |
 | `S99nx-boot-ready` | `stage.py` 的 `BOOT_READY_PROGRAM` | 无 `/run/.trial-guard/run` 时也等待当前 boot_id 的 `health-ok`，或等待 `usb0` up、`usb0` 属于 `br-lan`、`br-lan` 有 global IPv4、`dropbear` 运行四项同时成立；成立后才写 `/run/stay`、终止旧守卫并调用 `/opt/e5/e5-next-boot --rearm` |
 | 事务、锁、备份与回读 | `e5-next-boot`、`boot/tests/boot-slot-roles.py`、上游启动合同测试 | 使用同一把 `flock` 锁，保存旧意图和旧页，目标目录内 `mktemp`、写入、`fsync`、原子 rename；同步失败不继续提交，失败时恢复旧页和旧意图 |
-| 只读策略交叉校验 | `tools/nx-display/nxbootpolicy.py` | `2f/9e` 与兼容的 `2f/1e` 通过 `trial_ready`，`1e/9f` 通过 `android_template_ready`，历史 `9e/9f` 产生 A 成功位警告 |
+| 只读策略交叉校验 | `devices/nx302j/boot-compat/nxbootpolicy.py` | `2f/9e` 与兼容的 `2f/1e` 通过 `trial_ready`，`1e/9f` 通过 `android_template_ready`，历史 `9e/9f` 产生 A 成功位警告。模块来自父仓库 `tools/nx-display/nxbootpolicy.py`，仓库内保留同字节副本，工作区存在原文件时测试附带一致性断言 |
 
 上游 `e5-next-boot` 与旧 NX 脚本直接对分区使用 `dd bs=1 seek=2048`。本目录改为完整 4096 字节页读取、修改和回写，并保留页内其余字节。
 

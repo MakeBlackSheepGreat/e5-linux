@@ -31,7 +31,8 @@ ACL_JSON = HERE / "root/usr/share/rpcd/acl.d/luci-app-nxboot.json"
 LUCI_VIEW = HERE / "root/www/luci-static/resources/view/nxboot/switch.js"
 RPC_HARNESS = HERE / "ucode_rpc_harness.cjs"
 WORKSPACE = HERE.parents[3]
-POLICY_PATH = WORKSPACE / "tools/nx-display/nxbootpolicy.py"
+POLICY_PATH = HERE / "nxbootpolicy.py"
+WORKSPACE_POLICY = WORKSPACE / "tools/nx-display/nxbootpolicy.py"
 SERVICE_FILE = HERE / "root/etc/init.d/e5-boot-ok"
 STAGE_PATH = HERE.parent / "stage.py"
 NODE = shutil.which("node")
@@ -2985,6 +2986,14 @@ class RpcContractTests(unittest.TestCase):
 
 
 class PolicyAndStaticContractTests(unittest.TestCase):
+    def test_vendored_policy_matches_workspace_copy(self):
+        if not WORKSPACE_POLICY.is_file():
+            self.skipTest("workspace policy copy is not present")
+        self.assertEqual(
+            POLICY_PATH.read_bytes().replace(b"\r\n", b"\n"),
+            WORKSPACE_POLICY.read_bytes().replace(b"\r\n", b"\n"),
+        )
+
     def test_ucode_uses_length_builtin_for_array_bounds(self):
         source = (
             HERE
