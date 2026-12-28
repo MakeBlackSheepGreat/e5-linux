@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import difflib
 import hashlib
 import json
 from pathlib import Path
@@ -113,20 +114,28 @@ class StandardBackendTests(unittest.TestCase):
             '8db507751e195a72d3b9fadcba795e925832c15df78e900457e551cdd60d2edf',
         )
 
-    def test_upstream_api_and_dash_match_e12e6b0_git_blob_bytes(self):
-        for relative, source in (
-            ('devices/common/infoscreen/base/api.uc', COMMON_API_UPSTREAM),
-            (
-                'openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc',
-                E5_DASH_UPSTREAM,
-            ),
-        ):
-            with self.subTest(relative=relative):
-                self.assertEqual(
-                    source.read_bytes().replace(b'\r\n', b'\n'),
-                    git_blob(relative),
-                )
+    def test_upstream_api_and_dash_keep_e12e6b0_bytes_except_bluetooth_timeout(self):
+        self.assertEqual(
+            E5_DASH_UPSTREAM.read_bytes().replace(b'\r\n', b'\n'),
+            git_blob('openwrt/luci-app-t551m/root/usr/share/ucode/e5/dash.uc'),
+        )
         api = COMMON_API_UPSTREAM.read_text('utf8')
+        upstream = git_blob(
+            'devices/common/infoscreen/base/api.uc'
+        ).decode('utf8')
+        changed = [
+            line for line in difflib.unified_diff(
+                upstream.splitlines(), api.splitlines(),
+                fromfile='e12e6b0', tofile='worktree', lineterm='', n=0,
+            )
+            if line.startswith(('+', '-'))
+            and not line.startswith(('+++', '---'))
+        ]
+        self.assertEqual(len(changed), 2, changed)
+        self.assertIn(
+            "system('(bluetoothctl --timeout 20 scan on", changed[0]
+        )
+        self.assertIn("system('(timeout 20 bluetoothctl scan on", changed[1])
         dash = E5_DASH_UPSTREAM.read_text('utf8')
         self.assertNotIn('NX302J_STANDARD_UCI_HOTSPOT_V1', api)
         self.assertNotIn('NX302J_STANDARD_UCI_HOTSPOT_V1', dash)
