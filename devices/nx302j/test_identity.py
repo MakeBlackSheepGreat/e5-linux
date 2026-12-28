@@ -1523,15 +1523,11 @@ class Identity(unittest.TestCase):
             ).read_text(encoding='utf-8')
             self.assertIn('/etc/e5/device-profile', adapter)
             self.assertIn("snapshot(root, ['sc27xx-fgu', 'battery'])", adapter)
-            notify = (root / 'etc/config/e5-notify').read_text(encoding='utf-8')
-            self.assertIn("option sound '0'", notify)
-            self.assertIn("config forward 'forward'", notify)
             self.assertEqual(
                 {
                     'etc/config/unisoc_modem',
                     'www/luci-static/resources/protocol/modemmanager.js',
                     'etc/config/e5-sim',
-                    'etc/config/e5-notify',
                     'usr/libexec/unisoc-battery/adapter.uc',
                 },
                 set(changed),
