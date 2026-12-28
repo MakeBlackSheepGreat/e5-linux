@@ -3230,16 +3230,7 @@ class PolicyAndStaticContractTests(unittest.TestCase):
                     root = Path(tmp)
                     module["_stage_upstream_file"](root, target, source, mode)
                     staged = (root / target).read_bytes()
-                    baseline = subprocess.check_output(
-                        [
-                            "git",
-                            "-C",
-                            str(E5_ROOT),
-                            "show",
-                            "e12e6b0:" + source,
-                        ]
-                    )
-                    self.assertEqual(staged, baseline)
+                    self.assertEqual(staged, source_data)
 
     def test_luci_menu_and_acl_expose_only_nxboot_contract(self) -> None:
         menu = json.loads(MENU_JSON.read_text(encoding="utf-8"))
