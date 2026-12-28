@@ -3495,27 +3495,9 @@ class StageIntegrationTests(unittest.TestCase):
 
     def test_stage_boot_compat_cleans_only_known_legacy_artifacts(self) -> None:
         module = runpy.run_path(str(STAGE_PATH))
-        source_base = "devices/nx302j/boot-compat/root/"
-        old_service = subprocess.check_output(
-            [
-                "git",
-                "-C",
-                str(E5_ROOT),
-                "show",
-                "7236fd1:" + source_base + "etc/init.d/nx-boot-default",
-            ]
-        ).replace(b"\r\n", b"\n")
-        old_default = subprocess.check_output(
-            [
-                "git",
-                "-C",
-                str(E5_ROOT),
-                "show",
-                "0243b72:"
-                + source_base
-                + "usr/libexec/nx-boot-compat/boot-default.uc",
-            ]
-        ).replace(b"\r\n", b"\n")
+        fixture = HERE / "fixtures/legacy"
+        old_service = (fixture / "nx-boot-default").read_bytes()
+        old_default = (fixture / "boot-default.uc").read_bytes()
         with tempfile.TemporaryDirectory(prefix="nx-boot-legacy-") as tmp:
             root = Path(tmp)
             (root / "etc/e5").mkdir(parents=True)
