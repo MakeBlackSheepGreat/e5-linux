@@ -10,7 +10,8 @@
 
 ## 1. 结论
 
-- 已生成离线候选 `candidate/payload.tar` 和清单 `candidate/manifest.json`。
+- 已生成离线候选清单 `candidate/manifest.json`。`candidate/payload.tar` 记录
+  2026-12-18 的本地归档，内容包含外部发行版预编译的 AArch64 文件，不纳入仓库。
 - 候选基于畅行 60 使用的 `modemmanager-1.24.0-r951`。该包为 AArch64 musl，
   `ModemManager` 和 `mmcli` 可用，二进制和 netifd 协议包含 Unisoc 插件标记。
 - 2026-12-18 快照中的单 AT 所有者持有 `/dev/stty_nr0` 到 `/dev/stty_nr7`，
@@ -20,6 +21,11 @@
   `default dev sipa_eth0 scope link`，WAN 状态 `up=true`。
 - 离线构建、探针和测试未向设备写入文件，未加载或卸载内核模块，未启停服务，
   未重启设备，未发送 AT 指令、短信或读取 PIN 与消息正文。
+
+`build` 需要本机的 `artifacts/nx-display/native/lts2/candidate11` 与
+`modem-r951/modemmanager-extracted.tar`，两者都不在仓库内。缺少输入时
+`build` 与 `verify` 无法运行，`candidate/manifest.json` 保留来源、哈希和
+阻塞条件作为记录。
 
 以下操作只对离线目录和临时测试目录生效：
 
@@ -205,5 +211,5 @@ hardware_verified=0
 | `assets/activation-network.batch` | 非运行 WAN IPv4 投影 |
 | `evidence/nx302j-readonly-20261218.json` | 脱敏只读快照 |
 | `candidate/manifest.json` | 候选来源、哈希、阶段、依赖和阻塞条件 |
-| `candidate/payload.tar` | 可离线检查的三阶段候选归档 |
+| `candidate/payload.tar` | 本地生成的三阶段候选归档，含外部发行版预编译文件，不入库 |
 | `test_modem_align.py` | 18 项离线测试，另有 3 项 `nx-mm-action` 测试，覆盖来源校验、打包、篡改拒绝、依赖缺口、只读探针和投影约束 |

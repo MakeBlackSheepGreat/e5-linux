@@ -64,3 +64,8 @@ out-release/
 
 # python bytecode left by running the tools
 __pycache__/
+
+# NX302J ModemManager offline candidate payload carries prebuilt AArch64
+# binaries from a foreign distribution. It is evidence of a 2026-12-18
+# experiment, not a build input; candidate/manifest.json keeps the record.
+devices/nx302j/modem-align/candidate/payload.tar

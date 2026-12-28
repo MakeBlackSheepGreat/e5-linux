@@ -51,6 +51,14 @@ def shell_binary() -> str | None:
     return None
 
 
+VENDOR_INPUTS_PRESENT = ma.MODEM_TAR.is_file() and ma.KERNEL_CANDIDATE.is_dir()
+VENDOR_INPUTS_REASON = (
+    "ModemManager 1.24.0 vendor archive and candidate11 kernel output are "
+    "local artifacts and are not part of the repository"
+)
+
+
+@unittest.skipUnless(VENDOR_INPUTS_PRESENT, VENDOR_INPUTS_REASON)
 class SourceAndSnapshotTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -148,6 +156,7 @@ class SourceAndSnapshotTests(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(VENDOR_INPUTS_PRESENT, VENDOR_INPUTS_REASON)
 class CandidateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
